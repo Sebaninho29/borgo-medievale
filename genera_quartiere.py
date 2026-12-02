@@ -45,6 +45,29 @@ CONTROLLA_APERTURE = True     # toglie finestre e porte oltre lo spigolo o contr
 PERCORSI      = True          # controllo di percorribilita': da ogni punto calpestabile si arriva alla piazza
 PERCORSI_CORREGGI = True      # apre i passaggi chiusi accorciando o togliendo case, rimesse e orti dell'interno
 LARGHEZZA_VICOLI = 2.5        # larghezza minima (m) dei vicoli percorribili
+# Eccezioni al controllo dei percorsi (decise il 02/12/2026), ognuna con il suo motivo: il controllo le stampa a
+# ogni generazione, con cio' che hanno fatto e la larghezza misurata dei passaggi accettati.
+#   rett       = (x0, y0, x1, y1) m: le strozzature (spazi raggiungibili solo da passaggi piu' stretti di
+#                LARGHEZZA_VICOLI) con il centro qui dentro non si contano e non si correggono
+#   togli      = punti (x, y): l'elemento dell'interno (casa, rimessa, orto) con il centro entro 1,5 m si toglie
+#                prima del controllo (il suo lotto diventa lastricato)
+#   passaggio  = (x0, y0, x1, y1) m: riquadro in cui si misura il passaggio dal punto 'da' alla strada; deve
+#                essere largo almeno 'larghezza' m (accettata, sotto LARGHEZZA_VICOLI)
+ECCEZIONI_PERCORSI = [
+    dict(nome="Vicolo 3, fra la Locanda e Casa_E_00", rett=(23.0, 4.0, 31.0, 20.0), togli=[(26.0, 6.0)],
+         passaggio=(22.0, 3.0, 32.0, 10.5), da=(27.67, 9.22), larghezza=2.2,
+         motivo="la rimessa di paglia chiudeva il vicolo a 4 m da Via Maestra: tolta, il vicolo unisce le stalle "
+                "della Locanda a Via Maestra; fra Locanda e Casa_E_00 (edifici fissi) restano circa 2,2 m"),
+    dict(nome="Cortile della Conceria", rett=(16.3, -72.0, 28.3, -63.5),
+         motivo="cortile di lavoro fra vasche e rastrelliere, non un vicolo: si attraversa a piedi sull'asse "
+                "nord-sud (varco fra le vasche, varco fra le rastrelliere, porta del laboratorio)"),
+]
+# porte aggiunte in fondo ai vicoli ciechi voluti (vicoli d'accesso): punto in fondo al vicolo, verso in cui il
+# vicolo prosegue, motivo. La porta va sulla prima casa dell'interno che si incontra proseguendo dritti (entro 3 m),
+# nel posto della facciata piu' vicino, al posto della finestra del piano terra
+PORTE_VICOLI = [
+    ((-69.58, 54.47), (1.0, 0.0), "vicolo 5 (nobili): finiva contro muri ciechi, ora e' l'accesso alla casa in fondo"),
+]
 SALVA         = True
 RENDER        = False         # True = renderizza subito tutte le CAMERE_FINALI in CARTELLA_RENDER
 try:
@@ -960,6 +983,7 @@ I = {n: i for i, n in enumerate(MB)}
 H0, HF = 3.3, 2.8
 FACCIATE = []   # (matrice, larghezza, stile, bottega) per piazzare oggetti davanti alle case
 APERTURE = []   # finestre e porte marcate per il controllo finale: (tipo, verso esterno, tassello, facciata)
+PORTA_EDIFICIO = {}   # nome dell'edificio -> x della porta d'ingresso sulla facciata (sistema dell'edificio)
 INFO_AP = {}    # numero apertura -> (oggetto, centro, verso esterno, z del centro, mezza altezza, mezza larghezza)
 
 def segna_apertura(det, n0, tipo, fuori, tassello=None):
@@ -1328,7 +1352,8 @@ def materiali_casa(stile, Z=None):
             pend = max(pend, math.radians(46))
     return mt0, ms, mtet, pend
 
-def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, lati=(False, False), Z=None):
+def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, lati=(False, False), Z=None, porta=None):
+    # porta = posto della porta d'ingresso sulla facciata (0 = il primo); None = a caso
     mt0, ms, mtet, pend = materiali_casa(stile, Z)
     imp = rc(['imposte_verdi', 'imposte_rosse', 'imposte_blu', 'assi'])
     j = 0.32 if stile == 'graticcio' else 0.0
@@ -1351,7 +1376,9 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
         piani.append((k, z0, H0 if k == 0 else HF, -j * k))
     zt = piani[-1][1] + piani[-1][2]; yft = piani[-1][3]
     nw = max(1, int(W / 2.3))
-    porta_i = RNG.randrange(nw)
+    porta_i = RNG.randrange(nw)   # estratto anche con la porta fissata: la sequenza casuale non cambia
+    if porta is not None:
+        porta_i = min(porta, nw - 1)
     pc = I['pietra_cornici']
     balc = None
     if pal:
@@ -1373,6 +1400,7 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
             ib = min(ib, nw - 1)
             if ib != porta_i and (1, ib) != vp['stemma']:
                 balc = (1, ib)
+    PORTA_EDIFICIO[nome] = W * (porta_i + 0.5) / nw   # come in aperture(): per allinearci cortili e accessori
     for (k, z0, h, yf) in piani:
         mw = mt0 if k == 0 else ms
         mcut = pc if mw.startswith('intonaco') else I[mw]
@@ -1640,8 +1668,9 @@ def travi_interne(det, L, nw, n, zt):
                     zm = (zl + zh) / 2; B(xa, xb, zm - 0.07, zm + 0.07, 0.08)
     B(-sp, L, zt - 0.22, zt)
 
-def casa_semplice(det, W, D, n, M, Z=None):
-    """Casa dell'interno: stesse masse e tetti delle case sulle strade, dettagli ridotti."""
+def casa_semplice(det, W, D, n, M, Z=None, porta_extra=None):
+    """Casa dell'interno: stesse masse e tetti delle case sulle strade, dettagli ridotti. porta_extra = (facciata,
+    posto): una porta in piu' al piano terra al posto della finestra (PORTE_VICOLI), senza numeri casuali in piu'."""
     stile, tetto = scegli_stile(Z)
     mt0, ms, mtet, pend = materiali_casa(stile, Z)
     imp = rc(['imposte_verdi', 'imposte_rosse', 'imposte_blu', 'assi', None])
@@ -1663,7 +1692,7 @@ def casa_semplice(det, W, D, n, M, Z=None):
                 z0 = 0.0 if k == 0 else H0 + (k - 1) * HF
                 for i in range(nw):
                     xc = L * (i + 0.5) / nw; n0 = len(det.faces)
-                    if k == 0 and i == porta_i:
+                    if k == 0 and (i == porta_i or (f, i) == porta_extra):
                         box(det, (xc - 0.55, -0.04, 0.0), (xc + 0.55, 0.0, 2.2), I['assi'])
                         box(det, (xc - 0.7, -0.1, 2.2), (xc + 0.7, 0.0, 2.38), I['pietra_cornici'])
                         segna_apertura(det, n0, 'porta', (0, -1, 0))
@@ -2159,7 +2188,16 @@ P_ERBA = (0.25, 60.0, 0.5)            # macchie d'erba da lastricare: area minim
 P_COLORI = dict(                      # colori della mappa dei percorsi (nessun verde: non e' erba)
     fondo=(0.80, 0.78, 0.72), fuori=(0.60, 0.60, 0.58), chiuso=(0.69, 0.69, 0.69), stretto=(0.86, 0.80, 0.93),
     rete=(0.98, 0.98, 0.97), strada=(0.99, 0.90, 0.55), costruzioni=(0.25, 0.22, 0.2), interno=(0.50, 0.33, 0.22),
-    aperto=(0.2, 0.5, 0.95), isolata=(0.9, 0.15, 0.1), strozzata=(0.85, 0.3, 0.75), cieco=(1.0, 0.55, 0.0))
+    aperto=(0.2, 0.5, 0.95), isolata=(0.9, 0.15, 0.1), strozzata=(0.85, 0.3, 0.75), cieco=(1.0, 0.55, 0.0),
+    eccezione=(0.45, 0.8, 0.8))
+
+def _eccezione_di(p):
+    """L'eccezione di ECCEZIONI_PERCORSI il cui riquadro contiene il punto p, o None."""
+    for e in ECCEZIONI_PERCORSI:
+        x0, y0, x1, y1 = e['rett']
+        if x0 <= p[0] <= x1 and y0 <= p[1] <= y1:
+            return e
+    return None
 
 class _Griglia:
     def __init__(self, margine=3.0, passo=None):
@@ -2572,6 +2610,12 @@ class Percorsi:
             if area < 2.0 or self._interno(c):
                 continue
             self.strozzate.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
+        # eccezioni (ECCEZIONI_PERCORSI): strozzature accettate, ne' contate ne' corrette
+        self.escluse = []
+        for z in list(self.strozzate):
+            e = _eccezione_di(z['centro'])
+            if e is not None:
+                z['eccezione'] = e['nome']; self.escluse.append(z); self.strozzate.remove(z)
         self.ciechi = self._ciechi(self.principale)
         self._costi = None
         return len(self.isolate), len(self.strozzate), len(self.ciechi)
@@ -2914,6 +2958,76 @@ class Percorsi:
         self.dati_blocchi[v['blocco']] = _dati_bm(inn.det)   # il blocco ha facce nuove: si rilegge
         z['esito'] = 'murata'
 
+    def applica_eccezioni(self):
+        """Prima del controllo: toglie gli elementi dell'interno indicati in ECCEZIONI_PERCORSI ('togli'); il loro
+        lotto diventa lastricato. Nessun numero casuale. Annota in e['tolti'] cosa ha tolto (o cosa manca)."""
+        self.tolti_eccezioni = {}
+        for e in ECCEZIONI_PERCORSI:
+            fatti = []
+            for p in e.get('togli', ()):
+                vicine = []
+                for v in self.inn.voci:
+                    if v['tolto'] or v['tipo'] not in P_MIN:
+                        continue
+                    c = v['M'] @ Vector((v['W'] / 2, v['D'] / 2, 0))
+                    d = math.hypot(c.x - p[0], c.y - p[1])
+                    if d <= 1.5:
+                        vicine.append((d, v, c))
+                if not vicine:
+                    fatti.append(f"NESSUN elemento dell'interno entro 1,5 m da {p}: da ricontrollare")
+                    continue
+                _, v, c = min(vicine, key=lambda t: t[0])
+                self.inn.pavimenta(v['M'], 0, 0, v['W'], v['D'])
+                v['tolto'] = True; v['esito'] = 'tolto (eccezione)'; v['versione'] = v.get('versione', 0) + 1
+                fatti.append(f"tolta {v['tipo']} ({c.x:.1f}; {c.y:.1f}) {v['W']:.1f} x {v['D']:.1f} m")
+            self.tolti_eccezioni[e['nome']] = fatti
+
+    def larghezza_passaggio(self, da, rett, passo=0.05):
+        """Larghezza del passaggio piu' largo dal punto 'da' a una strada dentro il riquadro 'rett': la piu' grande
+        w per cui le celle libere a piu' di w/2 dagli ostacoli (come per la rete larga) collegano 'da' alla strada."""
+        G = self.G; x0, y0, x1, y1 = rett
+        i0, i1 = max(0, int((x0 - G.x0) / P_PASSO)), min(G.nx, int((x1 - G.x0) / P_PASSO) + 1)
+        j0, j1 = max(0, int((y0 - G.y0) / P_PASSO)), min(G.ny, int((y1 - G.y0) / P_PASSO) + 1)
+        sh = (G.ny, G.nx)
+        libero = ((~self.blocco) & self.dentro).reshape(sh)[j0:j1, i0:i1]
+        strada = self.strada.reshape(sh)[j0:j1, i0:i1]
+        cx = G.cx[j0:j1, i0:i1]; cy = G.cy[j0:j1, i0:i1]
+        vicino_da = np.hypot(cx - da[0], cy - da[1]) <= 1.0
+        for w in np.arange(2 * LARGHEZZA_VICOLI, 0.75 - 1e-6, -passo):
+            ok = ~_dilata(~libero, max(0.0, (w / 2 - 0.15) / P_PASSO)) & libero
+            seme = np.argwhere(ok & vicino_da)
+            if not len(seme):
+                continue
+            visto = np.zeros_like(ok); coda = [tuple(s) for s in seme]
+            for s in coda:
+                visto[s] = True
+            while coda:   # riempimento a 4 vicini dentro il riquadro
+                a, b = coda.pop()
+                if strada[a, b]:
+                    return round(float(w), 2)
+                for aa, bb in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if 0 <= aa < ok.shape[0] and 0 <= bb < ok.shape[1] and ok[aa, bb] and not visto[aa, bb]:
+                        visto[aa, bb] = True; coda.append((aa, bb))
+        return None
+
+    def stampa_eccezioni(self):
+        """Elenco delle eccezioni con il motivo, cosa hanno fatto in questa generazione e, per i passaggi
+        accettati sotto LARGHEZZA_VICOLI, la larghezza misurata sulla scena finale."""
+        print(f"Eccezioni al controllo dei percorsi (ECCEZIONI_PERCORSI): {len(ECCEZIONI_PERCORSI)}")
+        for e in ECCEZIONI_PERCORSI:
+            print(f"  - {e['nome']}: {e['motivo']}")
+            for f in getattr(self, 'tolti_eccezioni', {}).get(e['nome'], []):
+                print("      ", f)
+            if 'passaggio' in e:
+                w = self.larghezza_passaggio(e['da'], e['passaggio'])
+                esito = ("NON COLLEGATO alla strada" if w is None else
+                         f"largo circa {w:.2f} m (accettato da {e['larghezza']:.2f} m)" +
+                         ("" if w + 1e-6 >= e['larghezza'] else " SOTTO LA LARGHEZZA ACCETTATA"))
+                print(f"       passaggio da {e['da']} alla strada: {esito}")
+            esc = [z for z in getattr(self, 'escluse', []) if z['eccezione'] == e['nome']]
+            print(f"       strozzature escluse dal controllo dei {LARGHEZZA_VICOLI:g} m: {len(esc)}",
+                  ", ".join(f"({z['centro'][0]:.1f}; {z['centro'][1]:.1f}) {z['area']:.1f} m2" for z in esc))
+
     def _xy(self, c):
         return (round(float(self.G.cx.ravel()[c]), 2), round(float(self.G.cy.ravel()[c]), 2))
 
@@ -2954,6 +3068,7 @@ class Percorsi:
         img[(self.padrone >= 0) & self.blocco] = C['interno']
         for z in self.isolate: img[z['celle']] = C['isolata']
         for z in self.strozzate: img[z['celle']] = C['strozzata']
+        for z in getattr(self, 'escluse', []): img[z['celle']] = C['eccezione']
         for rm in self.ciechi: img[rm['celle']] = C['cieco']
         for cam, _ in self.aperti:
             m = np.zeros(G.nx * G.ny, bool); m[cam] = True
@@ -2965,7 +3080,8 @@ class Percorsi:
                 (C['chiuso'], "SPAZI CHIUSI (INTERNI DELLE CASE)"), (C['fuori'], "FUORI DALLE MURA"),
                 (C['costruzioni'], "OSTACOLI: MURI, MURA, OGGETTI"), (C['interno'], "CASE, RIMESSE, ORTI DELL'INTERNO"),
                 (C['aperto'], "PASSAGGI APERTI DALLE CORREZIONI"), (C['isolata'], "ZONE ISOLATE"),
-                (C['strozzata'], f"STROZZATURE (ACCESSI < {lv} M)"), (C['cieco'], "VICOLI CIECHI")]
+                (C['strozzata'], f"STROZZATURE (ACCESSI < {lv} M)"), (C['cieco'], "VICOLI CIECHI"),
+                (C['eccezione'], "STROZZATURE ACCETTATE (ECCEZIONI)")]
         leg = _legenda(im.shape[1], voci, "MAPPA DEI PERCORSI - NORD IN ALTO", (10, int(round(10 / P_PASSO * scala))))
         im = np.concatenate([leg[::-1], im], 0)             # legenda sotto la pianta
         h, w = im.shape[:2]
@@ -3010,7 +3126,7 @@ def ricostruisci(v):
             v['nuovo'].free()
         bm = nuovo_bm()
         if v['tipo'] == 'casa':
-            casa_semplice(bm, v['W'], v['D'], v['n'], v['M'], v['Z'])
+            casa_semplice(bm, v['W'], v['D'], v['n'], v['M'], v['Z'], v.get('porta_extra'))
         elif v['tipo'] == 'rimessa':
             rimessa(bm, v['W'], v['D'], v['M'])
         else:
@@ -3018,6 +3134,34 @@ def ricostruisci(v):
         v['nuovo'] = bm
     finally:
         RNG = vecchio
+
+def porte_vicoli(inn):
+    """PORTE_VICOLI: in fondo ai vicoli ciechi voluti, una porta sulla prima casa dell'interno che si incontra
+    proseguendo dritti dal fondo del vicolo, nel posto della facciata piu' vicino (al posto della finestra del
+    piano terra). La casa si rifa' con lo stesso stato del generatore casuale: la sequenza del borgo non cambia."""
+    for p, verso, motivo in PORTE_VICOLI:
+        meglio = None
+        for v in inn.voci:
+            if v['tolto'] or v['tipo'] != 'casa':
+                continue
+            Mi = v['M'].inverted()
+            q = Mi @ Vector((p[0], p[1], 0)); dq = Mi.to_3x3() @ Vector((verso[0], verso[1], 0)).normalized()
+            for f, (L, Mf) in enumerate(facce_casa(v['W'], v['D'])):
+                Fi = Mf.inverted(); qf = Fi @ q; df = Fi.to_3x3() @ dq   # x lungo la facciata, -y verso fuori
+                if qf.y >= 0 or df.y < 0.3:   # punto dietro la facciata, o si va di sbieco o all'indietro
+                    continue
+                t = -qf.y / df.y; x = qf.x + t * df.x   # dove il raggio dal fondo del vicolo tocca il muro
+                if 0.0 <= x <= L and (meglio is None or t < meglio[0]):
+                    meglio = (t, v, f, L, x)
+        if meglio is None or meglio[0] > 3.0:
+            print(f"Porta in fondo al vicolo {p}: NESSUNA casa dell'interno entro 3 m ({motivo})")
+            continue
+        d, v, f, L, x = meglio
+        nw = max(1, int(L / 2.6)); i = min(nw - 1, max(0, int(x / L * nw)))
+        v['porta_extra'] = (f, i); ricostruisci(v); v['versione'] = v.get('versione', 0) + 1
+        c = v['M'] @ Vector((v['W'] / 2, v['D'] / 2, 0))
+        print(f"Porta in fondo al vicolo {p}: casa ({c.x:.1f}; {c.y:.1f}) {v['W']:.1f} x {v['D']:.1f} m, facciata {f}, "
+              f"posto {i + 1} di {nw}, a {d:.1f} m dal fondo del vicolo - {motivo}")
 
 def riassunto_percorsi(P, inn):
     """Stampa cosa ha trovato il controllo (prima delle correzioni e alla fine) e cosa e' cambiato."""
@@ -3037,6 +3181,7 @@ def riassunto_percorsi(P, inn):
         elenco("fessure murate (chiuse fra case sulle vie)", P.murate, 'area')
     print("Percorsi ALLA FINE:")
     elenco("zone isolate", P.isolate, 'area'); elenco("strozzature", P.strozzate, 'area'); elenco("vicoli ciechi", P.ciechi, 'lung')
+    P.stampa_eccezioni()
     cambi = {}
     for v in inn.voci:
         if v.get('esito'):
@@ -3055,6 +3200,8 @@ def riassunto_percorsi(P, inn):
 def percorsi(inn, correggi=True, cartella=None):
     """Controllo di percorribilita' (e correzioni): restituisce l'ultima analisi e il riassunto dei giri."""
     t = time.time(); P = Percorsi(inn); giri = []; aggiornata = True   # l'ultima analisi vale per la scena attuale
+    if inn is not None:
+        P.applica_eccezioni()   # ECCEZIONI_PERCORSI: elementi da togliere prima del controllo
     for g in range(P_GIRI if correggi else 1):
         P.rasterizza(); ni, ns, nc = P.analizza()
         giri.append((ni, ns, nc))
@@ -4305,33 +4452,42 @@ def conceria(coll, pav):
     M, W, D = lotto(LOTTO_CONCERIA, 'N')
     det = nuovo_bm()
     yb = 5.4
-    edificio("Conceria", W - 0.6, D - yb - 0.2, 2, 'pietra', 'lato', M @ T(0.3, yb, 0), coll, lati=(True, True))
+    # porta del laboratorio al terzo posto della facciata (x 7,4 m del lotto, era il secondo): l'asse del cortile
+    # cade dove stava gia' il varco fra le vasche e ci stanno tutte e 10 le vasche
+    edificio("Conceria", W - 0.6, D - yb - 0.2, 2, 'pietra', 'lato', M @ T(0.3, yb, 0), coll, lati=(True, True), porta=2)
     pav.pavimenta(M, 0.0, 0.0, W, yb)
-    # vasche rotonde in pietra con calce, concia e tinture
+    # cortile sull'asse nord-sud della porta del laboratorio (x del lotto): varco fra le vasche, varco fra le
+    # rastrelliere e porta allineati (prima il varco delle rastrelliere era 1 m a lato e copriva meta' porta)
+    xp = 0.3 + PORTA_EDIFICIO["Conceria"]
+    varco_vasche, passo, rv = 2.5, 1.75, 0.78   # varco fra i bordi, passo delle colonne (come fra le file), raggio
+    varco_rastr = 1.6                           # varco fra le rastrelliere (porta larga 1,2 m)
+    # vasche rotonde in pietra con calce, concia e tinture: 3 colonne a est dell'asse e 2 a ovest, su due file
     liquidi = ['calce', 'conciante', 'conciante', 'tintura_rossa', 'tintura_ocra', 'calce']
+    xa, xb = xp - varco_vasche / 2 - rv, xp + varco_vasche / 2 + rv   # prima colonna a est e a ovest del varco
+    colonne = [(0, xa - 2 * passo), (1, xa - passo), (2, xa), (4, xb), (5, xb + passo)]   # (colonna di prima, x)
+    if colonne[0][1] - rv < 0.0 or colonne[-1][1] + rv > W + 0.01:
+        print("ATTENZIONE: le vasche della conceria escono dal lotto", [round(x, 2) for _, x in colonne])
     for r_ in range(2):
-        for c in range(6):   # passaggio di 2,7 m al posto della quarta vasca (prima 29 cm fra le vasche: un muro)
-            if c == 3:
-                continue
-            x, y = 1.1 + c * 1.85 + (0.6 if c > 3 else 0.0), 0.95 + r_ * 1.75
+        for c, x in colonne:
+            y = 0.95 + r_ * 1.75
             Mv = M @ T(x, y, 0)
-            lathe(det, [(0.78, 0.0), (0.78, 0.45), (0.62, 0.45), (0.62, 0.05)], 20, I['pietra_muro'], Mv, chiuso=True)
+            lathe(det, [(rv, 0.0), (rv, 0.45), (0.62, 0.45), (0.62, 0.05)], 20, I['pietra_muro'], Mv, chiuso=True)
             lathe(det, [(0.63, 0.25), (0.63, 0.32)], 20, I[liquidi[(c + 2 * r_) % len(liquidi)]], Mv)
     # rastrelliere con le pelli stese ad asciugare
     pelle = [(0.0, 0.1), (0.25, 0.0), (0.6, 0.05), (0.95, 0.0), (1.2, 0.12), (1.15, 0.5), (1.25, 0.85), (0.9, 0.95),
              (0.55, 0.88), (0.2, 0.95), (-0.05, 0.8), (0.05, 0.45)]
-    # due rastrelliere con un varco di 1,2 m in mezzo (prima 0,6 m: la striscia fra pelli e muro era chiusa); i conti
-    # delle pelli usano ancora le misure di prima, cosi' la sequenza casuale non cambia
-    for (x0, x1), (n0, n1) in (((0.4, 5.6), (0.4, 5.3)), ((6.2, W - 0.4), (6.5, W - 0.4))):
-        yr = yb - 0.8
+    # le 6 misure delle pelli si estraggono come prima (stessi numeri casuali, stesso ordine): 4 pelli sulla
+    # rastrelliera lunga a est del varco, 2 su quella a ovest
+    misure = [rr(0.85, 1.05) for _ in range(6)]
+    yr = yb - 0.8
+    for (n0, n1), pelli in (((0.4, xp - varco_rastr / 2), misure[:4]), ((xp + varco_rastr / 2, W - 0.4), misure[4:])):
         for x in (n0, n1):
             _bx(det, M, (x - 0.06, yr - 0.06, 0), (x + 0.06, yr + 0.06, 2.3), 'legno_travi')
         _bx(det, M, (n0, yr - 0.05, 2.2), (n1, yr + 0.05, 2.3), 'legno_travi')
-        x = x0 + 0.15
-        while x < x1 - 1.3:
-            s = rr(0.85, 1.05); xd = x + (n0 - x0)
+        tratto = (n1 - n0 - 0.3) / len(pelli)   # ogni pelle centrata nel suo tratto di trave
+        for k, s in enumerate(pelli):
+            xd = n0 + 0.15 + k * tratto + (tratto - 1.25 * s) / 2
             prism(det, [(xd + u * s, 2.2 - v * 1.6 * s) for u, v in pelle], yr + 0.06, yr + 0.08, I['cuoio'], 'y', M)
-            x += 1.35
     ob = oggetto("Conceria_dettagli", det, MB, coll); uv_finale(ob); smussa(ob, 0.008)
 
 def pozzo(coll):
@@ -5219,6 +5375,7 @@ def main():
             os.makedirs(CARTELLA_PERCORSI, exist_ok=True)
             P, _ = percorsi(inn, PERCORSI_CORREGGI, CARTELLA_PERCORSI)
             riassunto_percorsi(P, inn)
+        porte_vicoli(inn)
         inn.chiudi()
         print("Interno degli isolati chiuso", round(time.time() - t0, 1))
     if CONTROLLA_APERTURE:
