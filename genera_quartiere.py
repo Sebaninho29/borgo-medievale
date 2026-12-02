@@ -1984,8 +1984,8 @@ class Interno:
         self.blocchi.append(nuovo_bm()); self.det = self.blocchi[-1]
 
     def _voce(self, tipo, W, D, M, **altro):
-        return dict(tipo=tipo, W=W, D=D, M=M.copy(), stato=RNG.getstate(), blocco=len(self.blocchi) - 1,
-                    v0=len(self.det.verts), **altro)
+        return dict(tipo=tipo, W=W, D=D, M=M.copy(), stato=RNG.getstate(), stato_d=RNG_D.getstate(),
+                    blocco=len(self.blocchi) - 1, v0=len(self.det.verts), **altro)
 
     def _registra(self, v):
         v['v1'] = len(self.det.verts); v['nuovo'] = None; v['tolto'] = False; self.voci.append(v)
@@ -3117,10 +3117,12 @@ def _taglio(q, W, D, r, minimi, passo=0.25):
     return meglio[1:]
 
 def ricostruisci(v):
-    """Rifa' un elemento dell'interno con le misure nuove e lo stesso stato del generatore casuale (stessi stile,
-    colori e tetto); RNG del borgo resta dov'era."""
-    global RNG
+    """Rifa' un elemento dell'interno con le misure nuove e lo stesso stato dei generatori casuali (stessi stile,
+    colori e tetto da RNG, stesso verso delle saette da RNG_D); RNG e RNG_D del borgo restano dov'erano, cosi' il
+    risultato non dipende dall'ordine in cui le correzioni ricostruiscono le case."""
+    global RNG, RNG_D
     vecchio = RNG; RNG = random.Random(); RNG.setstate(v['stato'])
+    vecchio_d = RNG_D; RNG_D = random.Random(); RNG_D.setstate(v['stato_d'])
     try:
         if v['nuovo'] is not None:
             v['nuovo'].free()
@@ -3133,7 +3135,7 @@ def ricostruisci(v):
             orto(bm, v['W'], v['D'], v['M'])
         v['nuovo'] = bm
     finally:
-        RNG = vecchio
+        RNG = vecchio; RNG_D = vecchio_d
 
 def porte_vicoli(inn):
     """PORTE_VICOLI: in fondo ai vicoli ciechi voluti, una porta sulla prima casa dell'interno che si incontra
