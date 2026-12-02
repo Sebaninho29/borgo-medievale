@@ -39,6 +39,12 @@ CORSI_PAGLIA = 4            # corsi di paglia per ripetizione della texture (2,5
 SEGMENTI_TRONCO = 32        # tronchi del falegname ricostruiti lisci, con UV cilindriche
 TINTA_ARDESIA = (0.6, 0.66, 0.76)   # lastre di ardesia sul web: grigio-azzurro, non beige
 EMISSIONE_BRACE = 2.0       # la brace (30 in Cycles) sul web diventava una macchia bianca
+CUOCI = ('foglie', 'fieno')  # materiali procedurali senza immagine (rilievo Voronoi o rumore): colore e normale cotti
+LATO_CUOCI = 1024            # in immagini da 1 m di lato che si ripetono senza giunte
+SCURO_CAVITA, CHIARO_CIUFFI = 0.72, 1.15   # colore cotto: fattore sul colore di base nelle cavita' e sui ciuffi
+# il selciato delle strade ha sul web uno spostamento di profondita' forte (citta.js) per vincere sul suolo:
+# gli altri oggetti con lo stesso materiale (lastricato dei passaggi e dei cortili) usano una copia senza
+LASTRICATO_SPOSTATO = ('Selciato',)
 # vento: tipo di tela nel canale B dell'AO (codice / 8); G = liberta', A = dondolio dei festoni (citta.js, VENTO_GLSL)
 TELE = {'stendardo': 1, 'banderuola': 2, 'telo': 3, 'tenda': 4, 'festone': 5, 'insegna': 6}
 # oggetti rigidi che dondolano a pendolo attorno all'asse Y locale passante per l'origine (tipo 'insegna')
@@ -208,6 +214,96 @@ def _immagine_su(nt, b, img, scala, sock='Base Color'):
         nt.links.new(nm.outputs['Normal'], b.inputs['Normal']); return nm
     nt.links.new(t.outputs['Color'], b.inputs[sock])
 
+def cuoci_procedurale(m):
+    """Colore e normale (spazio tangente, OpenGL) di un materiale procedurale senza immagine, cotti con Cycles in
+    immagini LATO_CUOCI px che coprono 1 m di UV. Il rilievo e' quello del materiale (stesso nodo Voronoi o rumore,
+    stesse impostazioni, stesso Bump), calcolato su coordinate periodiche: le UV (u, v) diventano un toro in 4D,
+    (Ru cos 2pi u, Ru sin 2pi u, Rv cos 2pi v, Rv sin 2pi v), con 2pi R = 1 m per la scala del Mapping del materiale
+    (il fieno e' 6 volte piu' fitto in altezza): la texture si ripete ogni metro senza giunte. Il colore e' quello di
+    base del materiale (in Blender la variazione per isola cambia solo il tono di ogni pezzo). La scena non cambia:
+    tutto avviene in una scena temporanea che poi si cancella."""
+    nodi = m.node_tree.nodes
+    tex = next(n for n in nodi if n.type in ('TEX_VORONOI', 'TEX_NOISE'))
+    bump = next(n for n in nodi if n.type == 'BUMP')
+    uscita = next(l.from_socket.name for l in m.node_tree.links if l.from_node == tex and l.to_node == bump)
+    rgb = next(n for n in nodi if n.type == 'RGB').outputs[0].default_value[:3]
+    mp = next((n for n in nodi if n.type == 'MAPPING'), None)
+    sx, sy, sz = mp.inputs['Scale'].default_value if mp else (1.0, 1.0, 1.0)
+    ru, rv = sx / (2 * math.pi), sz / (2 * math.pi)            # u lungo l'orizzontale, v lungo la verticale
+    sc = bpy.data.scenes.new("_cuoci_" + m.name); sc.render.engine = 'CYCLES'; sc.cycles.samples = 16
+    sc.render.bake.margin = 0
+    me = bpy.data.meshes.new("_cuoci"); me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+    uv = me.uv_layers.new(); [setattr(uv.data[i], 'uv', c) for i, c in enumerate(((0, 0), (1, 0), (1, 1), (0, 1)))]
+    ob = bpy.data.objects.new("_cuoci", me); sc.collection.objects.link(ob)
+    w = bpy.data.materials.new("_cuoci_" + m.name); w.use_nodes = True; nt = w.node_tree; L = nt.links
+    b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'); out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+    tc = nt.nodes.new('ShaderNodeTexCoord'); se = nt.nodes.new('ShaderNodeSeparateXYZ'); L.new(tc.outputs['UV'], se.inputs[0])
+    def mat_(op, a, v):
+        n = nt.nodes.new('ShaderNodeMath'); n.operation = op
+        L.new(a, n.inputs[0]) if not isinstance(a, float) else None
+        n.inputs[1].default_value = v
+        return n.outputs[0]
+    def trig(op, s, r):
+        ang = mat_('MULTIPLY', s, 2 * math.pi); n = nt.nodes.new('ShaderNodeMath'); n.operation = op
+        L.new(ang, n.inputs[0]); return mat_('MULTIPLY', n.outputs[0], r)
+    cx = nt.nodes.new('ShaderNodeCombineXYZ')
+    L.new(trig('COSINE', se.outputs['X'], ru), cx.inputs['X']); L.new(trig('SINE', se.outputs['X'], ru), cx.inputs['Y'])
+    L.new(trig('COSINE', se.outputs['Y'], rv), cx.inputs['Z'])
+    t2 = nt.nodes.new(tex.bl_idname)
+    if tex.type == 'TEX_VORONOI':
+        t2.voronoi_dimensions = '4D'
+        for pr in ('feature', 'distance', 'normalize'):
+            if hasattr(tex, pr): setattr(t2, pr, getattr(tex, pr))
+    else:
+        t2.noise_dimensions = '4D'
+        for pr in ('noise_type', 'normalize'):
+            if hasattr(tex, pr): setattr(t2, pr, getattr(tex, pr))
+    for s in tex.inputs:
+        if s.name not in ('Vector', 'W') and not s.is_linked and s.name in t2.inputs and hasattr(s, 'default_value'):
+            t2.inputs[s.name].default_value = s.default_value
+    L.new(cx.outputs[0], t2.inputs['Vector']); L.new(trig('SINE', se.outputs['Y'], rv), t2.inputs['W'])
+    b2 = nt.nodes.new('ShaderNodeBump')
+    b2.inputs['Strength'].default_value = bump.inputs['Strength'].default_value
+    b2.inputs['Distance'].default_value = bump.inputs['Distance'].default_value
+    L.new(t2.outputs[uscita], b2.inputs['Height']); L.new(b2.outputs['Normal'], b.inputs['Normal'])
+    # colore: quello di base, piu' scuro nelle cavita' del rilievo e piu' chiaro sui ciuffi (un'immagine a tinta
+    # unita, prune() di prepara_citta.mjs la trasformerebbe in un colore e basta)
+    mr = nt.nodes.new('ShaderNodeMapRange'); mr.clamp = True
+    lo, hi = (0.0, 0.6) if tex.type == 'TEX_VORONOI' else (0.3, 0.7)
+    for k, v in (('From Min', lo), ('From Max', hi), ('To Min', SCURO_CAVITA), ('To Max', CHIARO_CIUFFI)):
+        mr.inputs[k].default_value = v
+    L.new(t2.outputs[uscita], mr.inputs['Value'])
+    mc = nt.nodes.new('ShaderNodeVectorMath'); mc.operation = 'SCALE'; mc.inputs[0].default_value = rgb
+    L.new(mr.outputs[0], mc.inputs['Scale'])
+    em = nt.nodes.new('ShaderNodeEmission'); L.new(mc.outputs[0], em.inputs['Color'])
+    me.materials.append(w)
+    immagini = {}
+    for tipo, nome, dati in (('EMIT', m.name + "_cotto_col", False), ('NORMAL', m.name + "_cotto_nor", True)):
+        img = bpy.data.images.new(nome, LATO_CUOCI, LATO_CUOCI, alpha=False)
+        if dati:
+            img.colorspace_settings.name = 'Non-Color'
+        ti = nt.nodes.new('ShaderNodeTexImage'); ti.image = img; nt.nodes.active = ti
+        L.new((em if tipo == 'EMIT' else b).outputs[0], out.inputs['Surface'])
+        with bpy.context.temp_override(scene=sc, view_layer=sc.view_layers[0], active_object=ob, object=ob,
+                                       selected_objects=[ob], selected_editable_objects=[ob]):
+            ob.select_set(True, view_layer=sc.view_layers[0]); sc.view_layers[0].objects.active = ob
+            bpy.ops.object.bake(type=tipo, normal_space='TANGENT', use_clear=True, margin=0)
+        immagini[tipo] = salva(img, nome, 'PNG' if dati else 'JPEG')
+        if dati:
+            img.colorspace_settings.name = 'Non-Color'
+    bpy.data.objects.remove(ob); bpy.data.meshes.remove(me); bpy.data.materials.remove(w); bpy.data.scenes.remove(sc)
+    print("Cotto", m.name, f"({tex.type}, uscita {uscita}, scala {tuple(round(v, 2) for v in (sx, sy, sz))}):",
+          [i.name for i in immagini.values()])
+    return immagini['EMIT'], immagini['NORMAL']
+
+_MAT_LASTRICATO = {}
+def materiale_lastricato(w):
+    """Copia del materiale web del selciato per il lastricato di passaggi e cortili: stesse immagini, altro nome
+    (citta.js da' lo spostamento di profondita' forte solo ai materiali che iniziano per 'selciato')."""
+    if w.name not in _MAT_LASTRICATO:
+        c = w.copy(); c.name = w.name.replace('selciato', 'lastricato', 1); _MAT_LASTRICATO[w.name] = c
+    return _MAT_LASTRICATO[w.name]
+
 _MAT_WEB = {}
 def materiale_web(m):
     if m.name in _MAT_WEB:
@@ -225,7 +321,11 @@ def materiale_web(m):
         b.inputs['Roughness'].default_value = 0.9
     if m.name == 'brace' and d['emissione']:
         d['emissione'] = (d['emissione'][0], min(d['emissione'][1], EMISSIONE_BRACE))
-    if m.name == 'paglia' and d['diff'] is not None:
+    if m.name in CUOCI:   # procedurale senza immagine: colore e rilievo cotti in immagini che si ripetono ogni metro
+        col, nor = cuoci_procedurale(m)
+        _immagine_su(nt, b, col, (1.0, 1.0))
+        _immagine_su(nt, b, nor, (1.0, 1.0), 'Normal').inputs['Strength'].default_value = 1.0
+    elif m.name == 'paglia' and d['diff'] is not None:
         _immagine_su(nt, b, tetto_leggibile(immagine_web(d['diff'], d['tinta'], d['sat'], lato=lato), 'paglia_corsi',
                                             corsi=CORSI_PAGLIA, luce=1.7), (d['scala'], d['scala']))
     elif m.name == 'ardesia' and d['diff'] is not None:   # lastre grigio-azzurre (la tinta di Cycles non arrivava)
@@ -849,6 +949,8 @@ def main():
             nm = originali[i]
             primo = originali.index(nm)
             w, d = materiale_web(s.material)
+            if nm == 'selciato' and not ob.name.startswith(LASTRICATO_SPOSTATO):
+                w = materiale_lastricato(w)
             if nm in dip and i != primo and d['diff'] is not None:   # lo slot aggiunto per i muri dipinti
                 s.material = materiale_finestre(nm, d)
             else:

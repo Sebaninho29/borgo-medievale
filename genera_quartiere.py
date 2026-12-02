@@ -109,7 +109,12 @@ SAGRATO          = (-22.1, 28.3, 8.2, 46.4)     # (x0, y0, x1, y1)
 PIAZZETTA_POZZO  = (4.3, -46.4, 20.4, -36.5)
 LOTTO_CHIESA      = (-18.1, 46.4, -1.9, 76.7)     # 3 Chiesa di San Michele
 LOTTO_PALAZZETTO  = (-60.4, 22.5, -44.3, 36.8)    # 13 Palazzetto nobile (affacciato su Via dei Nobili)
-LOTTO_TORRE_NOBILI = (-48.2, -6.0, -42.3, 3.5)    # 14 Torre dei Nobili (con la scala di legno a nord)
+LOTTO_TORRE_NOBILI = (-48.2, -6.0, -42.3, 3.5)    # 14 Torre dei Nobili (con la scala in pietra a nord)
+SCALA_TORRE = (16, 0.24, 1.1, 7)  # scala a L della Torre dei Nobili: alzate fino alla soglia della porta (3,2 m: 16 da
+                                  # 0,20 m), pedata e larghezza (m), alzate sotto il ripiano d'angolo (7: ripiano a
+                                  # 1,4 m). Dalla porta: pianerottolo, rampa lungo la facciata nord verso est, ripiano,
+                                  # rampa verso nord: il primo gradino guarda lo spiazzo, non la casa d'angolo di Via
+                                  # dei Nobili (regola P_SCALA_LIBERO)
 GIARDINI = [(-60.4, 36.8, -44.3, 60.6),           # giardino del palazzetto, dietro di esso
             (-78.6, 8.2, -62.5, 17.5), (-74.8, -16.1, -60.6, -4.1)]
 ORTI = [(55.7, -52.4, 68.7, -40.4), (74.8, -46.4, 88.7, -36.5), (91.0, -38.4, 99.0, -28.3),
@@ -1736,6 +1741,17 @@ def catasta(det, x0, x1, y0, y1, h, M):
 
 RIMESSE = []   # (matrice, larghezza, profondita') delle rimesse, per controlli e punti di vista
 
+SCALE = []     # scale del borgo (registra_scala): il controllo dei percorsi misura lo spazio davanti al primo gradino
+
+def registra_scala(nome, M, piede, verso, larg):
+    """Registra una scala per il controllo dei percorsi (Percorsi.controlla_scale). piede = punto medio dello spigolo
+    esterno del primo gradino, verso = direzione di salita, entrambi nel sistema di M (None = mondo); larg = larghezza
+    della rampa. Nessun numero casuale."""
+    M = M if M is not None else Matrix.Identity(4)
+    p = M @ Vector((piede[0], piede[1], 0.0)); v = M.to_3x3() @ Vector((verso[0], verso[1], 0.0)); v.z = 0.0
+    v.normalize()
+    SCALE.append(dict(nome=nome, piede=(p.x, p.y), verso=(v.x, v.y), larg=larg))
+
 def porta_rimessa(det, L, h):
     """Porta di tavole (o portone, se il lato e' largo) al centro di un lato della rimessa, nel sistema della
     facciata (x lungo il lato, -y verso fuori): telaio di travi, bandelle di ferro."""
@@ -2173,6 +2189,8 @@ P_LIQUIDI = ('acqua', 'calce', 'conciante', 'tintura')   # materiali di acqua e 
 P_CIECO = 6.0                         # lunghezza minima (m) di un ramo stretto senza uscita per dirlo vicolo cieco
 P_STRETTO = 3.0                       # un ramo e' "stretto" (vicolo) se in media e' largo meno di 2 x P_STRETTO m
 P_GIRI = 6                            # giri massimi di controllo + correzione
+P_SCALA_LIBERO = 1.5                  # spazio libero (m) davanti al primo gradino di ogni scala, su tutta la larghezza
+P_SCALA_QUOTE = (0.25, 0.7, 1.3, 1.9) # quote a cui si cercano ostacoli davanti alle scale (anche quelli bassi)
 P_MIN = {'casa': (4.0, 4.0, 20.0), 'rimessa': (3.0, 3.0, 9.0), 'orto': (3.0, 3.0, 9.0)}   # lato, lato, area minimi
 P_COSTO = {'casa': 15.0, 'rimessa': 6.0, 'orto': 6.0}   # costo di una cella del lotto nel cercare dove aprire
 P_FASCIA = 0.3                        # lastricato dei passaggi aperti: meta' LARGHEZZA_VICOLI + questo margine per lato (m)
@@ -2185,11 +2203,15 @@ P_Z_FASCIA = 0.004                    # quota del lastricato dei passaggi: sopra
                                       # (0,008) e lastricati (0,015), cosi' non copre la terra battuta vicino alle mura
 P_ERBA = (0.25, 60.0, 0.5)            # macchie d'erba da lastricare: area minima e massima (m2), quota minima del bordo
                                       # lastricato (le macchie piu' grandi o circondate da case sono prati voluti)
+P_UNIONE = 0.05                       # griglia con cui i pezzi del lastricato dei passaggi diventano una superficie unica (m)
+P_UNIONE_TOLL = 0.02                  # semplificazione dei contorni della superficie unica (m)
+P_COPRE = 0.15                        # facce orizzontali fra P_Z_FASCIA e questa quota: suolo gia' coperto, non si lastrica (m)
+P_SOTTO = 0.10                        # ...ma il lastricato entra di tanto sotto il loro bordo, per non lasciare fessure (m)
 P_COLORI = dict(                      # colori della mappa dei percorsi (nessun verde: non e' erba)
     fondo=(0.80, 0.78, 0.72), fuori=(0.60, 0.60, 0.58), chiuso=(0.69, 0.69, 0.69), stretto=(0.86, 0.80, 0.93),
     rete=(0.98, 0.98, 0.97), strada=(0.99, 0.90, 0.55), costruzioni=(0.25, 0.22, 0.2), interno=(0.50, 0.33, 0.22),
     aperto=(0.2, 0.5, 0.95), isolata=(0.9, 0.15, 0.1), strozzata=(0.85, 0.3, 0.75), cieco=(1.0, 0.55, 0.0),
-    eccezione=(0.45, 0.8, 0.8))
+    eccezione=(0.45, 0.8, 0.8), scala_ok=(0.1, 0.1, 0.55), scala_corta=(0.75, 0.0, 0.0))
 
 def _eccezione_di(p):
     """L'eccezione di ECCEZIONI_PERCORSI il cui riquadro contiene il punto p, o None."""
@@ -2252,6 +2274,79 @@ class _Griglia:
         jj, ii = np.nonzero(dentro)
         return (jj + j0) * self.nx + (ii + i0)
 
+class _GrigliaLeggera(_Griglia):
+    """Come _Griglia ma senza le matrici dei centri delle celle (cx, cy), che a passi fini peserebbero centinaia
+    di MB: servono solo celle() e triangoli()."""
+    def __init__(self, margine=3.0, passo=None):
+        self.passo = passo or P_PASSO
+        xs = [p[0] for p in MURA]; ys = [p[1] for p in MURA]
+        self.x0, self.y0 = min(xs) - margine, min(ys) - margine
+        self.nx = int((max(xs) + margine - self.x0) / self.passo) + 1
+        self.ny = int((max(ys) + margine - self.y0) / self.passo) + 1
+
+def _semplifica_anello(P, tol):
+    """Douglas-Peucker su un contorno chiuso (n, 2): si spezza nel punto piu' lontano dal primo."""
+    if len(P) < 4:
+        return P
+    k = int(np.argmax(((P - P[0]) ** 2).sum(1)))
+    a = _semplifica(P[:k + 1], tol); b = _semplifica(np.vstack([P[k:], P[:1]]), tol)
+    return np.vstack([a[:-1], b[:-1]])
+
+def _contorni(m, x0, y0, p, toll, area_min=0.01):
+    """Contorni chiusi della maschera m (ny, nx) di celle di lato p con l'angolo in basso a sinistra in (x0, y0):
+    marching squares sui centri delle celle (i contorni passano a meta' fra una cella piena e una vuota, con gli
+    spigoli smussati a 45 gradi), poi semplificati di 'toll'. Nei quadrati a sella le due celle piene restano
+    separate. Due maschere complementari danno lo stesso contorno: nessuna fessura e nessuna sovrapposizione.
+    Restituisce una lista di anelli (n, 2) in coordinate di mondo; quelli piu' piccoli di area_min si scartano."""
+    a = np.zeros((m.shape[0] + 2, m.shape[1] + 2), bool); a[1:-1, 1:-1] = m   # bordo vuoto: contorni chiusi
+    H, W = a.shape; HN = H * (W - 1)
+    oh = a[:, :-1] != a[:, 1:]          # lato orizzontale (j, i)-(j, i+1) attraversato dal contorno
+    ov = a[:-1, :] != a[1:, :]          # lato verticale (j, i)-(j+1, i)
+    cb, ct, cl, cr = oh[:-1, :], oh[1:, :], ov[:, :-1], ov[:, 1:]   # lati del quadrato (j, i): sotto, sopra, sx, dx
+    n = cb.astype(np.int8) + ct + cl + cr
+    def lati_di(sel):   # indici solo dei quadrati scelti (la griglia intera a 5 cm peserebbe centinaia di MB)
+        jj, ii = np.nonzero(sel)
+        return jj, ii, (jj * (W - 1) + ii, (jj + 1) * (W - 1) + ii, HN + jj * W + ii, HN + jj * W + ii + 1)
+    seg = []
+    jj, ii, (ib, it, il, ir) = lati_di(n == 2)
+    lati = np.stack([cb[jj, ii], ct[jj, ii], cl[jj, ii], cr[jj, ii]], -1); ids = np.stack([ib, it, il, ir], -1)
+    o = np.argsort(~lati, axis=1, kind='stable')[:, :2]          # i due lati attraversati
+    seg.append(np.take_along_axis(ids, o, 1))
+    jj, ii, (B, T, L, R) = lati_di(n == 4)
+    if len(jj):
+        bl = a[jj, ii]                                           # cella in basso a sinistra piena: separa bl e tr
+        seg.append(np.stack([B, np.where(bl, L, R)], 1)); seg.append(np.stack([T, np.where(bl, R, L)], 1))
+    S_ = np.concatenate(seg) if seg else np.zeros((0, 2), np.int64)
+    if not len(S_):
+        return []
+    # ogni vertice sta in esattamente due segmenti: vicini e giro degli anelli
+    v = np.concatenate([S_[:, 0], S_[:, 1]]); w = np.concatenate([S_[:, 1], S_[:, 0]])
+    o = np.argsort(v, kind='stable'); v, w = v[o], w[o]
+    uv_, primo = np.unique(v, return_index=True)
+    nb = {}
+    for k, u in enumerate(uv_.tolist()):
+        nb[u] = (int(w[primo[k]]), int(w[primo[k] + 1]))
+    def xy(u):
+        if u < HN:
+            j, i = divmod(u, W - 1); return (x0 + i * p, y0 + (j - 0.5) * p)
+        j, i = divmod(u - HN, W); return (x0 + (i - 0.5) * p, y0 + j * p)
+    visti = set(); anelli = []
+    for u0 in nb:
+        if u0 in visti:
+            continue
+        giro = [u0]; visti.add(u0); prec, u = u0, nb[u0][0]
+        while u != u0:
+            giro.append(u); visti.add(u)
+            a1, a2 = nb[u]; prec, u = u, (a2 if a1 == prec else a1)
+        P = np.array([xy(q) for q in giro])
+        area = 0.5 * abs(np.dot(P[:, 0], np.roll(P[:, 1], -1)) - np.dot(P[:, 1], np.roll(P[:, 0], -1)))
+        if area < area_min:
+            continue
+        P = _semplifica_anello(P, toll)
+        if len(P) >= 3:
+            anelli.append(P)
+    return anelli
+
 def _dati_mesh(me, Mw=None):
     """Vertici in coordinate di mondo e topologia delle facce di una mesh (veloce, con foreach_get)."""
     nv = len(me.vertices); co = np.empty(nv * 3, np.float64); me.vertices.foreach_get('co', co); V = co.reshape(-1, 3)
@@ -2268,14 +2363,15 @@ def _dati_bm(bm):
     d = _dati_mesh(me); bpy.data.meshes.remove(me)
     return d
 
-def _sezioni(V, lv, ls, lt):
-    """Segmenti (x0, y0, x1, y1) dove le facce tagliano le quote P_QUOTE, con la vertice di partenza del lato."""
+def _sezioni(V, lv, ls, lt, quote=None):
+    """Segmenti (x0, y0, x1, y1) dove le facce tagliano le quote P_QUOTE (o "quote"), con la vertice di partenza del
+    lato."""
     if len(ls) == 0:
         return np.zeros((0, 4)), np.zeros(0, np.int64)
     L = len(lv); nxt = np.arange(1, L + 1); nxt[ls + lt - 1] = ls
     faccia = np.repeat(np.arange(len(ls)), lt)
     A = V[lv]; B = V[lv[nxt]]; segs = []; vert = []
-    for z in P_QUOTE:
+    for z in (P_QUOTE if quote is None else quote):
         s = (A[:, 2] - z) * (B[:, 2] - z) < 0
         if not s.any():
             continue
@@ -2941,6 +3037,101 @@ class Percorsi:
         print(f"Fessure sottili fra i lastricati chiuse: {nuovo.sum() * passo ** 2:.1f} m2", round(time.time() - t, 1), "s")
         return nuovo.sum() * passo ** 2
 
+    def unifica_lastricato(self):
+        """I pezzi del lastricato dei passaggi (fasce, poligoni ai gomiti, macchie d'erba e fessure chiuse: tutti a
+        quota P_Z_FASCIA) diventano una superficie unica, una per la pietra e una per la terra battuta, senza pezzi
+        sovrapposti: avevano la stessa texture ma un'occlusione diversa, e sul web sfarfallavano. Dove il suolo e'
+        gia' coperto da un'altra faccia orizzontale fra P_Z_FASCIA e P_COPRE (prato e vialetti dei giardini, orti,
+        selciato delle strade, strada di ronda, lastricati dei cortili) non si lastrica: il lastricato entra solo
+        P_SOTTO sotto il loro bordo, per non lasciare fessure. Dove pietra e terra battuta si sovrappongono resta la
+        pietra. Griglia da P_UNIONE m, contorni semplificati di P_UNIONE_TOLL e riempiti a triangoli.
+        Nessun numero casuale."""
+        t = time.time(); inn = self.inn; z0 = P_Z_FASCIA; e = 1e-6
+        G = _GrigliaLeggera(passo=P_UNIONE); N = G.nx * G.ny; sh = (G.ny, G.nx); p = G.passo
+
+        def triangoli(V, lv, ls, lt, sel):
+            """Triangoli a ventaglio (n, 3, 2) delle facce scelte."""
+            out = []
+            for k in range(1, int(lt[sel].max()) - 1) if sel.any() else ():
+                q = np.nonzero(sel & (lt > k + 1))[0]
+                out.append(np.stack([V[lv[ls[q]], :2], V[lv[ls[q] + k], :2], V[lv[ls[q] + k + 1], :2]], 1))
+            return np.concatenate(out) if out else np.zeros((0, 3, 2))
+
+        def celle(T3):
+            if not len(T3):
+                return np.zeros(0, np.int64)
+            a2 = np.abs((T3[:, 1, 0] - T3[:, 0, 0]) * (T3[:, 2, 1] - T3[:, 0, 1]) - (T3[:, 1, 1] - T3[:, 0, 1]) * (T3[:, 2, 0] - T3[:, 0, 0]))
+            return G.triangoli(T3[a2 > 1e-12])
+
+        def quote(V, lv, ls, lt):
+            """Quota minima e massima di ogni faccia."""
+            zl = V[lv, 2]; ok = lt > 0
+            zmin = np.full(len(ls), np.inf); zmax = np.full(len(ls), -np.inf)
+            if ok.any():
+                zmin[ok] = np.minimum.reduceat(zl, ls[ok]); zmax[ok] = np.maximum.reduceat(zl, ls[ok])
+            return zmin, zmax
+
+        # 1) pezzi dei passaggi: facce con tutti i vertici a P_Z_FASCIA, tolte dai due bmesh e rasterizzate
+        pezzi = {}; area_pezzi = 0.0
+        for nome, bm in (('pietra', inn.pav), ('terra', inn.terra)):
+            m = np.zeros(N, bool)
+            via = [f for f in bm.faces if all(abs(v.co.z - z0) < e for v in f.verts)]
+            if via:
+                area_pezzi += sum(f.calc_area() for f in via)
+                V, lv, ls, lt = _dati_bm(bm); zmin, zmax = quote(V, lv, ls, lt)
+                m[celle(triangoli(V, lv, ls, lt, (np.abs(zmin - z0) < e) & (np.abs(zmax - z0) < e)))] = True
+                bmesh.ops.delete(bm, geom=via, context='FACES')
+            pezzi[nome] = m
+
+        t1 = time.time()
+        # 2) suolo gia' coperto: facce orizzontali fra P_Z_FASCIA e P_COPRE di tutto il resto
+        coperto = np.zeros(N, bool)
+        fonti = [(_dati_mesh(o.data, o.matrix_world)) for o in bpy.context.scene.objects
+                 if o.type == 'MESH' and len(o.data.polygons) and o.name not in (inn.lastricato, 'Vicoli_terra')
+                 and min((o.matrix_world @ Vector(c)).z for c in o.bound_box) < P_COPRE]
+        fonti += [_dati_bm(b) for b in [inn.pav, inn.terra] + inn.blocchi if len(b.faces)]
+        for V, lv, ls, lt in fonti:
+            if not len(ls):
+                continue
+            zmin, zmax = quote(V, lv, ls, lt)
+            sel = (zmin >= z0 - 0.0005) & (zmax <= P_COPRE) & (lt >= 3)
+            if not sel.any():
+                continue
+            T3 = triangoli(V, lv, ls, lt, sel)
+            coperto[celle(T3)] = True
+        dentro = ~_dilata(~coperto.reshape(sh), P_SOTTO / p).ravel()   # coperto, meno una fascia di P_SOTTO dal bordo
+        pietra = pezzi['pietra'] & ~dentro
+        terra = pezzi['terra'] & ~pezzi['pietra'] & ~dentro
+        tolto = ((pezzi['pietra'] | pezzi['terra']) & dentro).sum() * p * p
+
+        t2 = time.time()
+        # 3) contorni e riempimento, una superficie per bmesh
+        nt = 0
+        for bm, m in ((inn.pav, pietra), (inn.terra, terra)):
+            if not m.any():
+                continue
+            m2 = m.reshape(sh); jj, ii = np.nonzero(m2)
+            j0, j1, i0, i1 = jj.min(), jj.max() + 1, ii.min(), ii.max() + 1
+            anelli = _contorni(m2[j0:j1, i0:i1], G.x0 + i0 * p, G.y0 + j0 * p, p, P_UNIONE_TOLL)
+            spigoli = []
+            for P in anelli:
+                vs = [bm.verts.new((float(x), float(y), z0)) for x, y in P]
+                spigoli += [bm.edges.new((vs[k], vs[(k + 1) % len(vs)])) for k in range(len(vs))]
+            r = bmesh.ops.triangle_fill(bm, use_beauty=True, use_dissolve=False, edges=spigoli, normal=(0, 0, 1))
+            nuove = [f for f in r['geom'] if isinstance(f, bmesh.types.BMFace)]
+            for f in nuove:
+                f.normal_update()
+                if f.normal.z < 0:
+                    f.normal_flip()
+            nt += len(nuove)
+        self.lastricato_unito = dict(pietra=pietra.sum() * p * p, terra=terra.sum() * p * p, pezzi=area_pezzi,
+                                     tolto=tolto, triangoli=nt)
+        print(f"Lastricato dei passaggi unito: {pietra.sum() * p * p:.0f} m2 in pietra e {terra.sum() * p * p:.0f} m2 "
+              f"in terra battuta (pezzi: {area_pezzi:.0f} m2 con le sovrapposizioni), tolto dove il suolo era gia' "
+              f"coperto: {tolto:.0f} m2, {nt} triangoli", round(time.time() - t, 1), "s (pezzi",
+              round(t1 - t, 1), "- suolo coperto", round(t2 - t1, 1), "- contorni", round(time.time() - t2, 1), ")")
+        return self.lastricato_unito
+
     def mura_fessura(self, z):
         """Zona isolata che nessun taglio apre (una fessura fra case sulle vie): si chiude con un muro di
         riempimento in pietra alto come un piano, orientato come la fessura (assi principali delle sue celle)."""
@@ -3054,6 +3245,69 @@ class Percorsi:
                     dist[d] = dist[c] + P_PASSO; coda.append(d)
         return np.array(list(dist.keys()), np.int64)
 
+    def controlla_scale(self):
+        """Regola delle scale (SCALE, registra_scala): davanti al primo gradino, su tutta la larghezza della rampa,
+        almeno P_SCALA_LIBERO m senza ostacoli. Misura sulla geometria (sezioni a P_SCALA_QUOTE di oggetti ed
+        elementi dell'interno vicini), non sulla griglia; segnala soltanto, non corregge."""
+        t = time.time(); esiti = []
+        for sc in SCALE:
+            px, py = sc['piede']; vx, vy = sc['verso']; h = sc['larg'] / 2 - 0.02   # i muri ai fianchi non contano
+            ux, uy = -vx, -vy; nx_, ny_ = -vy, vx                                    # davanti (fuori) e di traverso
+            angoli = [(px + ux * u + nx_ * w, py + uy * u + ny_ * w) for u in (0.0, P_SCALA_LIBERO) for w in (-h, h)]
+            x0 = min(a[0] for a in angoli) - 0.5; x1 = max(a[0] for a in angoli) + 0.5
+            y0 = min(a[1] for a in angoli) - 0.5; y1 = max(a[1] for a in angoli) + 0.5
+            fonti = []
+            for o in bpy.context.scene.objects:
+                if o.type != 'MESH' or o.hide_render or o.name.startswith(P_SUOLO) or not len(o.data.polygons):
+                    continue
+                bb = [o.matrix_world @ Vector(c) for c in o.bound_box]
+                if max(v.x for v in bb) < x0 or min(v.x for v in bb) > x1 or max(v.y for v in bb) < y0 or min(v.y for v in bb) > y1:
+                    continue
+                fonti.append((o.name, _dati_mesh(o.data, o.matrix_world)))
+            for k, v in enumerate(self.inn.voci if self.inn else []):
+                r = rett_mondo(v['M'], 0, 0, v['W'], v['D'])
+                if max(q[0] for q in r) < x0 or min(q[0] for q in r) > x1 or max(q[1] for q in r) < y0 or min(q[1] for q in r) > y1:
+                    continue
+                g = self._geometria_voce(v)
+                if g is not None:
+                    cx = sum(q[0] for q in r) / 4; cy = sum(q[1] for q in r) / 4
+                    fonti.append((f"{v['tipo']} dell'interno ({cx:.1f}; {cy:.1f})", g))
+            libero, chi = P_SCALA_LIBERO, None
+            for nome, g in fonti:
+                S_ = _sezioni(*g, quote=P_SCALA_QUOTE)[0]
+                if not len(S_):
+                    continue
+                # coordinate della scala: u = distanza davanti al gradino, w = di traverso; tratto di segmento con
+                # |w| <= h e u >= 0,02 (dietro lo spigolo c'e' la scala stessa); il minimo di u e' a un estremo
+                u0 = (S_[:, 0] - px) * ux + (S_[:, 1] - py) * uy; u1 = (S_[:, 2] - px) * ux + (S_[:, 3] - py) * uy
+                w0 = (S_[:, 0] - px) * nx_ + (S_[:, 1] - py) * ny_; w1 = (S_[:, 2] - px) * nx_ + (S_[:, 3] - py) * ny_
+                lo = np.zeros(len(S_)); hi = np.ones(len(S_))
+                for a0, a1, lim, segno in ((w0, w1, h, 1), (w0, w1, -h, -1), (u0, u1, 0.02, -1)):
+                    # vincolo segno * (a(s) - lim) <= 0 con a(s) = a0 + (a1 - a0) s
+                    d = segno * (a1 - a0); c = segno * (a0 - lim)   # c + d s <= 0
+                    with np.errstate(divide='ignore', invalid='ignore'):
+                        s_ = -c / d
+                    lo = np.where(d < 0, np.maximum(lo, s_), lo); hi = np.where(d > 0, np.minimum(hi, s_), hi)
+                    lo = np.where((d == 0) & (c > 0), 2.0, lo)
+                ok = lo <= hi
+                if not ok.any():
+                    continue
+                um = np.minimum(u0 + (u1 - u0) * lo, u0 + (u1 - u0) * hi)[ok]
+                i = int(np.argmin(um))
+                if um[i] < libero:
+                    libero, chi = float(um[i]), nome
+            esiti.append(dict(nome=sc['nome'], piede=(round(px, 2), round(py, 2)), libero=round(libero, 2), chi=chi,
+                              davanti=[(px + ux * u + nx_ * w, py + uy * u + ny_ * w) for u, w in
+                                       ((0.0, -h), (P_SCALA_LIBERO, -h), (P_SCALA_LIBERO, h), (0.0, h))]))
+        self.scale = esiti
+        corte = [e for e in esiti if e['libero'] < P_SCALA_LIBERO]
+        print(f"Scale: {len(esiti)}, con meno di {P_SCALA_LIBERO} m liberi davanti al primo gradino: {len(corte)}",
+              round(time.time() - t, 1), "s")
+        for e in corte:
+            print(f"   ATTENZIONE {e['nome']} (piede {e['piede'][0]}; {e['piede'][1]}): {e['libero']:.2f} m liberi, "
+                  f"poi {e['chi']}")
+        return corte
+
     def mappa(self, percorso_file, scala=2):
         """Pianta dall'alto: ostacoli, rete larga (verde), passaggi stretti, zone isolate (rosso), vicoli ciechi
         (arancio) e passaggi aperti (azzurro). PNG con il nord in alto."""
@@ -3073,6 +3327,11 @@ class Percorsi:
         for cam, _ in self.aperti:
             m = np.zeros(G.nx * G.ny, bool); m[cam] = True
             m = _dilata(m.reshape(G.ny, G.nx), 2.0).ravel(); img[m] = C['aperto']
+        cx, cy = G.cx.ravel(), G.cy.ravel()
+        for e in getattr(self, 'scale', []):   # scale: spazio davanti al primo gradino e un anello per trovarle
+            col = C['scala_ok'] if e['libero'] >= P_SCALA_LIBERO else C['scala_corta']
+            img[G.poligono(e['davanti'])] = col
+            r = np.hypot(cx - e['piede'][0], cy - e['piede'][1]); img[(r > 2.6) & (r < 3.0)] = col
         im = img.reshape(G.ny, G.nx, 3).repeat(scala, 0).repeat(scala, 1)   # riga 0 = sud: in basso nel PNG
         lv = f"{LARGHEZZA_VICOLI:g}".replace('.', ',')
         voci = [(C['rete'], f"CALPESTABILE, PASSAGGI DA {lv} M IN SU"), (C['stretto'], "CALPESTABILE SOLO DA PASSAGGI PIU' STRETTI"),
@@ -3081,7 +3340,9 @@ class Percorsi:
                 (C['costruzioni'], "OSTACOLI: MURI, MURA, OGGETTI"), (C['interno'], "CASE, RIMESSE, ORTI DELL'INTERNO"),
                 (C['aperto'], "PASSAGGI APERTI DALLE CORREZIONI"), (C['isolata'], "ZONE ISOLATE"),
                 (C['strozzata'], f"STROZZATURE (ACCESSI < {lv} M)"), (C['cieco'], "VICOLI CIECHI"),
-                (C['eccezione'], "STROZZATURE ACCETTATE (ECCEZIONI)")]
+                (C['eccezione'], "STROZZATURE ACCETTATE (ECCEZIONI)"),
+                (C['scala_ok'], f"SCALE: DAVANTI AL PRIMO GRADINO {P_SCALA_LIBERO:g} M LIBERI (CERCHIO)".replace('.', ',')),
+                (C['scala_corta'], f"SCALE CON MENO DI {P_SCALA_LIBERO:g} M LIBERI (SEGNALATE)".replace('.', ','))]
         leg = _legenda(im.shape[1], voci, "MAPPA DEI PERCORSI - NORD IN ALTO", (10, int(round(10 / P_PASSO * scala))))
         im = np.concatenate([leg[::-1], im], 0)             # legenda sotto la pianta
         h, w = im.shape[:2]
@@ -3233,10 +3494,11 @@ def percorsi(inn, correggi=True, cartella=None):
         print("Percorsi, finale: zone isolate {}, strozzature {}, vicoli ciechi {}".format(*giri[-1]), round(time.time() - t, 1), "s")
         # lastricato: tutta la larghezza dei passaggi aperti, poi le macchie d'erba rimaste chiuse fra i lastricati
         # (anche quelle che c'erano gia' prima delle correzioni)
-        P.lastrica_passaggi(); P.lastrica_erba(); P.chiudi_fessure()
+        P.lastrica_passaggi(); P.lastrica_erba(); P.chiudi_fessure(); P.unifica_lastricato()
         resto = P.macchie_erba()
         print(f"Macchie d'erba fra i lastricati rimaste: {len(resto)}, {sum(z['area'] for z in resto):.1f} m2",
               round(time.time() - t, 1), "s")
+    P.controlla_scale()   # regola generale: spazio libero davanti al primo gradino di ogni scala (solo segnalazione)
     if cartella:
         P.mappa(os.path.join(cartella, "mappa_dopo.png" if correggi else "mappa_prima.png"))
         np.savez_compressed(os.path.join(cartella, "analisi_dopo.npz"), principale=P.principale, persona=P.persona,
@@ -3694,6 +3956,7 @@ def chiesa(M, coll):
     box(det, (-0.03, 0.8, 0.0), (0.03, 0.85, 5.0), I['legno_travi'])
     for i in range(3):
         box(det, (-3.0 + 0.3 * i, -1.8 + 0.4 * i, 0.0), (3.0 - 0.3 * i, -0.5, 0.16 * (i + 1)), pc)
+    registra_scala("Gradini della chiesa", M, (0.0, -1.8), (0.0, 1.0), 6.0)
     # soglia del portale a filo dello zoccolo (60 cm, uno scalino di 12 cm sopra l'ultimo gradino): senza, il vano
     # strombato restava a terra, 60 cm sotto lo zoccolo, e nel sito il giocatore ci cadeva senza poter risalire
     box(det, (-1.42, -0.52, 0.0), (1.42, 0.86, 0.6), pc)
@@ -3748,6 +4011,30 @@ def chiesa(M, coll):
     uv_finale(ob); ob.matrix_world = M; smussa(ob)
     return ob
 
+def _uv_scala_torre(ob, S, alz):
+    """UV della scala della Torre dei Nobili, dopo uv_finale. Le lastre delle pedate (pietra_chiesa) prendono ognuna
+    un pezzo diverso della texture (spostamento fisso per gradino: la proiezione a scatola dava a pedate vicine un
+    disegno continuo, e dall'alto la scala sembrava una rampa liscia); le sommita' inclinate dei parapetti hanno le
+    UV sul piano della faccia, in metri (la proiezione a scatola le stirava fino al 12%). Nessun numero casuale."""
+    me = ob.data; bm = bmesh.new(); bm.from_mesh(me); bm.normal_update()
+    uv = bm.loops.layers.uv.verify()
+    nomi = [(sl.material.name if sl.material else '') for sl in ob.material_slots]
+    for f in bm.faces:
+        nm = nomi[f.material_index] if f.material_index < len(nomi) else ''
+        c = f.calc_center_median()
+        if c.y < S - 0.25 or c.z > 4.5:          # solo la scala, a nord della facciata
+            continue
+        if nm == 'pietra_chiesa':
+            k = round((c.z + 0.03) / alz)          # gradino della lastra (piano a k * alz)
+            du, dv = (k * 0.618) % 1.0 * 4.0, (k * 0.382) % 1.0 * 4.0   # 4 m: lato della texture (tile)
+            for l in f.loops:
+                l[uv].uv = (l[uv].uv.x + du, l[uv].uv.y + dv)
+        elif nm == 'pietra_blocchi' and 0.15 < abs(f.normal.z) < 0.95:
+            t = Vector((-f.normal.y, f.normal.x, 0.0)).normalized(); b = f.normal.cross(t)
+            for l in f.loops:
+                l[uv].uv = (l.vert.co.dot(t), l.vert.co.dot(b))
+    bm.to_mesh(me); bm.free()
+
 def torre_nobili(M, coll):
     """Torre gentilizia alta e stretta: buche pontaie, poche finestre ad arco, porta rialzata, merli."""
     S, H = 5.8, 27.0
@@ -3764,8 +4051,35 @@ def torre_nobili(M, coll):
         prism(det, a, 0.45, 0.47, I['vetro'], 'y'); prism(det, a, S - 0.47, S - 0.45, I['vetro'], 'y')
         prism(det, a, 0.45, 0.47, I['vetro'], 'x'); prism(det, a, S - 0.47, S - 0.45, I['vetro'], 'x')
     prism(det, porta_r, S - 0.46, S - 0.42, I['assi'], 'y')
-    for i in range(9):   # scala di legno verso la porta rialzata
-        box(det, (S / 2 - 0.6, S + 2.6 - 0.32 * i, 0.0), (S / 2 + 0.6, S + 2.9 - 0.32 * i, 0.35 * (i + 1)), I['assi'])
+    # scala a L in pietra addossata alla facciata nord (SCALA_TORRE): pianerottolo davanti alla porta rialzata,
+    # (pedate in lastre di arenaria, ognuna con un pezzo diverso della texture: _uv_scala_torre)
+    # rampa verso est, ripiano d'angolo oltre lo spigolo della torre e rampa verso nord, cosi' il primo gradino
+    # guarda lo spiazzo aperto (regola P_SCALA_LIBERO del controllo dei percorsi). Gradini pieni fino a terra con
+    # la lastra di copertina che sporge 3 cm sul gradino di sotto; parapetti pieni (sp) lungo la rampa est, sui
+    # lati del ripiano verso la casa d'angolo e verso lo spiazzo a sud-est e lungo la parte alta della rampa nord
+    # (fino al terzo gradino). Nessun numero casuale.
+    n, ped, lg, m = SCALA_TORRE; alz = 3.2 / n; pt = I['pietra_chiesa']; sp = 0.2   # pedate: lastre di arenaria
+    xa, xb = S / 2 - 0.65, S / 2 + 0.65            # pianerottolo: la porta (1,1 m) e 0,1 m per parte
+    box(det, (xa, S, 0.0), (xb, S + lg, 3.2 - 0.06), pb)
+    box(det, (xa, S, 3.2 - 0.06), (xb, S + lg, 3.2), pt)
+    for k in range(m + 1, n):                       # rampa est: gradino k (piano a k * alz), piu' basso verso est
+        x0 = xb + (n - 1 - k) * ped; x1 = x0 + ped; z = k * alz
+        box(det, (x0, S, 0.0), (x1, S + lg, z - 0.06), pb)
+        box(det, (x0, S, z - 0.06), (x1 + 0.03, S + lg, z), pt)
+    xr0 = xb + (n - 1 - m) * ped; xr1 = xr0 + lg; zr = m * alz   # ripiano d'angolo
+    box(det, (xr0, S, 0.0), (xr1, S + lg, zr - 0.06), pb)
+    box(det, (xr0, S, zr - 0.06), (xr1, S + lg + 0.03, zr), pt)
+    for k in range(1, m):                           # rampa nord: gradino k, piu' basso verso nord
+        y0 = S + lg + (m - 1 - k) * ped; y1 = y0 + ped; z = k * alz
+        box(det, (xr0, y0, 0.0), (xr1, y1, z - 0.06), pb)
+        box(det, (xr0 - 0.03, y0, z - 0.06), (xr1, y1 + 0.03, z), pt)
+    # parapetti: lungo la rampa est (fino al ripiano), sul lato est del ripiano e della rampa nord, a sud del ripiano
+    prism(det, [(xa, 0.0), (xr0, 0.0), (xr0, zr + 0.9), (xb, 3.2 + 0.9), (xa, 3.2 + 0.9)], S + lg, S + lg + sp, pb, 'y')
+    ye = S + lg + (m - 3) * ped; ze = zr - (ye - S - lg) * alz / ped
+    prism(det, [(S - sp, 0.0), (ye, 0.0), (ye, ze + 0.9), (S + lg, zr + 0.9), (S - sp, zr + 0.9)], xr1, xr1 + sp, pb, 'x')
+    box(det, (S, S - sp, 0.0), (xr1, S, zr + 0.9), pb)
+    box(det, (xa - 0.25, S, 0.0), (xa, S + lg + sp, 3.2 + 0.9), pb)   # testata del pianerottolo
+    registra_scala("Scala della Torre dei Nobili", M, ((xr0 + xr1) / 2, S + lg + (m - 1) * ped + 0.03), (0.0, -1.0), lg)
     z = 2.0
     while z < H - 2.0:   # buche pontaie
         sopra_aperture = any(zw - 0.3 <= z <= zw + 1.9 for zw in (3.2, 9.0, 15.0, 21.0))
@@ -3777,7 +4091,7 @@ def torre_nobili(M, coll):
     stendardo(det, S / 2, -0.55, H - 1.0, larg=1.0, alt=3.6)
     box(det, (S / 2 - 0.04, -0.55, H - 1.0), (S / 2 + 0.04, 0.0, H - 0.92), I['ferro'])
     ob = unisci([corpo, oggetto("Torre_Nobili_det", det, MB, coll)], "Torre_dei_Nobili")
-    uv_finale(ob); ob.matrix_world = M; smussa(ob)
+    uv_finale(ob); _uv_scala_torre(ob, S, 3.2 / SCALA_TORRE[0]); ob.matrix_world = M; smussa(ob)
     return ob
 
 def edifici_zone(coll, acc):
@@ -4595,6 +4909,7 @@ def scala_mura(det, x0, M):
     n = 25; h = MURA_ALTEZZA / n
     for i in range(n):
         box(det, (x0 + i * 0.42, -2.5, 0.0), (x0 + (i + 1) * 0.42, -1.2, (i + 1) * h), I['pietra_mura'], M)
+    registra_scala("Scala delle mura", M, (x0, -1.85), (1.0, 0.0), 1.3)
 
 def mura(coll, porte):
     """Cortina con scarpa, cornice, parapetto merlato e camminamento; torri ai vertici; varchi per le porte."""
@@ -5321,7 +5636,7 @@ def impostazioni_render():
 def main():
     t0 = time.time()
     FACCIATE.clear(); OSTACOLI.clear(); GRIGLIA.clear(); APERTURE.clear(); RIMESSE.clear()
-    INFO_AP.clear(); DET_ID.clear(); PALAZZI.clear()
+    INFO_AP.clear(); DET_ID.clear(); PALAZZI.clear(); SCALE.clear()
     svuota_scena()
     crea_materiali()
     COLL_PIANTE[0] = collezione("Piante"); carica_piante()

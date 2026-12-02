@@ -204,7 +204,9 @@ function conAO(mat) {
   };
   mat.customProgramCacheKey = () => (intonaco ? 'conAO_intonaco' : pietra ? 'conAO_pietra' : vento ? 'conAO_vento'
     : getto ? 'conAO_getto' : vasca ? 'conAO_vasca' : 'conAO');
-  // strati di suolo a pochi cm l'uno dall'altro: il selciato vince sulla terra, la terra sul suolo erboso
+  // strati di suolo a pochi cm l'uno dall'altro: il selciato delle strade vince sulla terra, la terra sul suolo
+  // erboso. Il lastricato di passaggi e cortili (materiale 'lastricato', esporta_borgo.py) non ha spostamento: con
+  // lo spostamento del selciato bucava il prato e i vialetti dei giardini che gli stanno sopra di pochi cm
   const n = mat.name || '';
   if (n.startsWith('selciato')) Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
   else if (n.startsWith('terra_') && !n.startsWith('terra_erbosa')) Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
@@ -289,7 +291,7 @@ const CENTRO_CITTA = { x: 11, z: 0 };                 // (Blender x = 11, y = 0)
 const quadrante = (x, z) => (x < CENTRO_CITTA.x ? 0 : 1) + (z < CENTRO_CITTA.z ? 0 : 2);
 // suolo e minuterie non proiettano ombre utili: meno lavoro per la mappa delle ombre
 // (stendardi, tende e teli fanno ombra: si muove con loro, vedi materialeProfonditaVento)
-const SENZA_OMBRA = ['selciato', 'terra', 'prato', 'vetro', 'interno_buio', 'acqua', 'fiori_', 'mela', 'arancia',
+const SENZA_OMBRA = ['selciato', 'lastricato', 'terra', 'prato', 'vetro', 'interno_buio', 'acqua', 'fiori_', 'mela', 'arancia',
   'limone', 'cavolo', 'pane', 'formaggio', 'zucca', 'uva'];
 const fasombra = (mat) => !SENZA_OMBRA.some((p) => (mat.name || '').startsWith(p));
 
