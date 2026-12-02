@@ -19,7 +19,9 @@ Priorita' assoluta: resa estetica.
 - Generare la scena (con interfaccia):
   `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --python genera_quartiere.py`
 - Generare senza interfaccia (piu' veloce, per i test):
-  `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --python genera_quartiere.py`
+  `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background --python-exit-code 1 --python genera_quartiere.py`
+  (`--python-exit-code 1`: se lo script va in errore Blender termina con codice 1; senza, restituisce 0 anche
+  quando lo script si rompe e l'errore si vede solo leggendo l'output)
 - Render di controllo dal file salvato (frame 1, camera attiva):
   `"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background "D:\Quartiere_Mercato\Blender\quartiere_mercato.blend" --render-output //anteprima_ --render-format JPEG --render-frame 1`
   (per anteprime rapide abbassare CAMPIONI e risoluzione nei parametri)

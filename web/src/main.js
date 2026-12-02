@@ -337,4 +337,9 @@ window.__luce = (o) => {                                 // per tarare la luce d
   for (const k of ['uCaldo', 'uContrasto', 'uSaturazione', 'uVignetta', 'uNeri']) if (o[k] !== undefined) gradazione.uniforms[k].value = o[k];
 };
 
-avvia().catch((e) => { stato.textContent = 'Errore di caricamento: ' + e.message; console.error(e); });
+// l'errore va anche nella scritta in basso a destra: dopo la piazza la schermata di caricamento e' gia' nascosta
+avvia().catch((e) => {
+  const testo = `Errore di caricamento: ${e.message} (ricarica la pagina)`;
+  stato.textContent = testo; zoneTesto.textContent = testo; zoneTesto.style.display = 'block';
+  console.error(e);
+});

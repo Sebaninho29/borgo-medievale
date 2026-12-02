@@ -5140,8 +5140,10 @@ def impostazioni_render():
         for d in prefs.devices:
             d.use = True
         sc.cycles.device = 'GPU'
-    except Exception:
-        pass
+        if not any(d.type != 'CPU' for d in prefs.devices):   # Cycles ripiega sul processore senza dirlo
+            print("ATTENZIONE: nessuna GPU trovata, il render usera' il processore (molto piu' lento)")
+    except Exception as ex:
+        print("ATTENZIONE: GPU non disponibile, il render usera' il processore (molto piu' lento):", ex)
     sc.cycles.samples = CAMPIONI
     sc.cycles.use_adaptive_sampling = True; sc.cycles.adaptive_threshold = 0.02
     sc.cycles.use_denoising = True

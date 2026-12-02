@@ -14,6 +14,7 @@ export class Giocatore {
     this.controlli = new PointerLockControls(camera, elemento);
     addEventListener('keydown', (e) => { this.tasti[e.code] = true; });
     addEventListener('keyup', (e) => { this.tasti[e.code] = false; });
+    addEventListener('blur', () => { this.tasti = {}; });   // Alt+Tab con W premuto: il keyup non arriva mai
     this._v = new THREE.Vector3(); this._v2 = new THREE.Vector3(); this._mossa = new THREE.Vector3();
   }
 

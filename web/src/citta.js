@@ -406,6 +406,13 @@ function unisciZona(radice, nomeZona, ombre) {
   return gruppo;
 }
 
+// un file che manca (404) da' un errore chiaro, non "Unexpected token <" dalla pagina d'errore del server
+async function leggiJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`file non trovato (${r.status}): ${url}`);
+  return r.json();
+}
+
 export class Citta {
   constructor(scena, base, texRidotte) {
     this.ombre = new THREE.Group(); this.ombre.name = 'ombre_tessere'; this.ombre.visible = false; scena.add(this.ombre);
@@ -417,7 +424,7 @@ export class Citta {
   }
 
   async dati() {
-    this.info = await (await fetch(this.base + 'citta.json')).json();
+    this.info = await leggiJSON(this.base + 'citta.json');
     const ins = this.info.insegne?.[0];   // insegna della locanda: perno e asse del pendolo (esporta_borgo.py)
     if (ins) { uniformiVento.uInsPerno.value.fromArray(ins.perno); uniformiVento.uInsAsse.value.fromArray(ins.asse).normalize(); }
     return this.info;
@@ -513,7 +520,7 @@ export class Citta {
   // Da chiamare dopo impostori(); aggiornaAlberi() sposta poi ogni istanza fra le due versioni
   async alberiVeri(distanza) {
     if (!(distanza > 0)) return;
-    const info = await (await fetch(this.base + 'alberi/alberi.json')).json();
+    const info = await leggiJSON(this.base + 'alberi/alberi.json');
     const caricatore = new THREE.TextureLoader(this.loader.manager);   // stesso gestore: tex512 nel preset basso
     const texture = new Map();
     const tex = (nome) => {

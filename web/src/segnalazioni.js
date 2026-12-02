@@ -34,14 +34,19 @@ export class Segnalazioni {
       sguardo: [+(r.y * 180 / Math.PI).toFixed(1), +(r.x * 180 / Math.PI).toFixed(1)],   // yaw, pitch (gradi)
       nota: '', img: c.toDataURL('image/jpeg', 0.75),
     };
-    this.lista.push(s); this.salva();
-    this.mostraAvviso(`Segnalazione ${s.n} salvata: x ${s.pos[0]}, y ${s.pos[1]}  (L per l'elenco)`);
+    this.lista.push(s);
+    // se la memoria e' piena salva() ha gia' mostrato l'avviso: non va coperto da "salvata"
+    if (this.salva()) this.mostraAvviso(`Segnalazione ${s.n} salvata: x ${s.pos[0]}, y ${s.pos[1]}  (L per l'elenco)`);
     if (this.pannello.style.display === 'block') this.disegna();
   }
 
+  // true = salvato nel browser; false = memoria piena (la segnalazione resta solo finche' la pagina e' aperta)
   salva() {
-    try { localStorage.setItem(CHIAVE, JSON.stringify(this.lista)); }
-    catch { this.mostraAvviso('Memoria del browser piena: scarica le segnalazioni e svuota l\'elenco'); }
+    try { localStorage.setItem(CHIAVE, JSON.stringify(this.lista)); return true; }
+    catch {
+      this.mostraAvviso('Memoria del browser piena: NON salvata. Scarica le segnalazioni (L, Scarica tutto) e svuota l\'elenco');
+      return false;
+    }
   }
 
   mostraAvviso(t) {

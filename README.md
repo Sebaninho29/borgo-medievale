@@ -19,7 +19,7 @@ La scena `.blend`, le texture e i modelli Poly Haven (CC0, si riscaricano da pol
 `node_modules`, render e anteprime.
 
 ## Rifare tutto
-1. Scena: `blender --background --python genera_quartiere.py` (Blender 5.2; texture in
+1. Scena: `blender --background --python-exit-code 1 --python genera_quartiere.py` (Blender 5.2; texture in
    `D:\Quartiere_Mercato\Blender\textures`).
 2. Web: esportazione e compressione come in `web/README.md`, poi `npm install` e `npm run build` in `web/`.
 3. Pubblicazione: `bash web/strumenti/pubblica_pages.sh` (copia `web/dist` sul ramo `gh-pages`).
