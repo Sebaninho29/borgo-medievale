@@ -27,3 +27,6 @@ __pycache__/
 
 # Cartella di Blender (scena, texture, modelli, render): pesante, non va nel repository
 Blender/
+
+# Appunti di ripresa del lavoro: contengono dati personali, mai nel repository pubblico
+RIPRESA.md

@@ -9,7 +9,7 @@ USO DAL PROMPT DEI COMANDI:
 Oppure in Blender: Scripting > Apri > genera_quartiere.py > Esegui (Alt+P).
 Modifica i PARAMETRI qui sotto e rilancia: la scena viene ricostruita da zero.
 """
-import bpy, bmesh, math, random, os, time
+import bpy, bmesh, math, random, os, time, heapq
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
@@ -42,12 +42,16 @@ CAMPIONI      = 160
 RISOLUZIONE   = (1920, 1080)
 SMUSSO        = True          # bordi leggermente arrotondati
 CONTROLLA_APERTURE = True     # toglie finestre e porte oltre lo spigolo o contro un'altra casa
+PERCORSI      = True          # controllo di percorribilita': da ogni punto calpestabile si arriva alla piazza
+PERCORSI_CORREGGI = True      # apre i passaggi chiusi accorciando o togliendo case, rimesse e orti dell'interno
+LARGHEZZA_VICOLI = 2.5        # larghezza minima (m) dei vicoli percorribili
 SALVA         = True
 RENDER        = False         # True = renderizza subito tutte le CAMERE_FINALI in CARTELLA_RENDER
 try:
     CARTELLA_RENDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render")   # accanto allo script
 except NameError:
     CARTELLA_RENDER = os.path.join(CARTELLA, "render")
+CARTELLA_PERCORSI = os.path.join(os.path.dirname(CARTELLA_RENDER), "anteprime", "percorsi")   # mappe del controllo
 CAMERE_FINALI = ["Camera_Piazza", "Camera_Via_Maestra", "Camera_Chiesa", "Camera_Artigiani", "Camera_Nobili",
                  "Camera_Campagna", "Camera_Aerea"]
 # =======================================================================
@@ -1893,7 +1897,22 @@ def giardino(det, W, D, M):
     """Giardino nobile: muro basso con copertina, prato, vialetti a croce con siepi, alberi nei quadranti,
     vasca di pietra al centro."""
     pm, pc = I['pietra_muro'], I['pietra_cornici']
-    for (a, b) in [((0, 0), (W, 0.4)), ((0, D - 0.4), (W, D)), ((0, 0), (0.4, D)), ((W - 0.4, 0), (W, D))]:
+    muri = [((0, 0), (W, 0.4)), ((0, D - 0.4), (W, D)), ((0, 0), (0.4, D)), ((W - 0.4, 0), (W, D))]
+    if PERCORSI_CORREGGI:   # varco largo LARGHEZZA_VICOLI al centro di ogni muro, in fondo ai vialetti
+        g = LARGHEZZA_VICOLI / 2; xm, ym = W / 2, D / 2; tratti = []
+        for (a, b) in muri:
+            if b[0] - a[0] > b[1] - a[1]:
+                tratti += [(a, (xm - g, b[1])), ((xm + g, a[1]), b)]
+                for x in (xm - g - 0.25, xm + g + 0.25):   # pilastri del varco
+                    box(det, (x - 0.25, a[1] - 0.05, 0.0), (x + 0.25, b[1] + 0.05, 2.1), pm, M)
+                    box(det, (x - 0.3, a[1] - 0.1, 2.1), (x + 0.3, b[1] + 0.1, 2.25), pc, M)
+            else:
+                tratti += [(a, (b[0], ym - g)), ((a[0], ym + g), b)]
+                for y in (ym - g - 0.25, ym + g + 0.25):
+                    box(det, (a[0] - 0.05, y - 0.25, 0.0), (b[0] + 0.05, y + 0.25, 2.1), pm, M)
+                    box(det, (a[0] - 0.1, y - 0.3, 2.1), (b[0] + 0.1, y + 0.3, 2.25), pc, M)
+        muri = tratti
+    for (a, b) in muri:
         box(det, (a[0], a[1], 0.0), (b[0], b[1], 1.6), pm, M)
         box(det, (a[0] - 0.05, a[1] - 0.05, 1.6), (b[0] + 0.05, b[1] + 0.05, 1.72), pc, M)
     box(det, (0.4, 0.4, 0.0), (W - 0.4, D - 0.4, 0.03), I['prato'], M)
@@ -1917,11 +1936,15 @@ def giardino(det, W, D, M):
 
 class Interno:
     """Raccoglie le costruzioni dell'interno in oggetti da 'per_oggetto' elementi, e il lastricato di
-    vicoli e cortili in un unico oggetto."""
+    vicoli e cortili in un unico oggetto. Gli oggetti nascono solo in chiudi(): prima il controllo dei percorsi
+    (percorsi()) puo' accorciare o togliere case, rimesse e orti. Ogni elemento e' registrato in 'voci' con il
+    suo lotto, i vertici che occupa nel suo blocco e lo stato del generatore casuale prima di costruirlo
+    (ricostruito con lo stesso stato ha gli stessi colori e la stessa forma, e RNG del borgo non si sposta)."""
     def __init__(self, coll, per_oggetto=40, prefisso="Interno", lastricato="Vicoli_e_cortili"):
         self.coll = coll; self.per = per_oggetto; self.n = 0; self.k = 0
         self.prefisso = prefisso; self.lastricato = lastricato
-        self.det = nuovo_bm(); self.pav = nuovo_bm()
+        self.blocchi = [nuovo_bm()]; self.det = self.blocchi[0]; self.pav = nuovo_bm(); self.voci = []
+        self.terra = nuovo_bm()   # passaggi aperti accanto alla strada di ronda: terra battuta come la ronda
 
     def _conta(self):
         self.n += 1
@@ -1929,21 +1952,28 @@ class Interno:
             self._blocco()
 
     def _blocco(self):
-        if len(self.det.verts):
-            uv_finale(oggetto(f"{self.prefisso}_{self.k:02d}", self.det, MB, self.coll)); self.k += 1
-        self.det = nuovo_bm()
+        self.blocchi.append(nuovo_bm()); self.det = self.blocchi[-1]
+
+    def _voce(self, tipo, W, D, M, **altro):
+        return dict(tipo=tipo, W=W, D=D, M=M.copy(), stato=RNG.getstate(), blocco=len(self.blocchi) - 1,
+                    v0=len(self.det.verts), **altro)
+
+    def _registra(self, v):
+        v['v1'] = len(self.det.verts); v['nuovo'] = None; v['tolto'] = False; self.voci.append(v)
 
     def pavimenta(self, M, x0, y0, x1, y1):
         self.pav.faces.new([self.pav.verts.new((x, y, 0.015)) for (x, y) in rett_mondo(M, x0, y0, x1, y1)])
 
     def casa(self, W, D, n, M, vicolo=0.0, Z=None):
-        casa_semplice(self.det, W, D, n, M, Z)
+        v = self._voce('casa', W, D, M, n=n, Z=Z, riga=vicolo > 0)
+        casa_semplice(self.det, W, D, n, M, Z); self._registra(v)
         if vicolo > 0:   # vicolo davanti e cortiletto fino alle case sulla strada
             self.pavimenta(M, 0, -vicolo - 2.0, W, 0)
         self._conta()
 
     def rimessa(self, W, D, M):
-        rimessa(self.det, W, D, M); self._conta()
+        v = self._voce('rimessa', W, D, M)
+        rimessa(self.det, W, D, M); self._registra(v); self._conta()
 
     def cortile(self, W, D, M):
         self.pavimenta(M, 0, 0, W, D)
@@ -1959,17 +1989,41 @@ class Interno:
         tettoia(self.det, W, prof, M); self._conta()
 
     def orto(self, W, D, M):
-        orto(self.det, W, D, M); self._conta()
+        v = self._voce('orto', W, D, M)
+        orto(self.det, W, D, M); self._registra(v); self._conta()
 
     def giardino(self, W, D, M):
         giardino(self.det, W, D, M); self._conta()
 
     def chiudi(self):
-        self._blocco(); self.det.free()
+        """Toglie dai blocchi gli elementi tolti o cambiati dal controllo dei percorsi, ci aggiunge quelli
+        ricostruiti e crea gli oggetti (stessi nomi e stessi gruppi di prima)."""
+        for b, bm in enumerate(self.blocchi):
+            cambiati = [v for v in self.voci if v['blocco'] == b and (v['tolto'] or v['nuovo'] is not None)]
+            if cambiati:
+                bm.verts.ensure_lookup_table()
+                bmesh.ops.delete(bm, geom=[bm.verts[i] for v in cambiati for i in range(v['v0'], v['v1'])],
+                                 context='VERTS')
+                for v in cambiati:
+                    if v['nuovo'] is not None and not v['tolto']:
+                        me = bpy.data.meshes.new("_tmp"); v['nuovo'].to_mesh(me); bm.from_mesh(me)
+                        bpy.data.meshes.remove(me)
+            if len(bm.verts):
+                uv_finale(oggetto(f"{self.prefisso}_{self.k:02d}", bm, MB, self.coll)); self.k += 1
+            else:
+                bm.free()
+        for v in self.voci:
+            if v['nuovo'] is not None:
+                v['nuovo'].free(); v['nuovo'] = None
+        self.blocchi = []
         if len(self.pav.faces):
             uv_finale(oggetto(self.lastricato, self.pav, ['selciato'], self.coll, ricalcola=False))
         else:
             self.pav.free()
+        if len(self.terra.faces):
+            uv_finale(oggetto("Vicoli_terra", self.terra, ['terra'], self.coll, ricalcola=False))
+        else:
+            self.terra.free()
 
 def _lotto(p, ang, sx, sy, W, D):
     """Matrice di un lotto W x D con un angolo in p, esteso nel quadrante (sx, sy) del sistema ruotato."""
@@ -2070,7 +2124,980 @@ def isolati(coll):
     n_file = inn.n
     riempi_spazi(inn)
     print("Interno degli isolati:", n_file, "case sul retro,", inn.n - n_file, "case/cortili/rimesse/orti negli spazi")
-    inn.chiudi()
+    return inn   # gli oggetti li crea inn.chiudi(), dopo il controllo dei percorsi
+
+# ----------------------------------------------------------------------
+#  PERCORSI: da ogni punto calpestabile si deve arrivare alla piazza camminando
+#  Controllo sulla geometria vera (sezioni orizzontali ad altezza d'uomo su una griglia di P_PASSO m):
+#  - zone isolate: spazi a cielo aperto dove una persona sta ma da cui non arriva alla piazza;
+#  - strozzature: spazi larghi almeno LARGHEZZA_VICOLI raggiungibili solo da passaggi piu' stretti;
+#  - vicoli ciechi: rami stretti della rete che finiscono contro una costruzione (lunghi almeno P_CIECO m).
+#  Correzioni (PERCORSI_CORREGGI): si apre un passaggio largo LARGHEZZA_VICOLI accorciando o togliendo le case,
+#  le rimesse e gli orti dell'interno degli isolati che lo chiudono (mai le case sulle vie ne' gli edifici con un
+#  ruolo); il pezzo liberato si lastrica come i vicoli. Si ricontrolla finche' non resta nulla da aprire.
+# ----------------------------------------------------------------------
+P_PASSO = 0.25                        # lato delle celle (m)
+P_QUOTE = (0.7, 0.95, 1.3, 1.75)      # quote delle sezioni: cio' che le taglia blocca il passo (sotto si scavalca)
+P_SUOLO = ('Selciato', 'Suolo', 'Strada_di_ronda', 'Fossato', 'Campagna', 'Vicoli_e_cortili', 'Vicoli_terra', 'Lastricati',
+           'Foschia', 'Vegetazione')  # oggetti di terreno: non sono ostacoli
+P_LIQUIDI = ('acqua', 'calce', 'conciante', 'tintura')   # materiali di acqua e vasche: non ci si cammina
+P_CIECO = 6.0                         # lunghezza minima (m) di un ramo stretto senza uscita per dirlo vicolo cieco
+P_STRETTO = 3.0                       # un ramo e' "stretto" (vicolo) se in media e' largo meno di 2 x P_STRETTO m
+P_GIRI = 6                            # giri massimi di controllo + correzione
+P_MIN = {'casa': (4.0, 4.0, 20.0), 'rimessa': (3.0, 3.0, 9.0), 'orto': (3.0, 3.0, 9.0)}   # lato, lato, area minimi
+P_COSTO = {'casa': 15.0, 'rimessa': 6.0, 'orto': 6.0}   # costo di una cella del lotto nel cercare dove aprire
+P_FASCIA = 0.3                        # lastricato dei passaggi aperti: meta' LARGHEZZA_VICOLI + questo margine per lato (m)
+P_TOLLERANZA = 0.15                   # semplificazione della linea dei passaggi prima di lastricarli (m)
+P_ALLUNGA = 1.0                       # si lastricano solo i tratti stretti o tagliati, allungati di tanto per parte (m):
+                                      # dove il passaggio era gia' largo (cortili ampi) resta l'erba
+P_PEZZO = 1.0                         # lunghezza massima dei pezzi di lastricato (per scegliere pietra o terra)
+P_RONDA = 0.5                         # pezzi il cui bordo arriva entro tanto dalla strada di ronda: terra battuta
+P_Z_FASCIA = 0.004                    # quota del lastricato dei passaggi: sopra il suolo erboso (0), sotto strada di ronda
+                                      # (0,008) e lastricati (0,015), cosi' non copre la terra battuta vicino alle mura
+P_ERBA = (0.25, 60.0, 0.5)            # macchie d'erba da lastricare: area minima e massima (m2), quota minima del bordo
+                                      # lastricato (le macchie piu' grandi o circondate da case sono prati voluti)
+P_COLORI = dict(                      # colori della mappa dei percorsi (nessun verde: non e' erba)
+    fondo=(0.80, 0.78, 0.72), fuori=(0.60, 0.60, 0.58), chiuso=(0.69, 0.69, 0.69), stretto=(0.86, 0.80, 0.93),
+    rete=(0.98, 0.98, 0.97), strada=(0.99, 0.90, 0.55), costruzioni=(0.25, 0.22, 0.2), interno=(0.50, 0.33, 0.22),
+    aperto=(0.2, 0.5, 0.95), isolata=(0.9, 0.15, 0.1), strozzata=(0.85, 0.3, 0.75), cieco=(1.0, 0.55, 0.0))
+
+class _Griglia:
+    def __init__(self, margine=3.0, passo=None):
+        self.passo = passo or P_PASSO
+        xs = [p[0] for p in MURA]; ys = [p[1] for p in MURA]
+        self.x0, self.y0 = min(xs) - margine, min(ys) - margine
+        self.nx = int((max(xs) + margine - self.x0) / self.passo) + 1
+        self.ny = int((max(ys) + margine - self.y0) / self.passo) + 1
+        jj, ii = np.mgrid[0:self.ny, 0:self.nx]
+        self.cx = self.x0 + (ii + 0.5) * self.passo; self.cy = self.y0 + (jj + 0.5) * self.passo
+
+    def celle(self, x, y):
+        i = np.floor((x - self.x0) / self.passo).astype(np.int64); j = np.floor((y - self.y0) / self.passo).astype(np.int64)
+        ok = (i >= 0) & (j >= 0) & (i < self.nx) & (j < self.ny)
+        return j[ok] * self.nx + i[ok], ok
+
+    def triangoli(self, T3):
+        """Celle con il CENTRO dentro almeno uno dei triangoli T3 (n, 3, 2): a differenza di _campiona non segna le
+        celle toccate appena, cosi' anche le strisce piu' sottili di una cella restano vuote. A gruppi per grandezza."""
+        p = self.passo; out = []
+        lo = np.floor((T3.min(1) - (self.x0, self.y0)) / p - 0.5).astype(np.int64)
+        k = (np.ceil((T3.max(1) - (self.x0, self.y0)) / p - 0.5).astype(np.int64) - lo + 1).max(1)
+        k = 2 ** np.ceil(np.log2(np.maximum(k, 1))).astype(np.int64)
+        for kk in np.unique(k):
+            sel = np.nonzero(k == kk)[0]; u = np.arange(kk)
+            for a in range(0, len(sel), max(1, 2000000 // (kk * kk))):
+                q = sel[a:a + max(1, 2000000 // (kk * kk))]
+                I = lo[q, 0][:, None, None] + u[None, None, :]; J = lo[q, 1][:, None, None] + u[None, :, None]
+                X = self.x0 + (I + 0.5) * p; Y = self.y0 + (J + 0.5) * p
+                (ax, ay), (bx, by), (cx_, cy_) = [(T3[q, v, 0][:, None, None], T3[q, v, 1][:, None, None]) for v in range(3)]
+                d1 = (bx - ax) * (Y - ay) - (by - ay) * (X - ax)
+                d2 = (cx_ - bx) * (Y - by) - (cy_ - by) * (X - bx)
+                d3 = (ax - cx_) * (Y - cy_) - (ay - cy_) * (X - cx_)
+                ins = (((d1 >= 0) & (d2 >= 0) & (d3 >= 0)) | ((d1 <= 0) & (d2 <= 0) & (d3 <= 0)))
+                ins &= (I >= 0) & (J >= 0) & (I < self.nx) & (J < self.ny)
+                out.append(np.unique((J * self.nx + I)[ins]))
+        return np.unique(np.concatenate(out)) if out else np.zeros(0, np.int64)
+
+    def poligono(self, pts):
+        """Celle con il centro dentro il poligono (pari-dispari)."""
+        P_PASSO = self.passo
+        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+        i0 = max(0, int((min(xs) - self.x0) / P_PASSO)); i1 = min(self.nx, int((max(xs) - self.x0) / P_PASSO) + 2)
+        j0 = max(0, int((min(ys) - self.y0) / P_PASSO)); j1 = min(self.ny, int((max(ys) - self.y0) / P_PASSO) + 2)
+        X = self.cx[j0:j1, i0:i1]; Y = self.cy[j0:j1, i0:i1]; dentro = np.zeros(X.shape, bool)
+        for k in range(len(pts)):
+            (xa, ya), (xb, yb) = pts[k], pts[(k + 1) % len(pts)]
+            if ya == yb:
+                continue
+            c = ((ya > Y) != (yb > Y)) & (X < xa + (Y - ya) * (xb - xa) / (yb - ya))
+            dentro ^= c
+        jj, ii = np.nonzero(dentro)
+        return (jj + j0) * self.nx + (ii + i0)
+
+def _dati_mesh(me, Mw=None):
+    """Vertici in coordinate di mondo e topologia delle facce di una mesh (veloce, con foreach_get)."""
+    nv = len(me.vertices); co = np.empty(nv * 3, np.float64); me.vertices.foreach_get('co', co); V = co.reshape(-1, 3)
+    if Mw is not None:
+        A = np.array(Mw); V = V @ A[:3, :3].T + A[:3, 3]
+    nf = len(me.polygons)
+    ls = np.empty(nf, np.int64); me.polygons.foreach_get('loop_start', ls)
+    lt = np.empty(nf, np.int64); me.polygons.foreach_get('loop_total', lt)
+    lv = np.empty(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', lv)
+    return V, lv, ls, lt
+
+def _dati_bm(bm):
+    me = bpy.data.meshes.new("_tmp_percorsi"); bm.to_mesh(me)
+    d = _dati_mesh(me); bpy.data.meshes.remove(me)
+    return d
+
+def _sezioni(V, lv, ls, lt):
+    """Segmenti (x0, y0, x1, y1) dove le facce tagliano le quote P_QUOTE, con la vertice di partenza del lato."""
+    if len(ls) == 0:
+        return np.zeros((0, 4)), np.zeros(0, np.int64)
+    L = len(lv); nxt = np.arange(1, L + 1); nxt[ls + lt - 1] = ls
+    faccia = np.repeat(np.arange(len(ls)), lt)
+    A = V[lv]; B = V[lv[nxt]]; segs = []; vert = []
+    for z in P_QUOTE:
+        s = (A[:, 2] - z) * (B[:, 2] - z) < 0
+        if not s.any():
+            continue
+        a, b, f, va = A[s], B[s], faccia[s], lv[s]
+        t = (z - a[:, 2]) / (b[:, 2] - a[:, 2]); p = a[:, :2] + (b[:, :2] - a[:, :2]) * t[:, None]
+        n = len(f); inizio = np.r_[True, f[1:] != f[:-1]]
+        rango = np.arange(n) - np.maximum.accumulate(np.where(inizio, np.arange(n), 0))
+        k = np.nonzero((rango[:-1] % 2 == 0) & (f[:-1] == f[1:]))[0]
+        segs.append(np.hstack([p[k], p[k + 1]])); vert.append(va[k])
+    if not segs:
+        return np.zeros((0, 4)), np.zeros(0, np.int64)
+    return np.vstack(segs), np.concatenate(vert)
+
+def _traccia(G, segs):
+    """Celle attraversate dai segmenti (campioni ogni mezza cella) e segmento di ognuna."""
+    if len(segs) == 0:
+        return np.zeros(0, np.int64), np.zeros(0, np.int64)
+    d = np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1])
+    n = np.ceil(d / (P_PASSO * 0.5)).astype(np.int64) + 1
+    rep = np.repeat(np.arange(len(segs)), n)
+    t = (np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)) / np.repeat(np.maximum(n - 1, 1), n)
+    x = segs[rep, 0] + (segs[rep, 2] - segs[rep, 0]) * t; y = segs[rep, 1] + (segs[rep, 3] - segs[rep, 1]) * t
+    c, ok = G.celle(x, y)
+    return c, rep[ok]
+
+def _coperture(G, V, lv, ls, lt):
+    """Celle sotto una copertura (tetti, solai, logge, camminamento delle mura): facce non verticali tutte
+    sopra 2,3 m, campionate."""
+    if len(ls) == 0:
+        return np.zeros(0, np.int64)
+    zmin = np.minimum.reduceat(V[lv, 2], ls)
+    a, b, c = V[lv[ls]], V[lv[ls + 1]], V[lv[ls + 2]]
+    nz = np.abs(np.cross(b - a, c - a)[:, 2]) / (np.linalg.norm(np.cross(b - a, c - a), axis=1) + 1e-12)
+    return _campiona(G, V, lv, ls, lt, np.nonzero((zmin > 2.3) & (nz > 0.25))[0])
+
+def _campiona(G, V, lv, ls, lt, sel):
+    """Celle coperte dalle facce 'sel' (in pianta), campionando i triangoli a ventaglio ogni 0,7 celle."""
+    tri = []
+    for k in range(1, int(lt.max()) - 1 if len(lt) else 0):   # triangoli a ventaglio
+        q = sel[lt[sel] > k + 1]
+        if len(q):
+            tri.append(np.stack([V[lv[ls[q]], :2], V[lv[ls[q] + k], :2], V[lv[ls[q] + k + 1], :2]], 1))
+    if not tri:
+        return np.zeros(0, np.int64)
+    T3 = np.concatenate(tri)
+    lato = np.max(np.stack([np.linalg.norm(T3[:, 1] - T3[:, 0], axis=1), np.linalg.norm(T3[:, 2] - T3[:, 1], axis=1),
+                            np.linalg.norm(T3[:, 0] - T3[:, 2], axis=1)], 1), axis=1)
+    m = np.clip(np.ceil(lato / (P_PASSO * 0.7)), 1, 400).astype(np.int64)
+    out = []
+    for k in np.unique(m):
+        u, v = np.mgrid[0:k + 1, 0:k + 1]; ok = u + v <= k; u = u[ok] / k; v = v[ok] / k
+        tutti = T3[m == k]
+        for i0 in range(0, len(tutti), max(1, 2000000 // len(u))):   # a pezzi: niente array enormi
+            q = tutti[i0:i0 + max(1, 2000000 // len(u))]
+            P = q[:, None, 0] + u[None, :, None] * (q[:, None, 1] - q[:, None, 0]) + v[None, :, None] * (q[:, None, 2] - q[:, None, 0])
+            c, _ = G.celle(P[..., 0].ravel(), P[..., 1].ravel()); out.append(np.unique(c))
+    return np.unique(np.concatenate(out))
+
+def _dilata(m, r):
+    """Dilatazione di una maschera (ny, nx) con un disco di raggio r celle."""
+    out = m.copy(); R = int(math.floor(r)); ny, nx = m.shape
+    for dj in range(-R, R + 1):
+        for di in range(-R, R + 1):
+            if (di == 0 and dj == 0) or di * di + dj * dj > r * r:
+                continue
+            out[max(0, dj):ny + min(0, dj), max(0, di):nx + min(0, di)] |= \
+                m[max(0, -dj):ny + min(0, -dj), max(0, -di):nx + min(0, -di)]
+    return out
+
+def _componenti(mask, G):
+    """Etichette delle componenti connesse (8 vicini) di una maschera piatta; -1 fuori."""
+    lab = np.full(mask.size, -1, np.int64); nx = G.nx; n = 0
+    m = mask.ravel()
+    for s in np.nonzero(m)[0]:
+        if lab[s] >= 0:
+            continue
+        lab[s] = n; coda = [s]
+        while coda:
+            c = coda.pop(); j, i = divmod(c, nx)
+            for d, ok in ((c - 1, i > 0), (c + 1, i < nx - 1), (c - nx, j > 0), (c + nx, j < G.ny - 1),
+                          (c - nx - 1, j > 0 and i > 0), (c - nx + 1, j > 0 and i < nx - 1),
+                          (c + nx - 1, j < G.ny - 1 and i > 0), (c + nx + 1, j < G.ny - 1 and i < nx - 1)):
+                if ok and m[d] and lab[d] < 0:
+                    lab[d] = n; coda.append(d)
+        n += 1
+    return lab, n
+
+def _assottiglia(m):
+    """Scheletro (Zhang-Suen) di una maschera (ny, nx)."""
+    m = np.pad(m.astype(np.uint8), 1)
+    while True:
+        cambi = 0
+        for passo in (0, 1):
+            P = [m[1:-1, 1:-1], m[:-2, 1:-1], m[:-2, 2:], m[1:-1, 2:], m[2:, 2:], m[2:, 1:-1], m[2:, :-2], m[1:-1, :-2], m[:-2, :-2]]
+            B = sum(P[1:]).astype(np.int16)
+            seq = P[1:] + [P[1]]
+            A = sum(((seq[k] == 0) & (seq[k + 1] == 1)).astype(np.int16) for k in range(8))
+            if passo == 0:
+                c = (P[1] * P[3] * P[5] == 0) & (P[3] * P[5] * P[7] == 0)
+            else:
+                c = (P[1] * P[3] * P[7] == 0) & (P[1] * P[5] * P[7] == 0)
+            via = (P[0] == 1) & (B >= 2) & (B <= 6) & (A == 1) & c
+            cambi += int(via.sum()); m[1:-1, 1:-1][via] = 0
+        if not cambi:
+            return m[1:-1, 1:-1].astype(bool)
+
+def _vicini8(sk):
+    p = np.pad(sk.astype(np.int16), 1)
+    return sum(p[1 + dj:p.shape[0] - 1 + dj, 1 + di:p.shape[1] - 1 + di]
+               for dj in (-1, 0, 1) for di in (-1, 0, 1) if dj or di)
+
+def _per_componente(lab):
+    """Celle di ogni componente (lab >= 0), in un solo ordinamento invece di un confronto per componente."""
+    idx = np.nonzero(lab >= 0)[0]
+    if not len(idx):
+        return []
+    idx = idx[np.argsort(lab[idx], kind='stable')]
+    tagli = np.nonzero(np.diff(lab[idx]))[0] + 1
+    return np.split(idx, tagli)
+
+def _semplifica(P, tol):
+    """Douglas-Peucker: della linea di celle tiene i punti che si scostano piu' di 'tol' dalla corda."""
+    n = len(P)
+    if n < 3:
+        return P
+    tieni = np.zeros(n, bool); tieni[0] = tieni[-1] = True; pila = [(0, n - 1)]
+    while pila:
+        a, b = pila.pop()
+        if b - a < 2:
+            continue
+        d = P[b] - P[a]; L = math.hypot(d[0], d[1]); q = P[a + 1:b] - P[a]
+        dist = np.abs(q[:, 0] * d[1] - q[:, 1] * d[0]) / L if L > 1e-9 else np.hypot(q[:, 0], q[:, 1])
+        k = int(np.argmax(dist))
+        if dist[k] > tol:
+            m = a + 1 + k; tieni[m] = True; pila += [(a, m), (m, b)]
+    return P[tieni]
+
+def _fascia(P, h, z, scegli, terra, lati=12):
+    """Lastricato largo 2h lungo la polilinea P, a pezzi lunghi al massimo P_PEZZO piu' un poligono di raggio h a ogni
+    vertice (riempie i gomiti); scegli(x, y, h) da' il bmesh di ogni pezzo (pietra o terra battuta). Facce sovrapposte
+    con le stesse UV in metri: nessuna giunta visibile. Restituisce [(pezzo in terra?, lunghezza)]."""
+    out = []
+    for a, b in zip(P, P[1:]):
+        d = b - a; L = math.hypot(d[0], d[1])
+        if L < 1e-6:
+            continue
+        nx_, ny_ = -d[1] / L * h, d[0] / L * h; m = max(1, int(math.ceil(L / P_PEZZO)))
+        for q in range(m):
+            p0 = a + d * (q / m); p1 = a + d * ((q + 1) / m); c = (p0 + p1) / 2
+            bm = scegli(c[0], c[1], h)
+            bm.faces.new([bm.verts.new((x, y, z)) for (x, y) in ((p0[0] - nx_, p0[1] - ny_), (p1[0] - nx_, p1[1] - ny_),
+                                                                  (p1[0] + nx_, p1[1] + ny_), (p0[0] + nx_, p0[1] + ny_))])
+            out.append((bm is terra, L / m))
+    for p in P:
+        bm = scegli(p[0], p[1], h)
+        bm.faces.new([bm.verts.new((p[0] + h * math.cos(2 * math.pi * k / lati), p[1] + h * math.sin(2 * math.pi * k / lati), z))
+                      for k in range(lati)])
+    return out
+
+# carattere 5x7 per le scritte delle mappe (righe dall'alto, bit 16 = colonna di sinistra)
+_FONT = {
+    'A': (14, 17, 17, 31, 17, 17, 17), 'B': (30, 17, 17, 30, 17, 17, 30), 'C': (14, 17, 16, 16, 16, 17, 14),
+    'D': (30, 17, 17, 17, 17, 17, 30), 'E': (31, 16, 16, 30, 16, 16, 31), 'F': (31, 16, 16, 30, 16, 16, 16),
+    'G': (14, 17, 16, 23, 17, 17, 15), 'H': (17, 17, 17, 31, 17, 17, 17), 'I': (14, 4, 4, 4, 4, 4, 14),
+    'J': (7, 2, 2, 2, 2, 18, 12), 'K': (17, 18, 20, 24, 20, 18, 17), 'L': (16, 16, 16, 16, 16, 16, 31),
+    'M': (17, 27, 21, 21, 17, 17, 17), 'N': (17, 17, 25, 21, 19, 17, 17), 'O': (14, 17, 17, 17, 17, 17, 14),
+    'P': (30, 17, 17, 30, 16, 16, 16), 'Q': (14, 17, 17, 17, 21, 18, 13), 'R': (30, 17, 17, 30, 20, 18, 17),
+    'S': (15, 16, 16, 14, 1, 1, 30), 'T': (31, 4, 4, 4, 4, 4, 4), 'U': (17, 17, 17, 17, 17, 17, 14),
+    'V': (17, 17, 17, 17, 17, 10, 4), 'W': (17, 17, 17, 21, 21, 21, 10), 'X': (17, 17, 10, 4, 10, 17, 17),
+    'Y': (17, 17, 10, 4, 4, 4, 4), 'Z': (31, 1, 2, 4, 8, 16, 31),
+    '0': (14, 17, 19, 21, 25, 17, 14), '1': (4, 12, 4, 4, 4, 4, 14), '2': (14, 17, 1, 2, 4, 8, 31),
+    '3': (31, 2, 4, 2, 1, 17, 14), '4': (2, 6, 10, 18, 31, 2, 2), '5': (31, 16, 30, 1, 1, 17, 14),
+    '6': (6, 8, 16, 30, 17, 17, 14), '7': (31, 1, 2, 4, 8, 8, 8), '8': (14, 17, 17, 14, 17, 17, 14),
+    '9': (14, 17, 17, 15, 1, 2, 12), ' ': (0,) * 7, ',': (0, 0, 0, 0, 12, 4, 8), '.': (0, 0, 0, 0, 0, 12, 12),
+    "'": (12, 4, 8, 0, 0, 0, 0), '(': (2, 4, 8, 8, 8, 4, 2), ')': (8, 4, 2, 2, 2, 4, 8), '-': (0, 0, 0, 31, 0, 0, 0),
+    '<': (2, 4, 8, 16, 8, 4, 2), '>': (8, 4, 2, 1, 2, 4, 8), '=': (0, 0, 31, 0, 31, 0, 0), ':': (0, 12, 12, 0, 12, 12, 0),
+    '/': (1, 1, 2, 4, 8, 16, 16)}
+
+def _scrivi(im, x, y, testo, s=2, colore=(0.1, 0.1, 0.1)):
+    """Scrive 'testo' (maiuscole) nell'immagine RGB im (righe dall'alto) con l'angolo in alto a sinistra in (x, y)."""
+    for ch in testo.upper():
+        righe = _FONT.get(ch, _FONT[' '])
+        for r, bits in enumerate(righe):
+            for c in range(5):
+                if bits & (16 >> c):
+                    im[y + r * s:y + (r + 1) * s, x + c * s:x + (c + 1) * s] = colore
+        x += 6 * s
+    return x
+
+def _legenda(w, voci, titolo, scala_m=None):
+    """Riquadro della legenda largo w px (righe dall'alto): titolo, barra della scala, voci (colore, testo) su due
+    colonne."""
+    s = 2; riga = 13 * s; righe = (len(voci) + 1) // 2
+    h = 16 + riga * (righe + 1) + 10
+    im = np.ones((h, w, 3), np.float32) * 0.96
+    im[:2] = 0.3
+    x = _scrivi(im, 12, 10, titolo, s)
+    if scala_m:   # barra della scala: (metri, pixel)
+        m, px = scala_m; x0 = x + 30
+        im[10 + 3 * s:10 + 5 * s, x0:x0 + px] = 0.1; im[10:10 + 7 * s, x0:x0 + 2] = 0.1; im[10:10 + 7 * s, x0 + px - 2:x0 + px] = 0.1
+        _scrivi(im, x0 + px + 10, 10, f"{m} M", s)
+    col = w // 2
+    for k, (colore, testo) in enumerate(voci):
+        x0 = 12 + (k // righe) * col; y0 = 16 + riga * (1 + k % righe)
+        im[y0 - 2:y0 + 7 * s + 2, x0 - 2:x0 + 30] = 0.2
+        im[y0:y0 + 7 * s, x0:x0 + 28] = colore
+        _scrivi(im, x0 + 40, y0, testo, s)
+    return im
+
+class Percorsi:
+    """Raster degli ostacoli (fissi e degli elementi dell'interno, con il proprietario di ogni cella) e analisi."""
+    def __init__(self, inn):
+        self.inn = inn; G = self.G = _Griglia(); N = G.nx * G.ny
+        self.dentro = np.zeros(N, bool); self.dentro[G.poligono(MURA)] = True
+        # ostacoli e coperture fissi: tutte le mesh della scena tranne il terreno (gli elementi dell'interno non
+        # sono ancora oggetti)
+        self.fisso = np.zeros(N, bool); self.coperto_f = np.zeros(N, bool)
+        self.chi_f = np.full(N, -1, np.int64)   # oggetto che blocca la cella (per riconoscere gli interni)
+        vl = bpy.context.view_layer.objects
+        self.nomi = [o.name for o in bpy.context.scene.objects]
+        for oi, o in enumerate(bpy.context.scene.objects):
+            if o.type != 'MESH' or o.name not in vl or o.hide_render or o.name.startswith(P_SUOLO) or not len(o.data.polygons):
+                continue
+            V, lv, ls, lt = _dati_mesh(o.data, o.matrix_world)
+            c, _ = _traccia(G, _sezioni(V, lv, ls, lt)[0]); self.fisso[c] = True; self.chi_f[c] = oi
+            self.coperto_f[_coperture(G, V, lv, ls, lt)] = True
+            nomi = [sl.material.name if sl.material else '' for sl in o.material_slots]
+            liq = np.array([n.startswith(P_LIQUIDI) for n in nomi] or [False])
+            if liq.any():
+                mi = np.empty(len(ls), np.int64); o.data.polygons.foreach_get('material_index', mi)
+                self.fisso[_campiona(G, V, lv, ls, lt, np.nonzero(liq[np.minimum(mi, len(liq) - 1)])[0])] = True
+        # strade, piazza, sagrato, piazzetta e strada di ronda: i capi della rete (un vicolo deve arrivarci)
+        self.strada = np.zeros(N, bool)
+        for (_, larg, punti, _) in STRADE:
+            for a, b in zip(punti, punti[1:]):
+                a = Vector(a); b = Vector(b); e = (b - a).normalized(); n = Vector((-e.y, e.x)) * larg / 2
+                self.strada[G.poligono([tuple(a - n), tuple(b - n), tuple(b + n), tuple(a + n)])] = True
+        for (x0, y0, x1, y1) in [(-PIAZZA_X, -PIAZZA_Y, PIAZZA_X, PIAZZA_Y), SAGRATO, PIAZZETTA_POZZO]:
+            self.strada[G.poligono([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])] = True
+        anello = np.zeros(N, bool); anello[G.poligono([tuple(p) for p in scosta_chiusa(mura_orarie(), -(MARGINE_MURA - 0.5))])] = True
+        self.strada |= self.dentro & ~anello
+        self.piazza = np.zeros(N, bool)
+        self.piazza[G.poligono([(-PIAZZA_X, -PIAZZA_Y), (PIAZZA_X, -PIAZZA_Y), (PIAZZA_X, PIAZZA_Y), (-PIAZZA_X, PIAZZA_Y)])] = True
+        self.dati_blocchi = [_dati_bm(bm) for bm in inn.blocchi] if inn else []
+        self.cache = {}   # elemento -> (versione, celle bloccate, celle coperte, celle del lotto)
+        self.aperti = []   # passaggi aperti: (punti della linea, elementi toccati)
+        self.linee = []    # per ogni passaggio aperto, le linee di celle (celle, era stretta?) da lastricare
+        self.diario = []   # passaggi aperti, per il riassunto e le viste prima/dopo
+
+    # --- raster degli elementi dell'interno ---------------------------------------------------------
+    def _geometria_voce(self, v):
+        if v['tolto']:
+            return None
+        if v['nuovo'] is not None:
+            return _dati_bm(v['nuovo'])
+        V, lv, ls, lt = self.dati_blocchi[v['blocco']]
+        # facce del blocco che usano i vertici dell'elemento (ogni costruzione crea vertici nuovi)
+        fv = lv[ls]; sel = np.nonzero((fv >= v['v0']) & (fv < v['v1']))[0]
+        if not len(sel):
+            return None
+        lt2 = lt[sel]; ls2 = np.cumsum(np.r_[0, lt2[:-1]])
+        lv2 = np.concatenate([lv[a:a + b] for a, b in zip(ls[sel], lt2)])
+        return V, lv2, ls2, lt2
+
+    def rasterizza(self):
+        G = self.G; N = G.nx * G.ny
+        self.blocco = self.fisso.copy(); self.coperto = self.coperto_f.copy(); self.chi = self.chi_f.copy()
+        self.padrone = np.full(N, -1, np.int64)       # cella -> elemento dell'interno il cui lotto la copre
+        vuoto = np.zeros(0, np.int64)
+        for k, v in enumerate(self.inn.voci if self.inn else []):
+            if self.cache.get(k, (None,))[0] != v.get('versione', 0):   # celle dell'elemento: solo se e' cambiato
+                g = self._geometria_voce(v)
+                if g is None:
+                    self.cache[k] = (v.get('versione', 0), vuoto, vuoto, vuoto)
+                else:
+                    lotto = G.poligono(rett_mondo(v['M'], -0.3, -0.3, v['W'] + 0.3, v['D'] + 0.3)) \
+                        if v['tipo'] in P_MIN else vuoto   # lotto con 30 cm di margine (smussi e sporti a terra)
+                    self.cache[k] = (v.get('versione', 0), _traccia(G, _sezioni(*g)[0])[0], _coperture(G, *g), lotto)
+            _, c, cop, lotto = self.cache[k]
+            self.blocco[c] = True; self.chi[c] = 1000000 + k; self.coperto[cop] = True; self.padrone[lotto] = k
+
+    # --- analisi ---------------------------------------------------------------------------------------
+    def _interno(self, c):
+        """Una componente chiusa e' l'interno di un edificio se e' quasi tutta coperta e i muri attorno sono per lo
+        piu' di un solo edificio (un vicolo sotto le gronde di due case e' coperto, ma ha due proprietari)."""
+        cop = self.coperto[c].mean()
+        if cop < 0.6:
+            return False
+        if cop > 0.9:   # tutto sotto un tetto: anche le case sulle vie, che hanno i muri in comune con le vicine
+            return True
+        pad = self.padrone[c]   # dentro il lotto di un solo elemento dell'interno (case a schiera: muri in comune)
+        if (pad >= 0).mean() > 0.8 and np.unique(pad[pad >= 0], return_counts=True)[1].max() / len(c) > 0.8:
+            return True
+        G = self.G; j, i = np.divmod(c, G.nx)
+        j0, j1, i0, i1 = max(0, j.min() - 2), min(G.ny, j.max() + 3), max(0, i.min() - 2), min(G.nx, i.max() + 3)
+        m = np.zeros((j1 - j0, i1 - i0), bool); m[j - j0, i - i0] = True
+        bordo = _dilata(m, 2.0) & ~m
+        chi = self.chi.reshape(G.ny, G.nx)[j0:j1, i0:i1][bordo]; chi = chi[chi >= 0]
+        if not len(chi):
+            return True
+        _, n = np.unique(chi, return_counts=True)
+        return n.max() / len(chi) >= 0.6
+
+    def analizza(self):
+        G = self.G; shape = (G.ny, G.nx)
+        libero = (~self.blocco) & self.dentro
+        bl2 = (~libero).reshape(shape)
+        self.persona = ~_dilata(bl2, 1.0).ravel() & libero                       # passaggi da ~0,75 m
+        self.largo = ~_dilata(bl2, (LARGHEZZA_VICOLI / 2 - 0.15) / P_PASSO).ravel() & libero   # da LARGHEZZA_VICOLI
+        lab, n = _componenti(self.persona, G)
+        cont = np.bincount(lab[self.piazza & (lab >= 0)], minlength=n)
+        self.principale = lab == int(np.argmax(cont))
+        self.isolate = []
+        for k in range(n):
+            if k == int(np.argmax(cont)):
+                continue
+            c = np.nonzero(lab == k)[0]
+            area = len(c) * P_PASSO ** 2
+            if area < 1.5 or self._interno(c):   # briciole e interni delle case
+                continue
+            self.isolate.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
+        # rete larga: componenti non collegate alla piazza da passaggi larghi LARGHEZZA_VICOLI
+        labw, nw = _componenti(self.largo, G)
+        contw = np.bincount(labw[self.piazza & (labw >= 0)], minlength=nw); kw = int(np.argmax(contw))
+        self.rete = labw == kw
+        self.strozzate = []
+        for k in range(nw):
+            if k == kw:
+                continue
+            c = np.nonzero(labw == k)[0]
+            area = len(c) * P_PASSO ** 2
+            if area < 2.0 or self._interno(c):
+                continue
+            self.strozzate.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
+        self.ciechi = self._ciechi(self.principale)
+        self._costi = None
+        return len(self.isolate), len(self.strozzate), len(self.ciechi)
+
+    def _ciechi(self, rete):
+        """Rami stretti senza uscita della rete in cui si cammina: si accorcia lo scheletro dai capi liberi (non
+        sulle strade) finche' si puo'; i rami tolti piu' lunghi di P_CIECO m e stretti sono vicoli ciechi."""
+        G = self.G; shape = (G.ny, G.nx)
+        sk = _assottiglia(rete.reshape(shape)); fermo = self.strada.reshape(shape)
+        tolto = np.full(shape, 0, np.int32); it = 0
+        while True:
+            it += 1
+            capi = sk & (_vicini8(sk) <= 1) & ~fermo
+            if not capi.any():
+                break
+            tolto[capi] = it; sk = sk & ~capi
+        # rami: componenti delle celle tolte; lunghezza = passi di accorciamento; larghezza media dalla dilatazione
+        largo2 = ~_dilata((~((~self.blocco) & self.dentro)).reshape(shape), P_STRETTO / P_PASSO).ravel()
+        lab, n = _componenti((tolto > 0).ravel(), G)
+        rami = []
+        tf = tolto.ravel()
+        for k in range(n):
+            c = np.nonzero(lab == k)[0]
+            lung = (tf[c].max() - tf[c].min() + 1) * P_PASSO
+            if lung < P_CIECO or largo2[c].mean() > 0.3:
+                continue
+            punta = c[np.argmin(tf[c])]
+            rami.append(dict(celle=c, lung=float(lung), punta=int(punta),
+                             centro=(float(G.cx.ravel()[punta]), float(G.cy.ravel()[punta]))))
+        return rami
+
+    # --- correzioni --------------------------------------------------------------------------------------
+    def _cammino(self, sorgenti, bersaglio, finestra=60.0, rilassato=False):
+        t = time.time()
+        try:
+            return self._cammino_(sorgenti, bersaglio, finestra, rilassato)
+        finally:
+            self.t_cammino += time.time() - t
+
+    def _cammino_(self, sorgenti, bersaglio, finestra=60.0, rilassato=False):
+        """Percorso di costo minimo dalle celle 'sorgenti' a una cella 'bersaglio' (maschera piatta): libero largo
+        1, libero stretto 4, lotto di un elemento dell'interno P_COSTO, ostacolo fisso o fuori dalle mura impossibile."""
+        G = self.G; nx = G.nx
+        cx = G.cx.ravel()[sorgenti]; cy = G.cy.ravel()[sorgenti]
+        x0, x1, y0, y1 = cx.min() - finestra, cx.max() + finestra, cy.min() - finestra, cy.max() + finestra
+        if self._costi is None:
+            shape = (G.ny, G.nx); r = (LARGHEZZA_VICOLI / 2 - 0.15) / P_PASSO
+            tipi = np.array([P_COSTO.get(v['tipo'], 0.0) for v in self.inn.voci] + [0.0])
+            dentro_lotto = self.padrone >= 0
+            vicino_lotto = _dilata(dentro_lotto.reshape(shape), r).ravel()
+            costo = np.where(self.largo, 1.0, np.where(vicino_lotto, 4.0 + 0.5 * P_COSTO['rimessa'], 4.0))
+            costo[dentro_lotto] = np.maximum(costo[dentro_lotto], tipi[self.padrone[dentro_lotto]])
+            # ostacoli fissi (e la fascia dove un corridoio largo LARGHEZZA_VICOLI li toccherebbe), ostacoli fuori
+            # dai lotti dell'interno e fuori dalle mura: non si passa
+            fissi = self.fisso | (self.blocco & ~dentro_lotto) | ~self.dentro
+            vietato = _dilata(fissi.reshape(shape), r).ravel() | ~self.dentro
+            vietato &= ~self.largo   # dove gia' e' largo si passa comunque
+            self._costi = (costo, vietato, fissi)
+        costo, vietato, fissi = self._costi
+        # rilassato (solo per le zone isolate in fessure fra edifici fissi): si evitano solo gli ostacoli fissi
+        vietato = fissi.copy() if rilassato else vietato.copy(); vietato[sorgenti] = False
+        # finestra attorno alle sorgenti, in liste piatte (molto piu' veloce di dizionari e array numpy cella per cella)
+        a0 = max(0, int((x0 - G.x0) / P_PASSO)); a1 = min(nx - 1, int((x1 - G.x0) / P_PASSO))
+        b0 = max(0, int((y0 - G.y0) / P_PASSO)); b1 = min(G.ny - 1, int((y1 - G.y0) / P_PASSO))
+        wn = a1 - a0 + 1; wm = b1 - b0 + 1
+        sel = (np.arange(b0, b1 + 1)[:, None] * nx + np.arange(a0, a1 + 1)[None, :]).ravel()
+        cw = np.where(vietato[sel], -1.0, costo[sel]).tolist(); bw = bersaglio[sel].tolist()
+        inf = 1e18; dist = [inf] * (wn * wm); da = [-1] * (wn * wm); h = []
+        for g in sorgenti:
+            jj, ii = divmod(int(g), nx)
+            if a0 <= ii <= a1 and b0 <= jj <= b1:
+                l = (jj - b0) * wn + (ii - a0); dist[l] = 0.0; h.append((0.0, l))
+        heapq.heapify(h)
+        passi = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
+                 (1, 1, 1.414), (1, -1, 1.414), (-1, 1, 1.414), (-1, -1, 1.414))
+        pop, push = heapq.heappop, heapq.heappush
+        while h:
+            d, l = pop(h)
+            if d > dist[l]:
+                continue
+            if bw[l]:
+                cam = [l]
+                while da[cam[-1]] >= 0:
+                    cam.append(da[cam[-1]])
+                return [(b0 + q // wn) * nx + a0 + q % wn for q in cam[::-1]], d
+            j, i = divmod(l, wn)
+            for di, dj, w in passi:
+                i2 = i + di; j2 = j + dj
+                if i2 < 0 or j2 < 0 or i2 >= wn or j2 >= wm:
+                    continue
+                l2 = j2 * wn + i2; c = cw[l2]
+                if c < 0:
+                    continue
+                d2 = d + w * c
+                if d2 < dist[l2]:
+                    dist[l2] = d2; da[l2] = l; push(h, (d2, l2))
+        return None, None
+
+    def apri(self, cam):
+        t = time.time()
+        try:
+            return self._apri(cam)
+        finally:
+            self.t_apri += time.time() - t
+
+    def _apri(self, cam):
+        """Corridoio largo LARGHEZZA_VICOLI attorno al percorso: gli elementi dell'interno che ci entrano si
+        accorciano (si tiene la parte piu' grande fuori dal corridoio) o si tolgono. Restituisce gli elementi toccati."""
+        G = self.G; r = LARGHEZZA_VICOLI / 2 + 0.1
+        cam = np.asarray(cam); cam = cam[~self.largo[cam]]   # dove e' gia' largo non serve toccare nulla
+        if not len(cam):
+            return []
+        px = G.cx.ravel()[cam]; py = G.cy.ravel()[cam]
+        toccati = []
+        for k, v in enumerate(self.inn.voci):
+            if v['tolto'] or v['tipo'] not in P_MIN:
+                continue
+            W, D = v['W'], v['D']
+            A = np.array(v['M']); c0 = A[:2, 3]; R2 = A[:2, :2]
+            raggio_lotto = math.hypot(W, D)
+            vic = np.hypot(px - c0[0], py - c0[1]) < raggio_lotto + r
+            if not vic.any():
+                continue
+            q = (np.stack([px[vic], py[vic]], 1) - c0) @ R2   # coordinate del lotto (rotazione pura)
+            dx = np.maximum(np.maximum(-q[:, 0], q[:, 0] - W), 0); dy = np.maximum(np.maximum(-q[:, 1], q[:, 1] - D), 0)
+            q = q[np.hypot(dx, dy) < r]
+            if not len(q):
+                continue
+            a0, b0, w, d = _taglio(q, W, D, r, P_MIN[v['tipo']])
+            if w is None:   # troppo piccolo quel che resta: si toglie e il lotto diventa lastricato
+                self.inn.pavimenta(v['M'], 0, 0, W, D); v['tolto'] = True; v['esito'] = 'tolto'
+            else:
+                # il resto del lotto diventa lastricato di vicolo (fino a quattro strisce attorno al pezzo tenuto)
+                for (x0, y0, x1, y1) in ((0, 0, a0, D), (a0 + w, 0, W, D), (a0, 0, a0 + w, b0), (a0, b0 + d, a0 + w, D)):
+                    if x1 - x0 > 0.01 and y1 - y0 > 0.01:
+                        self.inn.pavimenta(v['M'], x0, y0, x1, y1)
+                v['M'] = v['M'] @ T(a0, b0, 0); v['W'], v['D'] = w, d; v['esito'] = 'accorciato'
+                ricostruisci(v)
+            v['versione'] = v.get('versione', 0) + 1
+            toccati.append(k)
+        return toccati
+
+    def correggi(self):
+        """Un giro di correzioni: zone isolate, strozzature e vicoli ciechi. Restituisce i passaggi aperti."""
+        aperti = 0; self.t_cammino = 0.0; self.t_apri = 0.0
+        bersaglio = self.rete.copy()
+        for isolata, z in [(True, z) for z in self.isolate] + [(False, z) for z in self.strozzate]:
+            cam, costo = self._cammino(z['celle'], bersaglio)
+            if cam is None and isolata:   # fessura fra edifici fissi: si apre almeno il fondo
+                cam, costo = self._cammino(z['celle'], self.principale, rilassato=True)
+            if cam is None:
+                z['esito'] = 'impossibile'; continue
+            tocc = self.apri(cam)
+            z['esito'] = f'aperto ({len(tocc)} elementi)' if tocc else 'gia\' aperto: ' + self._chi_stringe(cam)
+            self.aperti.append((cam, tocc)); aperti += bool(tocc); self.linee.append([self._tratto(cam)])
+            if tocc:
+                self.diario.append(dict(zona=z['centro'], area=z['area'], tipo='isolata' if isolata else 'stretta',
+                                        da=self._xy(cam[0]), a=self._xy(cam[-1]), elementi=len(tocc),
+                                        linea=[self._xy(c) for c in cam[::4]]))
+        for rm in self.ciechi:
+            # oltre la punta: una parte della rete lontana dal ramo (lungo la rete almeno 3 volte il ramo)
+            G = self.G
+            vic = np.zeros_like(self.rete)
+            vic[self._dintorni(rm['punta'], 3 * rm['lung'] + 6.0)] = True
+            ber = self.rete & ~vic
+            cam, costo = self._cammino(np.array([rm['punta']]), ber, finestra=25.0)
+            if cam is None or costo > 700:
+                rm['esito'] = 'lasciato'; continue
+            tocc = self.apri(np.concatenate([rm['celle'], cam]))   # il ramo si allarga e prosegue fino alla rete
+            if tocc:
+                self.diario.append(dict(zona=rm['centro'], area=rm['lung'], tipo='cieco', da=self._xy(cam[0]),
+                                        a=self._xy(cam[-1]), elementi=len(tocc)))
+            rm['esito'] = f'aperto ({len(tocc)} elementi)' if tocc else 'lasciato'
+            if tocc:
+                self.aperti.append((cam, tocc)); aperti += 1
+                self.linee.append([self._tratto(c) for c in self._catene(rm['celle'], rm['punta'])] + [self._tratto(cam)])
+        return aperti
+
+    def _catene(self, celle, inizio):
+        """Le celle (non ordinate) di un ramo dello scheletro messe in fila: catene di vicini a partire da 'inizio'."""
+        nx = self.G.nx; resto = set(int(c) for c in celle); out = []; s = int(inizio)
+        while resto:
+            if s not in resto:
+                s = min(resto)
+            cat = [s]; resto.discard(s)
+            while True:
+                c = cat[-1]
+                d = next((d for d in (c - 1, c + 1, c - nx, c + nx, c - nx - 1, c - nx + 1, c + nx - 1, c + nx + 1)
+                          if d in resto), None)
+                if d is None:
+                    break
+                cat.append(d); resto.discard(d)
+            out.append(cat); s = -1
+        return out
+
+    def _tratto(self, celle):
+        """Una linea di celle e, per ognuna, se era stretta (fuori dalla rete larga quando si e' aperto il passaggio):
+        solo quei tratti si lastricano."""
+        celle = [int(c) for c in celle]
+        return celle, (~self.largo[np.asarray(celle, np.int64)]).tolist()
+
+    def _prepara_ronda(self):
+        """Celle vicine alla strada di ronda: il lastricato dei passaggi che le tocca diventa terra battuta."""
+        G = self.G; m = np.zeros(G.nx * G.ny, bool)
+        for o in bpy.context.scene.objects:
+            if o.type == 'MESH' and o.name.startswith('Strada_di_ronda') and len(o.data.polygons):
+                V, lv, ls, lt = _dati_mesh(o.data, o.matrix_world)
+                m[_campiona(G, V, lv, ls, lt, np.arange(len(ls)))] = True
+        h = LARGHEZZA_VICOLI / 2 + P_FASCIA
+        self.vic_ronda = _dilata(m.reshape(G.ny, G.nx), (h + P_RONDA) / P_PASSO).ravel()
+
+    def _bm_per(self, x, y, h=0.0):
+        """Dove mettere un pezzo di lastricato centrato in (x, y) e largo 2h: terra battuta se e' accanto alla ronda
+        (un pezzo piu' stretto della fascia deve arrivarci piu' vicino), altrimenti pietra."""
+        c, _ = self.G.celle(np.array([x]), np.array([y]))
+        if not len(c):
+            return self.inn.pav
+        if h < LARGHEZZA_VICOLI / 2 + P_FASCIA:   # pezzi piccoli (riempimenti): entro P_RONDA dalla ronda
+            r = int(math.ceil((LARGHEZZA_VICOLI / 2 + P_FASCIA - h) / P_PASSO)); j, i = divmod(int(c[0]), self.G.nx)
+            j0, j1, i0, i1 = max(0, j - r), min(self.G.ny, j + r + 1), max(0, i - r), min(self.G.nx, i + r + 1)
+            vicino = self.vic_ronda.reshape(self.G.ny, self.G.nx)[j0:j1, i0:i1].all()
+        else:
+            vicino = self.vic_ronda[c[0]]
+        return self.inn.terra if vicino else self.inn.pav
+
+    def lastrica_passaggi(self):
+        """Lastricato su tutta la larghezza (LARGHEZZA_VICOLI piu' P_FASCIA per lato) dei tratti stretti o tagliati dei
+        passaggi aperti, allungati di P_ALLUNGA per parte; dove il passaggio era gia' largo (cortili ampi) resta
+        l'erba. Accanto alla strada di ronda il lastricato e' in terra battuta come la ronda. Nessun numero casuale:
+        la sequenza del borgo non cambia."""
+        G = self.G; h = LARGHEZZA_VICOLI / 2 + P_FASCIA; X = G.cx.ravel(); Y = G.cy.ravel()
+        self._prepara_ronda(); k = int(math.ceil(P_ALLUNGA / P_PASSO)); n = 0; lung = {False: 0.0, True: 0.0}
+        for catene in self.linee:
+            for cat, stretto in catene:
+                cat = np.asarray(cat, np.int64); s = np.asarray(stretto, bool); e = s.copy()
+                for d in range(1, min(k, len(s) - 1) + 1):   # allunga i tratti stretti di k celle per parte
+                    e[d:] |= s[:-d]; e[:-d] |= s[d:]
+                bordi = np.flatnonzero(np.diff(np.r_[0, e.astype(np.int8), 0]))
+                for a, b in zip(bordi[::2], bordi[1::2]):     # tratti [a, b)
+                    P = _semplifica(np.stack([X[cat[a:b]], Y[cat[a:b]]], 1), P_TOLLERANZA)
+                    for terra, l in _fascia(P, h, P_Z_FASCIA, self._bm_per, self.inn.terra):
+                        lung[terra] += l
+                    n += 1
+        print(f"Lastricato dei passaggi aperti (solo tratti stretti o tagliati): {len(self.linee)} passaggi, {n} tratti, "
+              f"{lung[False]:.0f} m in pietra e {lung[True]:.0f} m in terra battuta, larghi {2 * h:.1f} m")
+        return n
+
+    def _pavimentato(self):
+        """Celle lastricate a terra: selciato delle strade, lastricati, strada di ronda e vicoli dell'interno."""
+        G = self.G; pav = np.zeros(G.nx * G.ny, bool)
+        for o in bpy.context.scene.objects:
+            if o.type == 'MESH' and o.name.startswith(('Selciato', 'Lastricati', 'Strada_di_ronda')) and len(o.data.polygons):
+                V, lv, ls, lt = _dati_mesh(o.data, o.matrix_world)
+                pav[_campiona(G, V, lv, ls, lt, np.arange(len(ls)))] = True
+        for bm in ((self.inn.pav, self.inn.terra) if self.inn is not None else ()):
+            if len(bm.faces):
+                V, lv, ls, lt = _dati_bm(bm)
+                pav[_campiona(G, V, lv, ls, lt, np.arange(len(ls)))] = True
+        return pav
+
+    def macchie_erba(self, pav=None):
+        """Macchie di suolo erboso a cielo aperto quasi chiuse dal lastricato (area fra P_ERBA[0] e P_ERBA[1] m2,
+        bordo lastricato per almeno P_ERBA[2]): strisce e toppe fra lastricati vicini."""
+        G = self.G; pav = self._pavimentato() if pav is None else pav
+        terra = self.dentro & ~self.blocco & ~self.coperto & ~pav
+        lab, _ = _componenti(terra, G); out = []
+        for c in _per_componente(lab):
+            area = len(c) * P_PASSO ** 2
+            if area < P_ERBA[0] or area > P_ERBA[1]:
+                continue
+            j, i = np.divmod(c, G.nx)
+            j0, j1, i0, i1 = max(0, j.min() - 1), min(G.ny, j.max() + 2), max(0, i.min() - 1), min(G.nx, i.max() + 2)
+            m = np.zeros((j1 - j0, i1 - i0), bool); m[j - j0, i - i0] = True
+            bj, bi = np.nonzero(_dilata(m, 1.0) & ~m); b = (bj + j0) * G.nx + bi + i0; b = b[self.dentro[b]]
+            if len(b) and pav[b].mean() >= P_ERBA[2]:
+                out.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
+        return out
+
+    def lastrica_erba(self):
+        """Lastrica le macchie d'erba chiuse fra i lastricati (macchie_erba), a righe di celle con un po' di
+        sovrapposizione, alla quota del lastricato dei passaggi. Nessun numero casuale."""
+        G = self.G; macchie = self.macchie_erba(); e = 0.05
+        for z in macchie:
+            j, i = np.divmod(z['celle'], G.nx); o = np.lexsort((i, j)); j, i = j[o], i[o]
+            rot = np.nonzero((np.diff(j) != 0) | (np.diff(i) != 1))[0]
+            for a, b in zip(np.r_[0, rot + 1], np.r_[rot, len(i) - 1]):
+                x0 = G.x0 + i[a] * P_PASSO - e; x1 = G.x0 + (i[b] + 1) * P_PASSO + e
+                y0 = G.y0 + j[a] * P_PASSO - e; y1 = y0 + P_PASSO + 2 * e
+                bm = self._bm_per((x0 + x1) / 2, (y0 + y1) / 2)
+                bm.faces.new([bm.verts.new((x, y, P_Z_FASCIA)) for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+        print(f"Macchie d'erba fra i lastricati lastricate: {len(macchie)}, {sum(z['area'] for z in macchie):.1f} m2")
+        self.erba_lastricata = macchie
+        return macchie
+
+    def chiudi_fessure(self, passo=0.1, r=0.5):
+        """Strisce d'erba sottili fra due lastricati (larghe meno di 2r, come il cuneo fra i lastricati di due lotti
+        vicini): chiusura morfologica del lastricato su una griglia da 'passo' m, contando lastricata una cella solo se
+        il suo centro e' coperto. Si lastrica cio' che la chiusura aggiunge. Nessun numero casuale."""
+        t = time.time(); G = _Griglia(passo=passo); N = G.nx * G.ny; sh = (G.ny, G.nx)
+        facce = [_dati_mesh(o.data, o.matrix_world) for o in bpy.context.scene.objects
+                 if o.type == 'MESH' and o.name.startswith(('Selciato', 'Lastricati', 'Strada_di_ronda')) and len(o.data.polygons)]
+        for bm in ((self.inn.pav, self.inn.terra) if self.inn is not None else ()):
+            if len(bm.faces):
+                facce.append(_dati_bm(bm))
+        tri = []
+        for V, lv, ls, lt in facce:
+            for k in range(1, int(lt.max()) - 1):   # triangoli a ventaglio
+                q = np.nonzero(lt > k + 1)[0]
+                tri.append(np.stack([V[lv[ls[q]], :2], V[lv[ls[q] + k], :2], V[lv[ls[q] + k + 1], :2]], 1))
+        T3 = np.concatenate(tri)
+        a2 = np.abs((T3[:, 1, 0] - T3[:, 0, 0]) * (T3[:, 2, 1] - T3[:, 0, 1]) - (T3[:, 1, 1] - T3[:, 0, 1]) * (T3[:, 2, 0] - T3[:, 0, 0]))
+        pav = np.zeros(N, bool); pav[G.triangoli(T3[a2 > 1e-9])] = True
+        dentro = np.zeros(N, bool); dentro[G.poligono(MURA)] = True
+        chiuso = ~_dilata(~_dilata(pav.reshape(sh), r / passo), r / passo)
+        nuovo = (chiuso.ravel() & ~pav & dentro)
+        j, i = np.divmod(np.nonzero(nuovo)[0], G.nx); e = 0.03
+        rot = np.nonzero((np.diff(j) != 0) | (np.diff(i) != 1))[0]   # gia' ordinate per riga e colonna
+        for a, b in zip(np.r_[0, rot + 1], np.r_[rot, len(i) - 1]) if len(i) else ():
+            x0 = G.x0 + i[a] * passo - e; x1 = G.x0 + (i[b] + 1) * passo + e
+            y0 = G.y0 + j[a] * passo - e; y1 = y0 + passo + 2 * e
+            bm = self._bm_per((x0 + x1) / 2, (y0 + y1) / 2)
+            bm.faces.new([bm.verts.new((x, y, P_Z_FASCIA)) for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
+        print(f"Fessure sottili fra i lastricati chiuse: {nuovo.sum() * passo ** 2:.1f} m2", round(time.time() - t, 1), "s")
+        return nuovo.sum() * passo ** 2
+
+    def mura_fessura(self, z):
+        """Zona isolata che nessun taglio apre (una fessura fra case sulle vie): si chiude con un muro di
+        riempimento in pietra alto come un piano, orientato come la fessura (assi principali delle sue celle)."""
+        G = self.G; x = G.cx.ravel()[z['celle']]; y = G.cy.ravel()[z['celle']]
+        c = np.array([x.mean(), y.mean()]); P = np.stack([x, y], 1) - c
+        _, vec = np.linalg.eigh(P.T @ P); e = vec[:, 1]; a = math.atan2(e[1], e[0])
+        u = P @ np.array([math.cos(a), math.sin(a)]); w = P @ np.array([-math.sin(a), math.cos(a)])
+        m = 0.35   # mezza cella e un po' di muro dentro le case accanto
+        M = T(c[0], c[1], 0) @ RZ(a)
+        inn = self.inn; v = inn._voce('chiusura', u.max() - u.min() + 2 * m, w.max() - w.min() + 2 * m, M)
+        box(inn.det, (u.min() - m, w.min() - m, 0.0), (u.max() + m, w.max() + m, 3.1), I['pietra_muro'], M)
+        box(inn.det, (u.min() - m - 0.05, w.min() - m - 0.05, 3.1), (u.max() + m + 0.05, w.max() + m + 0.05, 3.25),
+            I['pietra_cornici'], M)
+        inn._registra(v); v['esito'] = 'murata'
+        self.dati_blocchi[v['blocco']] = _dati_bm(inn.det)   # il blocco ha facce nuove: si rilegge
+        z['esito'] = 'murata'
+
+    def _xy(self, c):
+        return (round(float(self.G.cx.ravel()[c]), 2), round(float(self.G.cy.ravel()[c]), 2))
+
+    def _chi_stringe(self, cam):
+        """Diagnosi: chi blocca le celle entro 1,25 m dai punti stretti del percorso (nomi degli oggetti o tipi)."""
+        G = self.G; cam = np.asarray(cam); cam = cam[~self.largo[cam]]
+        m = np.zeros(G.nx * G.ny, bool); m[cam] = True
+        m = _dilata(m.reshape(G.ny, G.nx), LARGHEZZA_VICOLI / 2 / P_PASSO).ravel() & (self.blocco | ~self.dentro)
+        chi = {}
+        for c in np.nonzero(m)[0]:
+            k = int(self.chi[c])
+            n = 'fuori dalle mura' if not self.dentro[c] else (self.inn.voci[k - 1000000]['tipo'] if k >= 1000000 else
+                                                                 (self.nomi[k] if k >= 0 else '?'))
+            chi[n] = chi.get(n, 0) + 1
+        return str(sorted(chi.items(), key=lambda x: -x[1])[:4])
+
+    def _dintorni(self, s, lim):
+        """Celle della rete di chi cammina entro 'lim' m di cammino dalla cella s."""
+        G = self.G; nx = G.nx; dist = {s: 0.0}; coda = [s]; h = 0
+        while h < len(coda):
+            c = coda[h]; h += 1; j, i = divmod(c, nx)
+            for d in (c - 1, c + 1, c - nx, c + nx):
+                if 0 <= d < self.principale.size and self.principale[d] and d not in dist and dist[c] + P_PASSO <= lim:
+                    dist[d] = dist[c] + P_PASSO; coda.append(d)
+        return np.array(list(dist.keys()), np.int64)
+
+    def mappa(self, percorso_file, scala=2):
+        """Pianta dall'alto: ostacoli, rete larga (verde), passaggi stretti, zone isolate (rosso), vicoli ciechi
+        (arancio) e passaggi aperti (azzurro). PNG con il nord in alto."""
+        G = self.G; img = np.zeros((G.ny * G.nx, 3), np.float32); C = P_COLORI
+        img[:] = C['fondo']                                 # dentro le mura ma troppo stretto per passare
+        img[~self.dentro] = C['fuori']
+        img[self.persona] = C['chiuso']                     # interni delle case e spazi chiusi coperti
+        img[self.principale] = C['stretto']                 # dove si arriva camminando dalla piazza
+        img[self.rete] = C['rete']                          # ... con passaggi larghi almeno LARGHEZZA_VICOLI
+        img[self.strada & self.dentro & ~self.blocco] = C['strada']
+        img[self.blocco] = C['costruzioni']
+        img[(self.padrone >= 0) & self.blocco] = C['interno']
+        for z in self.isolate: img[z['celle']] = C['isolata']
+        for z in self.strozzate: img[z['celle']] = C['strozzata']
+        for rm in self.ciechi: img[rm['celle']] = C['cieco']
+        for cam, _ in self.aperti:
+            m = np.zeros(G.nx * G.ny, bool); m[cam] = True
+            m = _dilata(m.reshape(G.ny, G.nx), 2.0).ravel(); img[m] = C['aperto']
+        im = img.reshape(G.ny, G.nx, 3).repeat(scala, 0).repeat(scala, 1)   # riga 0 = sud: in basso nel PNG
+        lv = f"{LARGHEZZA_VICOLI:g}".replace('.', ',')
+        voci = [(C['rete'], f"CALPESTABILE, PASSAGGI DA {lv} M IN SU"), (C['stretto'], "CALPESTABILE SOLO DA PASSAGGI PIU' STRETTI"),
+                (C['strada'], "STRADE, PIAZZA, SAGRATO, STRADA DI RONDA"), (C['fondo'], "TROPPO STRETTO PER PASSARE (< 75 CM)"),
+                (C['chiuso'], "SPAZI CHIUSI (INTERNI DELLE CASE)"), (C['fuori'], "FUORI DALLE MURA"),
+                (C['costruzioni'], "OSTACOLI: MURI, MURA, OGGETTI"), (C['interno'], "CASE, RIMESSE, ORTI DELL'INTERNO"),
+                (C['aperto'], "PASSAGGI APERTI DALLE CORREZIONI"), (C['isolata'], "ZONE ISOLATE"),
+                (C['strozzata'], f"STROZZATURE (ACCESSI < {lv} M)"), (C['cieco'], "VICOLI CIECHI")]
+        leg = _legenda(im.shape[1], voci, "MAPPA DEI PERCORSI - NORD IN ALTO", (10, int(round(10 / P_PASSO * scala))))
+        im = np.concatenate([leg[::-1], im], 0)             # legenda sotto la pianta
+        h, w = im.shape[:2]
+        rgba = np.concatenate([im, np.ones((h, w, 1), np.float32)], 2)
+        bi = bpy.data.images.new("mappa_percorsi", w, h, alpha=False)
+        bi.pixels.foreach_set(rgba.ravel()); bi.filepath_raw = percorso_file; bi.file_format = 'PNG'; bi.save()
+        bpy.data.images.remove(bi)
+
+def _taglio(q, W, D, r, minimi, passo=0.25):
+    """Il rettangolo piu' grande dentro il lotto W x D, attaccato a un lato o a un angolo, lontano almeno r da tutti
+    i punti q (coordinate del lotto). Restituisce (x0, y0, larghezza, profondita') o (0, 0, None, None)."""
+    lw, ld, la = minimi
+    xs = np.arange(0.0, W + 1e-6, passo); ys = np.arange(0.0, D + 1e-6, passo)
+    xs = np.append(xs, W) if xs[-1] < W - 1e-6 else xs; ys = np.append(ys, D) if ys[-1] < D - 1e-6 else ys
+    meglio = (0.0, 0, 0, None, None)
+    # candidati: [x0, x1] x [y0, y1] con x0 = 0 o x1 = W e y0 = 0 o y1 = D (lati e angoli), un taglio per asse
+    for x0s, x1s in ((np.zeros(1), xs), (xs, np.full(1, W))):
+        for y0s, y1s in ((np.zeros(1), ys), (ys, np.full(1, D))):
+            X0, X1, Y0, Y1 = np.meshgrid(x0s, x1s, y0s, y1s, indexing='ij')
+            X0, X1, Y0, Y1 = X0.ravel(), X1.ravel(), Y0.ravel(), Y1.ravel()
+            w, d = X1 - X0, Y1 - Y0
+            ok = (w >= lw) & (d >= ld) & (w * d >= la)
+            if not ok.any():
+                continue
+            X0, X1, Y0, Y1, w, d = X0[ok], X1[ok], Y0[ok], Y1[ok], w[ok], d[ok]
+            ddx = np.maximum(np.maximum(X0[:, None] - q[None, :, 0], q[None, :, 0] - X1[:, None]), 0)
+            ddy = np.maximum(np.maximum(Y0[:, None] - q[None, :, 1], q[None, :, 1] - Y1[:, None]), 0)
+            libero = (np.hypot(ddx, ddy) >= r).all(axis=1)
+            if libero.any():
+                i = np.argmax(np.where(libero, w * d, -1))
+                if w[i] * d[i] > meglio[0]:
+                    meglio = (w[i] * d[i], float(X0[i]), float(Y0[i]), float(w[i]), float(d[i]))
+    return meglio[1:]
+
+def ricostruisci(v):
+    """Rifa' un elemento dell'interno con le misure nuove e lo stesso stato del generatore casuale (stessi stile,
+    colori e tetto); RNG del borgo resta dov'era."""
+    global RNG
+    vecchio = RNG; RNG = random.Random(); RNG.setstate(v['stato'])
+    try:
+        if v['nuovo'] is not None:
+            v['nuovo'].free()
+        bm = nuovo_bm()
+        if v['tipo'] == 'casa':
+            casa_semplice(bm, v['W'], v['D'], v['n'], v['M'], v['Z'])
+        elif v['tipo'] == 'rimessa':
+            rimessa(bm, v['W'], v['D'], v['M'])
+        else:
+            orto(bm, v['W'], v['D'], v['M'])
+        v['nuovo'] = bm
+    finally:
+        RNG = vecchio
+
+def riassunto_percorsi(P, inn):
+    """Stampa cosa ha trovato il controllo (prima delle correzioni e alla fine) e cosa e' cambiato."""
+    def elenco(titolo, voci, chiave):
+        print(f"  {titolo}: {len(voci)}")
+        for z in voci:
+            print("     ", tuple(round(c, 1) for c in z['centro']), f"{z[chiave]:.1f}", "m2" if chiave == 'area' else "m",
+                  z.get('esito', ''))
+    if getattr(P, 'prima', None):
+        print("Percorsi PRIMA delle correzioni:")
+        elenco("zone isolate", P.prima[0], 'area'); elenco("strozzature (passaggi < {} m)".format(LARGHEZZA_VICOLI), P.prima[1], 'area')
+        elenco("vicoli ciechi", P.prima[2], 'lung')
+    if getattr(P, 'ultimo', None):
+        print("Percorsi, esito dell'ultimo giro di correzioni:")
+        elenco("zone isolate", P.ultimo[0], 'area'); elenco("strozzature", P.ultimo[1], 'area'); elenco("vicoli ciechi", P.ultimo[2], 'lung')
+    if getattr(P, 'murate', None):
+        elenco("fessure murate (chiuse fra case sulle vie)", P.murate, 'area')
+    print("Percorsi ALLA FINE:")
+    elenco("zone isolate", P.isolate, 'area'); elenco("strozzature", P.strozzate, 'area'); elenco("vicoli ciechi", P.ciechi, 'lung')
+    cambi = {}
+    for v in inn.voci:
+        if v.get('esito'):
+            cambi.setdefault((v['tipo'], v['esito']), []).append(v)
+    tot = {}
+    for v in inn.voci:
+        tot[v['tipo']] = tot.get(v['tipo'], 0) + 1
+    print("Elementi dell'interno per tipo:", tot)
+    print("Elementi dell'interno cambiati:", sum(len(l) for l in cambi.values()), "su", len(inn.voci),
+          {f"{t} {e}": len(l) for (t, e), l in sorted(cambi.items())})
+    for (t, e), l in sorted(cambi.items()):
+        for v in l:
+            c = v['M'] @ Vector((v['W'] / 2, v['D'] / 2, 0))
+            print("     ", t, e, tuple(round(x, 1) for x in c.xy), f"{v['W']:.1f} x {v['D']:.1f} m")
+
+def percorsi(inn, correggi=True, cartella=None):
+    """Controllo di percorribilita' (e correzioni): restituisce l'ultima analisi e il riassunto dei giri."""
+    t = time.time(); P = Percorsi(inn); giri = []; aggiornata = True   # l'ultima analisi vale per la scena attuale
+    for g in range(P_GIRI if correggi else 1):
+        P.rasterizza(); ni, ns, nc = P.analizza()
+        giri.append((ni, ns, nc))
+        print(f"Percorsi, giro {g + 1}: zone isolate {ni}, strozzature {ns}, vicoli ciechi {nc}", round(time.time() - t, 1), "s")
+        if g == 0 and cartella:
+            P.mappa(os.path.join(cartella, "mappa_prima.png"))
+            np.savez_compressed(os.path.join(cartella, "analisi_prima.npz"), principale=P.principale, strada=P.strada,
+                                blocco=P.blocco, dentro=P.dentro, padrone=P.padrone, coperto=P.coperto, fisso=P.fisso,
+                                griglia=np.array([P.G.x0, P.G.y0, P.G.nx, P.G.ny]))
+            P.prima = (list(P.isolate), list(P.strozzate), list(P.ciechi))
+        if not correggi or (g > 0 and giri[-1] >= giri[-2]):
+            break
+        aperti = P.correggi()
+        print(f"   correzioni: percorsi {P.t_cammino:.1f} s, tagli {P.t_apri:.1f} s")
+        P.ultimo = (list(P.isolate), list(P.strozzate), list(P.ciechi))
+        aggiornata = not aperti
+        if not aperti:
+            break
+    if correggi:
+        if not aggiornata:
+            P.rasterizza(); giri.append(P.analizza())
+        if P.isolate:   # quel che resta e' chiuso fra edifici fissi: si mura
+            for z in P.isolate:
+                P.mura_fessura(z)
+            P.murate = list(P.isolate)
+            P.rasterizza(); giri.append(P.analizza())
+        print("Percorsi, finale: zone isolate {}, strozzature {}, vicoli ciechi {}".format(*giri[-1]), round(time.time() - t, 1), "s")
+        # lastricato: tutta la larghezza dei passaggi aperti, poi le macchie d'erba rimaste chiuse fra i lastricati
+        # (anche quelle che c'erano gia' prima delle correzioni)
+        P.lastrica_passaggi(); P.lastrica_erba(); P.chiudi_fessure()
+        resto = P.macchie_erba()
+        print(f"Macchie d'erba fra i lastricati rimaste: {len(resto)}, {sum(z['area'] for z in resto):.1f} m2",
+              round(time.time() - t, 1), "s")
+    if cartella:
+        P.mappa(os.path.join(cartella, "mappa_dopo.png" if correggi else "mappa_prima.png"))
+        np.savez_compressed(os.path.join(cartella, "analisi_dopo.npz"), principale=P.principale, persona=P.persona,
+                            largo=P.largo, rete=P.rete, blocco=P.blocco, fisso=P.fisso, padrone=P.padrone, chi=P.chi,
+                            dentro=P.dentro, griglia=np.array([P.G.x0, P.G.y0, P.G.nx, P.G.ny]))
+        if correggi:
+            import json
+            with open(os.path.join(cartella, "passaggi_aperti.json"), "w", encoding="utf-8") as f:
+                json.dump(P.diario, f, indent=1)
+    return P, giri
 
 # ----------------------------------------------------------------------
 #  CONTROLLO DI FINESTRE E PORTE (a scena costruita: le case nascono una dopo l'altra e una casa
@@ -3283,23 +4310,27 @@ def conceria(coll, pav):
     # vasche rotonde in pietra con calce, concia e tinture
     liquidi = ['calce', 'conciante', 'conciante', 'tintura_rossa', 'tintura_ocra', 'calce']
     for r_ in range(2):
-        for c in range(6):
-            x, y = 1.1 + c * 1.85, 0.95 + r_ * 1.75
+        for c in range(6):   # passaggio di 2,7 m al posto della quarta vasca (prima 29 cm fra le vasche: un muro)
+            if c == 3:
+                continue
+            x, y = 1.1 + c * 1.85 + (0.6 if c > 3 else 0.0), 0.95 + r_ * 1.75
             Mv = M @ T(x, y, 0)
             lathe(det, [(0.78, 0.0), (0.78, 0.45), (0.62, 0.45), (0.62, 0.05)], 20, I['pietra_muro'], Mv, chiuso=True)
             lathe(det, [(0.63, 0.25), (0.63, 0.32)], 20, I[liquidi[(c + 2 * r_) % len(liquidi)]], Mv)
     # rastrelliere con le pelli stese ad asciugare
     pelle = [(0.0, 0.1), (0.25, 0.0), (0.6, 0.05), (0.95, 0.0), (1.2, 0.12), (1.15, 0.5), (1.25, 0.85), (0.9, 0.95),
              (0.55, 0.88), (0.2, 0.95), (-0.05, 0.8), (0.05, 0.45)]
-    for (x0, x1) in ((0.4, 5.6), (6.2, W - 0.4)):
+    # due rastrelliere con un varco di 1,2 m in mezzo (prima 0,6 m: la striscia fra pelli e muro era chiusa); i conti
+    # delle pelli usano ancora le misure di prima, cosi' la sequenza casuale non cambia
+    for (x0, x1), (n0, n1) in (((0.4, 5.6), (0.4, 5.3)), ((6.2, W - 0.4), (6.5, W - 0.4))):
         yr = yb - 0.8
-        for x in (x0, x1):
+        for x in (n0, n1):
             _bx(det, M, (x - 0.06, yr - 0.06, 0), (x + 0.06, yr + 0.06, 2.3), 'legno_travi')
-        _bx(det, M, (x0, yr - 0.05, 2.2), (x1, yr + 0.05, 2.3), 'legno_travi')
+        _bx(det, M, (n0, yr - 0.05, 2.2), (n1, yr + 0.05, 2.3), 'legno_travi')
         x = x0 + 0.15
         while x < x1 - 1.3:
-            s = rr(0.85, 1.05)
-            prism(det, [(x + u * s, 2.2 - v * 1.6 * s) for u, v in pelle], yr + 0.06, yr + 0.08, I['cuoio'], 'y', M)
+            s = rr(0.85, 1.05); xd = x + (n0 - x0)
+            prism(det, [(xd + u * s, 2.2 - v * 1.6 * s) for u, v in pelle], yr + 0.06, yr + 0.08, I['cuoio'], 'y', M)
             x += 1.35
     ob = oggetto("Conceria_dettagli", det, MB, coll); uv_finale(ob); smussa(ob, 0.008)
 
@@ -4165,8 +5196,9 @@ def main():
     print("Chiesa, torre, palazzetto, giardini e orti pronti", round(time.time() - t0, 1))
     edifici_ruolo(collezione("Edifici_ruolo"))
     print("Edifici con un ruolo pronti", round(time.time() - t0, 1))
+    inn = None
     if RIEMPI_ISOLATI:
-        isolati(collezione("Isolati"))
+        inn = isolati(collezione("Isolati"))
         print("Isolati pronti", round(time.time() - t0, 1))
     c_mura = collezione("Mura")
     mura(c_mura, porte)
@@ -4180,6 +5212,13 @@ def main():
     print("Mercato e oggetti pronti", round(time.time() - t0, 1))
     acc.chiudi()
     print("Accessori delle zone pronti", round(time.time() - t0, 1))
+    if inn is not None:
+        if PERCORSI:
+            os.makedirs(CARTELLA_PERCORSI, exist_ok=True)
+            P, _ = percorsi(inn, PERCORSI_CORREGGI, CARTELLA_PERCORSI)
+            riassunto_percorsi(P, inn)
+        inn.chiudi()
+        print("Interno degli isolati chiuso", round(time.time() - t0, 1))
     if CONTROLLA_APERTURE:
         sb = []
         for _ in range(3):   # togliere un'apertura puo' cambiare di poco il muro accanto: si ricontrolla
