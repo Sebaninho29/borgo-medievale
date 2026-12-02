@@ -61,4 +61,5 @@ Priorita' assoluta: resa estetica.
 - Non modificare le texture ne' rinominare la cartella del progetto.
 - Mantenere i parametri in cima e i commenti in italiano.
 - Dopo ogni modifica: eseguire lo script in background, controllare errori, fare un render di anteprima.
-- Prestazioni: generazione completa sotto i 2 minuti; usare il booleano solo dove serve.
+- Prestazioni: generazione completa sotto i 3 minuti; usare il booleano solo dove serve.
+  Prima di allargare la città, ottimizzare il controllo di finestre e porte (34% del tempo).
