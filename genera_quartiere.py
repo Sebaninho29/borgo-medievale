@@ -2225,6 +2225,9 @@ P_CREPA = 0.10                        # crepe di suolo scoperto fra il lastricat
                                       # chiudono quelle larghe fino a circa il doppio (20 cm); sul web erano righe di terra (m)
 P_MACCHIA_APERTA = 10.0               # ultimo passaggio sulle macchie: suolo scoperto a cielo aperto fino a quest'area (m2),
                                       # contando come gia' coperti prato, orti e lastricati (non come erba), si lastrica
+P_CORRIDOIO = (2.5, 80.0)             # corridoi stretti di suolo erboso fra due muri, con il lastricato ai due capi (l'erba
+                                      # resta li' perche' il bordo e' quasi tutto muro): larghezza massima da muro a muro
+                                      # (m, mezza cella di tolleranza) e area massima (m2); si lastricano fino ai muri
 P_MURI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'legno_travi', 'mattoni',
           'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_cornici')   # materiali dei muri, per le strisce d'erba al loro piede
 P_MURI_QUOTA = 0.3                    # quota a cui si tagliano i muri per trovarne il piede (m)
@@ -2513,6 +2516,24 @@ def _per_componente(lab):
     idx = idx[np.argsort(lab[idx], kind='stable')]
     tagli = np.nonzero(np.diff(lab[idx]))[0] + 1
     return np.split(idx, tagli)
+
+def _gruppi(j, i):
+    """Etichette dei gruppi (8 vicini) di un elenco di celle (righe j, colonne i); restituisce (etichette, quanti)."""
+    pos = {(a, b): k for k, (a, b) in enumerate(zip(j.tolist(), i.tolist()))}
+    lab = np.full(len(pos), -1, np.int64); n = 0
+    for k0, (a0, b0) in enumerate(zip(j.tolist(), i.tolist())):
+        if lab[k0] >= 0:
+            continue
+        lab[k0] = n; coda = [(a0, b0)]
+        while coda:
+            a, b = coda.pop()
+            for da in (-1, 0, 1):
+                for db in (-1, 0, 1):
+                    k = pos.get((a + da, b + db))
+                    if k is not None and lab[k] < 0:
+                        lab[k] = n; coda.append((a + da, b + db))
+        n += 1
+    return lab, n
 
 def _semplifica(P, tol):
     """Douglas-Peucker: della linea di celle tiene i punti che si scostano piu' di 'tol' dalla corda."""
@@ -3088,10 +3109,47 @@ class Percorsi:
                 out.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
         return out
 
+    def corridoi_erba(self):
+        """Corridoi stretti di suolo erboso fra due muri, lastricati ai due capi: componenti di suolo erboso (anche
+        sotto le gronde; muri, prato, orti e lastricati esclusi) larghe al piu' P_CORRIDOIO[0] da muro a muro, fino a
+        P_CORRIDOIO[1] m2, coperte al piu' per P_ERBA_APERTO[1] (non gli interni), che non toccano il materiale
+        'terra' (orti, terra battuta). Il bordo deve avere almeno due tratti chiusi da muri (i due lati) e almeno due
+        tratti liberi lastricati (i due capi), con il lastricato su almeno P_ERBA[2] del bordo libero. Le macchie a
+        cielo aperto non li prendevano: il bordo e' quasi tutto muro o gronda. Nessun numero casuale."""
+        G = self.G; p = P_PASSO; pav = self._pavimentato()
+        sup, di_terra = self._superfici(G, terra=True); muro = self._muri(G)
+        terra = self.dentro & ~self.blocco & ~pav & ~sup & ~muro
+        lab, _ = _componenti(terra, G); out = []
+        R = P_CORRIDOIO[0] / 2 / p + 0.5   # raggio in celle: una cella piu' lontana di cosi' dal bordo e' troppo larga
+        for c in _per_componente(lab):
+            area = len(c) * p * p
+            if area < P_ERBA[0] or area > P_CORRIDOIO[1] or self.coperto[c].mean() > P_ERBA_APERTO[1]:
+                continue
+            j, i = np.divmod(c, G.nx); q = int(R) + 2
+            j0, j1, i0, i1 = max(0, j.min() - q), min(G.ny, j.max() + q + 1), max(0, i.min() - q), min(G.nx, i.max() + q + 1)
+            m = np.zeros((j1 - j0, i1 - i0), bool); m[j - j0, i - i0] = True
+            if (m & ~_dilata(~m, R)).any():   # piu' largo di P_CORRIDOIO[0] in qualche punto: cortile, slargo
+                continue
+            bj, bi = np.nonzero(_dilata(m, 1.0) & ~m); b = (bj + j0) * G.nx + bi + i0
+            ok = self.dentro[b]; b, bj, bi = b[ok], bj[ok], bi[ok]
+            if not len(b) or di_terra[b].any():
+                continue
+            chiuso = self.blocco[b] | self.coperto[b] | muro[b]; lastr = ~chiuso & pav[b]
+            if not lastr.any() or lastr.sum() < P_ERBA[2] * (~chiuso).sum():
+                continue
+            if _gruppi(bj[lastr], bi[lastr])[1] < 2:   # un solo capo lastricato: vicolo cieco o rientranza
+                continue
+            lg, ng = _gruppi(bj[chiuso], bi[chiuso]); murati = (self.blocco[b] | muro[b])[chiuso]
+            if sum(1 for g in range(ng) if murati[lg == g].any()) < 2:   # i due lati: muri distinti
+                continue
+            out.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
+        return out
+
     def lastrica_erba(self, coperte=False):
         """Lastrica le macchie d'erba chiuse fra i lastricati (macchie_erba), a righe di celle con un po' di
         sovrapposizione, alla quota del lastricato dei passaggi. Nessun numero casuale."""
-        G = self.G; macchie = self.macchie_erba(coperte=coperte); e = 0.05
+        G = self.G; e = 0.05
+        macchie = self.corridoi_erba() if coperte == 'corridoi' else self.macchie_erba(coperte=coperte)
         for z in macchie:
             j, i = np.divmod(z['celle'], G.nx); o = np.lexsort((i, j)); j, i = j[o], i[o]
             rot = np.nonzero((np.diff(j) != 0) | (np.diff(i) != 1))[0]
@@ -3100,10 +3158,11 @@ class Percorsi:
                 y0 = G.y0 + j[a] * P_PASSO - e; y1 = y0 + P_PASSO + 2 * e
                 bm = self._bm_per((x0 + x1) / 2, (y0 + y1) / 2)
                 bm.faces.new([bm.verts.new((x, y, P_Z_FASCIA)) for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
-        nota = {False: '', 'aperte': ' (a cielo aperto, prato e orti come coperti)'}.get(coperte, ' (anche sotto le gronde)')
+        nota = {False: '', 'aperte': ' (a cielo aperto, prato e orti come coperti)',
+                'corridoi': ' (corridoi stretti fra due muri)'}.get(coperte, ' (anche sotto le gronde)')
         print(f"Macchie d'erba fra i lastricati lastricate{nota}: {len(macchie)}, {sum(z['area'] for z in macchie):.1f} m2",
               ("- " + ", ".join(f"{z['area']:.1f} m2 in ({z['centro'][0]:.1f}; {z['centro'][1]:.1f})" for z in macchie))
-              if 0 < len(macchie) <= (40 if coperte == 'aperte' else 5) else "")
+              if 0 < len(macchie) <= (40 if coperte in ('aperte', 'corridoi') else 5) else "")
         self.erba_lastricata = getattr(self, 'erba_lastricata', []) + macchie
         return macchie
 
@@ -3891,10 +3950,14 @@ def percorsi(inn, correggi=True, cartella=None):
         # macchie piccole a cielo aperto accanto a giardini e orti (il prato non e' erba da collegare); le crepe
         # sottili rimaste fra i pezzi si chiudono dentro unifica_lastricato (P_CREPA)
         t_ap = time.time(); P.lastrica_erba(coperte='aperte'); print('   (macchie a cielo aperto', round(time.time() - t_ap, 1), 's)')
+        # corridoi stretti fra due muri con il lastricato ai capi (bordo quasi tutto muro: le regole sopra li lasciano)
+        t_ap = time.time(); P.lastrica_erba(coperte='corridoi'); print('   (corridoi', round(time.time() - t_ap, 1), 's)')
         P.unifica_lastricato()
         resto = P.macchie_erba(coperte=True)
         print(f"Macchie d'erba fra i lastricati rimaste: {len(resto)}, {sum(z['area'] for z in resto):.1f} m2",
               round(time.time() - t, 1), "s")
+        for z in sorted(resto, key=lambda z: -z['area']):   # ognuna con posizione e area
+            print(f"   rimasta: {z['area']:.1f} m2 in ({z['centro'][0]:.1f}; {z['centro'][1]:.1f})")
     P.controlla_scale()   # regola generale: spazio libero davanti al primo gradino di ogni scala (solo segnalazione)
     if cartella:
         P.mappa(os.path.join(cartella, "mappa_dopo.png" if correggi else "mappa_prima.png"))
