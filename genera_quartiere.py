@@ -2228,6 +2228,11 @@ P_MACCHIA_APERTA = 10.0               # ultimo passaggio sulle macchie: suolo sc
 P_CORRIDOIO = (2.5, 80.0)             # corridoi stretti di suolo erboso fra due muri, con il lastricato ai due capi (l'erba
                                       # resta li' perche' il bordo e' quasi tutto muro): larghezza massima da muro a muro
                                       # (m, mezza cella di tolleranza) e area massima (m2); si lastricano fino ai muri
+P_RIENTRANZA = (30.0, 2)              # vicoli ciechi e angoli fra le case aperti sul selciato (un solo capo lastricato basta,
+                                      # il bordo puo' essere quasi tutto muro, tetto o prato di un giardino): area massima del
+                                      # suolo erboso a cielo aperto (m2) e celle lastricate minime del bordo (il capo, 0,5 m);
+                                      # orti e vialetti (materiale 'terra') restano, il prato dei giardini non si tocca.
+                                      # Il lastricato entra fino a P_ERBA_GRONDA sotto la gronda
 P_MURI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'legno_travi', 'mattoni',
           'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_cornici')   # materiali dei muri, per le strisce d'erba al loro piede
 P_MURI_QUOTA = 0.3                    # quota a cui si tagliano i muri per trovarne il piede (m)
@@ -3145,11 +3150,85 @@ class Percorsi:
             out.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
         return out
 
+    def _coperto_centri(self, G):
+        """Celle col CENTRO sotto una copertura (stesse facce di _coperture: non verticali, tutte sopra 2,3 m), come le
+        conta il controllo delle toppe sul web. _coperture segna anche le celle toccate appena: in un vicolo stretto
+        fra due gronde chiude tutto e la striscia scoperta in mezzo sparisce. Oggetti della scena (non il terreno) ed
+        elementi dell'interno nella forma attuale (tolti esclusi)."""
+        cop = np.zeros(G.nx * G.ny, bool)
+
+        def segna(V, lv, ls, lt):
+            if not len(ls):
+                return
+            zmin = np.minimum.reduceat(V[lv, 2], ls)
+            a, b, c = V[lv[ls]], V[lv[ls + 1]], V[lv[ls + 2]]
+            cr = np.cross(b - a, c - a); nz = np.abs(cr[:, 2]) / (np.linalg.norm(cr, axis=1) + 1e-12)
+            sel = (zmin > 2.3) & (nz > 0.25)
+            tri = []
+            for k in range(1, int(lt[sel].max()) - 1) if sel.any() else ():   # triangoli a ventaglio
+                q = np.nonzero(sel & (lt > k + 1))[0]
+                tri.append(np.stack([V[lv[ls[q]], :2], V[lv[ls[q] + k], :2], V[lv[ls[q] + k + 1], :2]], 1))
+            if tri:
+                T3 = np.concatenate(tri)
+                a2 = np.abs((T3[:, 1, 0] - T3[:, 0, 0]) * (T3[:, 2, 1] - T3[:, 0, 1]) - (T3[:, 1, 1] - T3[:, 0, 1]) * (T3[:, 2, 0] - T3[:, 0, 0]))
+                cop[G.triangoli(T3[a2 > 1e-12])] = True
+
+        vl = bpy.context.view_layer.objects
+        for o in bpy.context.scene.objects:
+            if o.type != 'MESH' or o.name not in vl or o.hide_render or o.name.startswith(P_SUOLO) or not len(o.data.polygons):
+                continue
+            if max((o.matrix_world @ Vector(c)).z for c in o.bound_box) <= 2.3:
+                continue
+            segna(*_dati_mesh(o.data, o.matrix_world))
+        for v in (self.inn.voci if self.inn is not None else ()):
+            g = self._geometria_voce(v)
+            if g is not None:
+                segna(*g)
+        return cop
+
+    def rientranze_erba(self):
+        """Vicoli ciechi e angoli fra le case aperti sul selciato: componenti di suolo erboso a cielo aperto (muri,
+        prato, orti, lastricati e celle col centro sotto un tetto esclusi, _coperto_centri) fino a P_RIENTRANZA[0] m2, allargate sotto la gronda fino a
+        P_ERBA_GRONDA (crescendo solo dentro il suolo erboso coperto, non oltre i muri). Il bordo della macchia allargata
+        non deve toccare il materiale 'terra' (orti, vialetti dei giardini, terra battuta) e deve avere almeno
+        P_RIENTRANZA[1] celle lastricate fuori dai muri: il capo, anche sotto lo sporto (la via passa sotto la gronda).
+        Basta un capo e il resto del bordo puo' essere muro, tetto o prato di un giardino (dove il muro del giardino e'
+        stato aperto la striscia confina col prato): a differenza delle macchie a cielo aperto non serve un bordo libero, a
+        differenza dei corridoi non servono due capi ne' una larghezza massima. Nessun numero casuale."""
+        G = self.G; p = P_PASSO; pav = self._pavimentato()
+        sup, di_terra = self._superfici(G, terra=True); muro = self._muri(G)
+        suolo = self.dentro & ~self.blocco & ~pav & ~sup & ~muro
+        cop = self._coperto_centri(G)   # coperte col centro: come il web (una cella toccata da una gronda resta aperta)
+        aperto = suolo & ~cop; sotto = suolo & cop
+        lab, _ = _componenti(aperto, G); out = []
+        passi = int(np.ceil(P_ERBA_GRONDA / p)); q = passi + 2
+        for c in _per_componente(lab):
+            area = len(c) * p * p
+            if area < P_ERBA[0] or area > P_RIENTRANZA[0]:
+                continue
+            j, i = np.divmod(c, G.nx)
+            j0, j1, i0, i1 = max(0, j.min() - q), min(G.ny, j.max() + q + 1), max(0, i.min() - q), min(G.nx, i.max() + q + 1)
+            m = np.zeros((j1 - j0, i1 - i0), bool); m[j - j0, i - i0] = True
+            sw = sotto.reshape(G.ny, G.nx)[j0:j1, i0:i1]; cur = m.copy()
+            for _ in range(passi):   # sotto la gronda, una cella alla volta e solo nel suolo coperto
+                cur = cur | (_dilata(cur, 1.0) & sw)
+            bj, bi = np.nonzero(_dilata(cur, 1.0) & ~cur); b = (bj + j0) * G.nx + bi + i0; b = b[self.dentro[b]]
+            if not len(b) or di_terra[b].any():   # accanto a orti, vialetti o terra battuta: terra vicino a terra
+                continue
+            capo = ~(self.blocco[b] | muro[b]) & pav[b]   # lastricato fuori dai muri (anche sotto una gronda)
+            if capo.sum() < P_RIENTRANZA[1]:
+                continue
+            gj, gi = np.nonzero(cur & ~m)
+            c = np.union1d(c, (gj + j0) * G.nx + gi + i0)
+            out.append(dict(celle=c, area=len(c) * p * p, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
+        return out
+
     def lastrica_erba(self, coperte=False):
         """Lastrica le macchie d'erba chiuse fra i lastricati (macchie_erba), a righe di celle con un po' di
         sovrapposizione, alla quota del lastricato dei passaggi. Nessun numero casuale."""
         G = self.G; e = 0.05
-        macchie = self.corridoi_erba() if coperte == 'corridoi' else self.macchie_erba(coperte=coperte)
+        macchie = (self.corridoi_erba() if coperte == 'corridoi' else self.rientranze_erba() if coperte == 'rientranze'
+                   else self.macchie_erba(coperte=coperte))
         for z in macchie:
             j, i = np.divmod(z['celle'], G.nx); o = np.lexsort((i, j)); j, i = j[o], i[o]
             rot = np.nonzero((np.diff(j) != 0) | (np.diff(i) != 1))[0]
@@ -3159,10 +3238,10 @@ class Percorsi:
                 bm = self._bm_per((x0 + x1) / 2, (y0 + y1) / 2)
                 bm.faces.new([bm.verts.new((x, y, P_Z_FASCIA)) for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
         nota = {False: '', 'aperte': ' (a cielo aperto, prato e orti come coperti)',
-                'corridoi': ' (corridoi stretti fra due muri)'}.get(coperte, ' (anche sotto le gronde)')
+                'corridoi': ' (corridoi stretti fra due muri)', 'rientranze': ' (vicoli ciechi e angoli fra le case)'}.get(coperte, ' (anche sotto le gronde)')
         print(f"Macchie d'erba fra i lastricati lastricate{nota}: {len(macchie)}, {sum(z['area'] for z in macchie):.1f} m2",
               ("- " + ", ".join(f"{z['area']:.1f} m2 in ({z['centro'][0]:.1f}; {z['centro'][1]:.1f})" for z in macchie))
-              if 0 < len(macchie) <= (40 if coperte in ('aperte', 'corridoi') else 5) else "")
+              if 0 < len(macchie) <= (40 if coperte in ('aperte', 'corridoi', 'rientranze') else 5) else "")
         self.erba_lastricata = getattr(self, 'erba_lastricata', []) + macchie
         return macchie
 
@@ -3952,6 +4031,8 @@ def percorsi(inn, correggi=True, cartella=None):
         t_ap = time.time(); P.lastrica_erba(coperte='aperte'); print('   (macchie a cielo aperto', round(time.time() - t_ap, 1), 's)')
         # corridoi stretti fra due muri con il lastricato ai capi (bordo quasi tutto muro: le regole sopra li lasciano)
         t_ap = time.time(); P.lastrica_erba(coperte='corridoi'); print('   (corridoi', round(time.time() - t_ap, 1), 's)')
+        # vicoli ciechi e angoli fra le case aperti sul selciato (un solo capo lastricato; orti e giardini restano)
+        t_ap = time.time(); P.lastrica_erba(coperte='rientranze'); print('   (rientranze', round(time.time() - t_ap, 1), 's)')
         P.unifica_lastricato()
         resto = P.macchie_erba(coperte=True)
         print(f"Macchie d'erba fra i lastricati rimaste: {len(resto)}, {sum(z['area'] for z in resto):.1f} m2",
@@ -3979,58 +4060,104 @@ CHIUDONO = {'pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo
             'coppi', 'ardesia', 'paglia', 'vetro', 'assi', 'pietra_cornici', 'imposte_verdi', 'imposte_rosse',
             'imposte_blu', 'mattoni', 'interno_buio', 'pietra_mura', 'coppi_vecchi', 'tavole', 'pietra_chiesa'}
 
-def _scena_muri():
-    """Tutte le mesh della scena in coordinate di mondo, con le facce marcate (aperture, muri che chiudono la
-    vista, vetri, ante) e un BVH dei soli muri e tetti."""
-    obs = [o for o in bpy.context.scene.objects if o.type == 'MESH' and not o.hide_render and len(o.data.polygons)]
-    verts, polys, ap_l, chiude_l, vetro_l, anta_l, ob_l, base = [], [], [], [], [], [], [], 0
-    for oi, o in enumerate(obs):
-        me = o.data; nv, npo = len(me.vertices), len(me.polygons)
-        co = np.empty(nv * 3, np.float64); me.vertices.foreach_get('co', co)
-        Mw = np.array(o.matrix_world)
-        verts.append(co.reshape(-1, 3) @ Mw[:3, :3].T + Mw[:3, 3])
-        ls = np.empty(npo, np.int64); me.polygons.foreach_get('loop_start', ls)
-        lt = np.empty(npo, np.int64); me.polygons.foreach_get('loop_total', lt)
-        lv = np.empty(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', lv); lv += base
-        polys += [lv[a:a + b].tolist() for a, b in zip(ls, lt)]
-        mi = np.empty(npo, np.int64); me.polygons.foreach_get('material_index', mi)
-        mi = np.minimum(mi, max(0, len(o.material_slots) - 1))
-        nz = np.empty(npo * 3); me.polygons.foreach_get('normal', nz)
-        nomi = [s.material.name if s.material else '' for s in o.material_slots] or ['']
-        chiude_l.append(np.array([n in CHIUDONO for n in nomi], bool)[mi] & (np.abs(nz[2::3]) < 0.95))
-        vetro_l.append(np.array([n == 'vetro' for n in nomi], bool)[mi])
-        anta_l.append(np.array([n in ('assi', 'tavole') or n.startswith('imposte') for n in nomi], bool)[mi]
-                      & (np.abs(nz[2::3]) < 0.3))
-        a = np.zeros(npo, np.int64)
-        if me.attributes.get('apertura'):
-            me.attributes['apertura'].data.foreach_get('value', a)
-        ap_l.append(a); ob_l.append(np.full(npo, oi))
-        base += nv
-    V = np.concatenate(verts); A = np.concatenate(ap_l); CH = np.concatenate(chiude_l)
-    VE = np.concatenate(vetro_l); AN = np.concatenate(anta_l); OB = np.concatenate(ob_l); inizio = np.cumsum([0] + [len(x) for x in ap_l])
+MANCA = object()   # segnaposto: oggetto non ancora letto nella memoria del controllo delle aperture
+
+def _muri_oggetto(o):
+    """Dati di un oggetto per il controllo delle aperture (vertici in coordinate di mondo, poligoni come
+    inizio/numero/vertici degli angoli, facce marcate), o None se non ha ne' muri che chiudono la vista ne'
+    aperture: allora non entra ne' nel BVH ne' nel controllo e non serve leggerne la geometria."""
+    me = o.data; npo = len(me.polygons)
+    nomi = [s.material.name if s.material else '' for s in o.material_slots] or ['']
+    chiude_m = np.array([n in CHIUDONO for n in nomi], bool)
+    if not chiude_m.any() and not me.attributes.get('apertura'):
+        return None
+    mi = np.empty(npo, np.int64); me.polygons.foreach_get('material_index', mi)
+    mi = np.minimum(mi, max(0, len(o.material_slots) - 1))
+    nz = np.empty(npo * 3); me.polygons.foreach_get('normal', nz)
+    ch = chiude_m[mi] & (np.abs(nz[2::3]) < 0.95)
+    a = np.zeros(npo, np.int64)
+    if me.attributes.get('apertura'):
+        me.attributes['apertura'].data.foreach_get('value', a)
+    if not (ch & (a == 0)).any() and not a.any():
+        return None
+    nv = len(me.vertices)
+    co = np.empty(nv * 3, np.float64); me.vertices.foreach_get('co', co)
+    Mw = np.array(o.matrix_world)
+    ls = np.empty(npo, np.int64); me.polygons.foreach_get('loop_start', ls)
+    lt = np.empty(npo, np.int64); me.polygons.foreach_get('loop_total', lt)
+    lv = np.empty(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', lv)
+    return {'V': co.reshape(-1, 3) @ Mw[:3, :3].T + Mw[:3, 3], 'ls': ls, 'lt': lt, 'lv': lv, 'A': a, 'CH': ch,
+            'VE': np.array([n == 'vetro' for n in nomi], bool)[mi],
+            'AN': np.array([n in ('assi', 'tavole') or n.startswith('imposte') for n in nomi], bool)[mi]
+                  & (np.abs(nz[2::3]) < 0.3),
+            'conta': (nv, npo, len(me.loops))}
+
+def _poligoni(LV, LS, LT, sel):
+    """Liste dei vertici dei poligoni 'sel', nell'ordine dato, costruite per numero di lati (niente ciclo
+    per poligono su numpy)."""
+    k_sel = LT[sel]; ks = np.unique(k_sel)
+    if len(ks) == 1:
+        return LV[LS[sel][:, None] + np.arange(ks[0])].tolist()
+    out = [None] * len(sel)
+    for k in ks.tolist():
+        j = np.nonzero(k_sel == k)[0]
+        for jj, r in zip(j.tolist(), LV[LS[sel[j]][:, None] + np.arange(k)].tolist()):
+            out[jj] = r
+    return out
+
+def _scena_muri(memoria=None):
+    """Le mesh della scena che hanno muri o aperture, in coordinate di mondo, con le facce marcate (aperture,
+    muri che chiudono la vista, vetri, ante) e un BVH dei soli muri e tetti. 'memoria' (dizionario nome ->
+    dati) evita di rileggere gli oggetti non cambiati fra un giro e l'altro del controllo; chi modifica un
+    oggetto lo toglie dalla memoria. I poligoni tornano come (vertici degli angoli, inizio, numero di lati)."""
+    obs, dati = [], []
+    for o in bpy.context.scene.objects:
+        if o.type != 'MESH' or o.hide_render or not len(o.data.polygons):
+            continue
+        d = memoria.get(o.name, MANCA) if memoria is not None else MANCA
+        if d is not MANCA and d is not None and d['conta'] != (len(o.data.vertices), len(o.data.polygons), len(o.data.loops)):
+            d = MANCA
+        if d is MANCA:
+            d = _muri_oggetto(o)
+            if memoria is not None:
+                memoria[o.name] = d
+        if d is not None:
+            obs.append(o); dati.append(d)
+    nv = np.cumsum([0] + [len(d['V']) for d in dati]); nl = np.cumsum([0] + [len(d['lv']) for d in dati])
+    V = np.concatenate([d['V'] for d in dati])
+    LV = np.concatenate([d['lv'] + nv[i] for i, d in enumerate(dati)])
+    LS = np.concatenate([d['ls'] + nl[i] for i, d in enumerate(dati)])
+    LT = np.concatenate([d['lt'] for d in dati])
+    A = np.concatenate([d['A'] for d in dati]); CH = np.concatenate([d['CH'] for d in dati])
+    VE = np.concatenate([d['VE'] for d in dati]); AN = np.concatenate([d['AN'] for d in dati])
+    OB = np.concatenate([np.full(len(d['A']), oi) for oi, d in enumerate(dati)])
+    inizio = np.cumsum([0] + [len(d['A']) for d in dati])
     # i raggi vedono solo muri e tetti (niente aperture: il davanzale ha il retro sul piano del muro)
-    bvh = BVHTree.FromPolygons(V.tolist(), [polys[i] for i in np.nonzero(CH & (A == 0))[0]],
+    bvh = BVHTree.FromPolygons(V.tolist(), _poligoni(LV, LS, LT, np.nonzero(CH & (A == 0))[0]),
                                all_triangles=False, epsilon=0.0)
 
-    return obs, V, polys, A, CH, VE, AN, OB, inizio, bvh
+    return obs, V, (LV, LS, LT), A, CH, VE, AN, OB, inizio, bvh
 
 BVH_MURI = [None]   # BVH dei muri dell'ultimo controllo, se dopo non e' cambiato nulla (lo riusa riapri_facciate)
 
-def controlla_aperture(togli=True, davanti=0.6):
+def controlla_aperture(togli=True, davanti=0.6, memoria=None):
     """Ogni finestra o porta marcata con segna_apertura() deve avere il muro dietro a tutta la sua sagoma
     (imposte e davanzale compresi: niente finestre oltre lo spigolo o sospese) e almeno 'davanti' m liberi
     davanti al vetro (niente finestre contro un'altra casa). Quelle che non passano si tolgono; se l'apertura
     era scavata col booleano il foro si richiude con un tassello di muro. Restituisce l'elenco delle sbagliate:
-    (tipo, motivo, oggetto, centro, verso esterno, distanza dell'ostacolo, numero dell'apertura)."""
-    obs, V, polys, A, CH, VE, AN, OB, inizio, bvh = _scena_muri()
+    (tipo, motivo, oggetto, centro, verso esterno, distanza dell'ostacolo, numero dell'apertura).
+    'memoria': vedi _scena_muri (gli oggetti corretti qui ne escono)."""
+    obs, V, (LV, LS, LT), A, CH, VE, AN, OB, inizio, bvh = _scena_muri(memoria)
 
     def primo(o, d, dist, mia):
         """Distanza del primo muro o tetto lungo il raggio, o None."""
         return bvh.ray_cast(o, d, dist)[3]
 
-    gruppi = {}
-    for i in np.nonzero(A)[0]:
-        gruppi.setdefault(int(A[i]), []).append(int(i))
+    # facce di ogni apertura in ordine crescente; aperture nell'ordine della loro prima faccia
+    ia = np.nonzero(A)[0]; ka = A[ia]; ordine = np.argsort(ka, kind='stable')
+    chiavi, prima_f, quante = np.unique(ka, return_index=True, return_counts=True)
+    da = np.cumsum(quante) - quante
+    gruppi = {int(chiavi[c]): ia[ordine[da[c]:da[c] + quante[c]]].tolist() for c in np.argsort(prima_f, kind='stable')}
     sbagliate = []; per_oggetto = {}
     for k, idx in gruppi.items():
         tipo, fuori_loc, tassello = APERTURE[k - 1][:3]
@@ -4038,7 +4165,7 @@ def controlla_aperture(togli=True, davanti=0.6):
         n = (o.matrix_world.to_3x3() @ fuori_loc); n.z = 0; n.normalize()
         t = Vector((-n.y, n.x, 0))
         def sagoma(ii):
-            P = np.array([V[v] for i in ii for v in polys[i]])
+            P = V[np.concatenate([LV[LS[i]:LS[i] + LT[i]] for i in ii])]
             s_, z_ = P @ np.array(t), P[:, 2]
             return (s_.min() + s_.max()) / 2, (z_.min() + z_.max()) / 2, (s_.max() - s_.min()) / 2,                    (z_.max() - z_.min()) / 2, P @ np.array(n)
         cs, cz, hs, hz, d_ = sagoma(idx)
@@ -4071,6 +4198,8 @@ def controlla_aperture(togli=True, davanti=0.6):
     if togli:
         for oi, lista in per_oggetto.items():
             o = obs[oi]; bm = bmesh.new(); bm.from_mesh(o.data); bm.faces.ensure_lookup_table()
+            if memoria is not None:
+                memoria.pop(o.name, None)
             via = [bm.faces[i] for (_, ii, _) in lista for i in ii]
             for (_, _, tas) in lista:
                 if tas:   # foro scavato: tassello di muro dal filo della facciata al fondo del foro
@@ -6158,9 +6287,9 @@ def main():
         inn.chiudi()
         print("Interno degli isolati chiuso", round(time.time() - t0, 1))
     if CONTROLLA_APERTURE:
-        sb = []
+        sb = []; memoria = {}   # memoria: fra un giro e l'altro si rileggono solo le case corrette
         for _ in range(3):   # togliere un'apertura puo' cambiare di poco il muro accanto: si ricontrolla
-            nuove = controlla_aperture()
+            nuove = controlla_aperture(memoria=memoria)
             sb += nuove
             if not nuove:
                 break

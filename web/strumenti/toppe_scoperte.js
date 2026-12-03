@@ -1,18 +1,21 @@
 // A cosa serve: trova nel browser le toppe di terra scoperta in mezzo al selciato (macchie che il generatore doveva lastricare).
 // Si lancia con lo strumento Playwright "run code" (parametro filename: web/strumenti/toppe_scoperte.js) con
 // l'anteprima servita su http://localhost:4173 (vite preview della build).
-// Cella 0,25 m: suolo in cima = il terreno piu' alto (selciato/lastricato = pavimentato; terra_erbosa/terra = terra).
+// Cella 0,25 m: suolo in cima = il terreno piu' alto (selciato/lastricato = pavimentato; terra_erbosa = terra delle toppe).
 // Confini: le celle sotto un tetto o un solaio (facce rivolte in su di mesh non di suolo, sopra 1,5 m) e i piedi dei muri
 // (celle attraversate a PIEDE m da un triangolo di una mesh non di suolo). Sotto le case il suolo e' la stessa terra
 // erbosa: senza confini una striscia fra due case si univa alla terra sotto gli edifici e diventava una macchia enorme.
 // Toppa = gruppo di celle di terra a cielo aperto, fuori dai muri, area 0,3-40 m2, con un bordo libero (non tetto, non
 // muro) lastricato almeno per meta'. bordoLibero = parte del bordo non chiusa da muri o tetti.
+// Giardini e orti esclusi (come nel generatore, "terra vicino a terra"): la terra delle toppe e' solo terra_erbosa; un
+// gruppo che tocca la terra (terra_web: aiuole degli orti, vialetti dei giardini, terra battuta) o il prato dei giardini
+// (prato_web) non e' una toppa e va nell'elenco 'escluse'.
 async (page) => {
   await page.goto('http://localhost:4173/?bench&q=medio');
   await page.waitForFunction(() => window.__tutto, null, { timeout: 300000 });
   return await page.evaluate(() => {
     const RAGGIO = 120, P = 0.25, PIEDE = 0.3, key = (i, j) => i * 100003 + j;
-    const PAV = /^(selciato_web|lastricato_web)$/, TER = /^(terra_web|terra_erbosa_web)$/, SUOLO = /^(selciato_web|lastricato_web|terra_web|terra_erbosa_web|prato_web|terra_fossato_web)$/;
+    const PAV = /^(selciato_web|lastricato_web)$/, TER = /^terra_erbosa_web$/, GIARDINO = /^(terra_web|prato_web)$/, SUOLO = /^(selciato_web|lastricato_web|terra_web|terra_erbosa_web|prato_web|terra_fossato_web)$/;
     const top = new Map(), cop = new Set(), muro = new Set();
     const tris = (o, f, nmin) => { const g = o.geometry, Po = g.attributes.position, I = g.index; const n = I ? I.count : Po.count;
       o.updateMatrixWorld(); const e = o.matrixWorld.elements;
@@ -48,7 +51,7 @@ async (page) => {
     const kij = (k) => { const i = Math.round(k / 100003); return [i, k - i * 100003]; };
     const chiusa = (k) => cop.has(k) || muro.has(k);   // confine: sotto un tetto o al piede di un muro
     const aperta = (k) => { const t = top.get(k); return t && TER.test(t.n) && !chiusa(k); };
-    const vis = new Set(), out = [];
+    const vis = new Set(), out = [], escluse = [];
     for (const k of top.keys()) {
       if (vis.has(k) || !aperta(k)) continue;
       vis.add(k); const q = [k], el = []; let troppo = false;
@@ -65,11 +68,15 @@ async (page) => {
       if (!libero || pav < 0.5 * libero) continue;
       const xs = el.map((kk) => (kij(kk)[0] + 0.5) * P), zs = el.map((kk) => (kij(kk)[1] + 0.5) * P);
       const cx = xs.reduce((a, b) => a + b) / xs.length, cz = zs.reduce((a, b) => a + b) / zs.length;
+      const giardino = {}; for (const b of bordo) { const t2 = top.get(b); if (t2 && GIARDINO.test(t2.n)) giardino[t2.n] = (giardino[t2.n] || 0) + 1; }
+      if (Object.keys(giardino).length) {   // accanto a orti, vialetti, prato dei giardini o terra battuta: voluta
+        escluse.push({ area: +area.toFixed(2), blender: [+cx.toFixed(1), +(-cz).toFixed(1)], bordoGiardino: giardino }); continue; }
       const tipi = {}; for (const kk of el) { const n = top.get(kk).n; tipi[n] = (tipi[n] || 0) + 1; }
       out.push({ area: +area.toFixed(2), blender: [+cx.toFixed(1), +(-cz).toFixed(1)], bordoLibero: +(libero / bordo.size).toFixed(2),
                  bordoPav: +(pav / libero).toFixed(2), tipi });
     }
-    out.sort((a, b) => b.area - a.area);
-    return { toppe: out.length, area: +out.reduce((s, t) => s + t.area, 0).toFixed(2), lista: out };
+    out.sort((a, b) => b.area - a.area); escluse.sort((a, b) => b.area - a.area);
+    return { toppe: out.length, area: +out.reduce((s, t) => s + t.area, 0).toFixed(2), lista: out,
+             escluse_giardini_orti: escluse.length, escluse };
   });
 }
