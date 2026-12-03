@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
+import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 import { uniformiAcqua, FONTANA_GLSL, GETTO_VERTEX, GETTO_FRAGMENT, VASCA_FRAGMENT } from './fontana.js';
 
 THREE.Cache.enabled = true;   // la stessa immagine scaricata e decodificata una volta sola
@@ -251,6 +252,25 @@ function interni(m) {
 // filtro anisotropico (main.js lo imposta secondo la qualita'): senza, tetti e strade visti di sbieco si
 // sfocavano nel colore medio della texture (la paglia sembrava senza texture)
 export const opzioniTexture = { anisotropia: 1 };
+
+// Caricamento a pezzi (livello telefono, main.js imposta cedi = true): fra un pezzo di lavoro e l'altro (una mesh,
+// una tessera, un gruppo) si lascia respirare il browser appena passati 'budget' ms, cosi' la barra avanza e la pagina
+// non resta ferma per secondi; le collisioni (BVH) si costruiscono in un worker e la decodifica meshopt in altri due.
+// Con cedi = false (gli altri livelli) il lavoro resta tutto di seguito come prima: stesso risultato, stesso ordine.
+export const opzioniCaricamento = { cedi: false, budget: 12 };
+let ultimaPausa = 0;
+export function pausa(forzata = false) {
+  if (!opzioniCaricamento.cedi) return null;
+  if (!forzata && performance.now() - ultimaPausa < opzioniCaricamento.budget) return null;
+  return new Promise((ok) => setTimeout(() => { ultimaPausa = performance.now(); ok(); }, 0));
+}
+let lavoratoreBVH = null, codaBVH = Promise.resolve();
+function bvhNelWorker(geo) {   // un lavoro alla volta (il worker ne accetta uno solo)
+  lavoratoreBVH = lavoratoreBVH || new GenerateMeshBVHWorker();
+  const fatto = codaBVH.then(() => lavoratoreBVH.generate(geo));
+  codaBVH = fatto.catch(() => {});
+  return fatto;
+}
 const textureCondivise = new Map();
 function condividiTexture(mat) {
   for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) {
@@ -263,11 +283,12 @@ function condividiTexture(mat) {
 }
 
 // geometria in metri per le collisioni (le posizioni meshopt sono quantizzate: si applica matrixWorld)
-function geometriaCollisione(radice) {
-  const parti = [];
+async function geometriaCollisione(radice) {
+  const parti = [], mesh = [];
   radice.updateMatrixWorld(true);
-  radice.traverse((o) => {
-    if (!o.isMesh) return;
+  radice.traverse((o) => { if (o.isMesh) mesh.push(o); });
+  for (const o of mesh) {
+    await pausa();
     const pos = o.geometry.attributes.position, arr = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) { arr[3 * i] = pos.getX(i); arr[3 * i + 1] = pos.getY(i); arr[3 * i + 2] = pos.getZ(i); }
     const g = new THREE.BufferGeometry();
@@ -275,9 +296,11 @@ function geometriaCollisione(radice) {
     if (o.geometry.index) g.setIndex(o.geometry.index.clone());
     g.applyMatrix4(o.matrixWorld);
     parti.push(g);
-  });
+  }
+  await pausa();
   const geo = mergeGeometries(parti, false);
-  geo.boundsTree = new MeshBVH(geo);
+  await pausa();
+  geo.boundsTree = opzioniCaricamento.cedi ? await bvhNelWorker(geo) : new MeshBVH(geo);
   geo.computeBoundingBox();
   return geo;
 }
@@ -289,6 +312,12 @@ function geometriaCollisione(radice) {
 // permettono alla camera e alle ombre di scartare la parte di citta' che non vedono.
 const CENTRO_CITTA = { x: 11, z: 0 };                 // (Blender x = 11, y = 0)
 const quadrante = (x, z) => (x < CENTRO_CITTA.x ? 0 : 1) + (z < CENTRO_CITTA.z ? 0 : 2);
+// Livello telefono (riquadro > 0): al posto dei 4 quadranti, riquadri di 'riquadro' m su una griglia fissa con
+// l'origine nella fontana (Blender x, y = 0, 0), la stessa dei riquadri da 25 m dell'esportatore (LATO_RIQUADRO in
+// esporta_borgo.py): con un lato multiplo di 25 ogni riquadro dell'esportatore cade in uno solo dei nostri. La griglia
+// non ha confini ne' un centro della citta': zone nuove (citta' piu' grande) aggiungono solo riquadri. Chiave
+// "r<colonna>_<riga>" in coordinate Blender (colonna verso est, riga verso nord); la campagna resta 'c'.
+const chiaveRiquadro = (x, z, lato) => `r${Math.floor(x / lato)}_${Math.floor(-z / lato)}`;
 // suolo e minuterie non proiettano ombre utili: meno lavoro per la mappa delle ombre
 // (stendardi, tende e teli fanno ombra: si muove con loro, vedi materialeProfonditaVento)
 const SENZA_OMBRA = ['selciato', 'lastricato', 'terra', 'prato', 'vetro', 'interno_buio', 'acqua', 'fiori_', 'mela', 'arancia',
@@ -364,11 +393,12 @@ function nuovaMesh(geo, mat, nome, tessere = false) {
   return mesh;
 }
 
-function unisciZona(radice, nomeZona, ombre) {
+async function unisciZona(radice, nomeZona, ombre, riquadro = 0) {
   radice.updateMatrixWorld(true);
-  const gruppi = new Map(), mNor = new THREE.Matrix3(), c = new THREE.Vector3();
-  radice.traverse((o) => {
-    if (!o.isMesh) return;
+  const gruppi = new Map(), mNor = new THREE.Matrix3(), c = new THREE.Vector3(), mesh = [];
+  radice.traverse((o) => { if (o.isMesh) mesh.push(o); });
+  for (const o of mesh) {
+    await pausa();
     const src = o.geometry, g = new THREE.BufferGeometry();
     mNor.getNormalMatrix(o.matrixWorld);
     g.setAttribute('position', aFloat(src.attributes.position)); g.applyMatrix4(o.matrixWorld);   // prima, da sola
@@ -379,7 +409,7 @@ function unisciZona(radice, nomeZona, ombre) {
     if (src.index) g.setIndex(new THREE.BufferAttribute(Uint32Array.from(src.index.array), 1));
     src.dispose();
     g.computeBoundingBox(); g.boundingBox.getCenter(c);
-    const q = o.name.includes('campagna') ? 'c' : quadrante(c.x, c.z);
+    const q = o.name.includes('campagna') ? 'c' : riquadro > 0 ? chiaveRiquadro(c.x, c.z, riquadro) : quadrante(c.x, c.z);
     let mat = o.material;
     if (aTintaUnita(mat)) {
       const n = g.attributes.position.count, col = new Float32Array(n * 3);
@@ -398,9 +428,10 @@ function unisciZona(radice, nomeZona, ombre) {
       go.setIndex(g.index || [...Array(g.attributes.position.count).keys()]);
       (ombre.get(kt) || ombre.set(kt, { mo, geos: [] }).get(kt)).geos.push(go);
     }
-  });
+  }
   const gruppo = new THREE.Group(); gruppo.name = nomeZona;
   for (const { mat, q, tessere, geos } of gruppi.values()) {
+    await pausa();
     const m = nuovaMesh(unisci(geos), mat, `${nomeZona}:${q}:${mat.name}`, tessere);
     m.userData.quadrante = q; gruppo.add(m);
     geos.forEach((g) => g.dispose());
@@ -416,13 +447,16 @@ async function leggiJSON(url) {
 }
 
 export class Citta {
-  constructor(scena, base, texRidotte) {
+  // riquadro: lato in m dei riquadri della citta' (0 = i 4 quadranti), vedi chiaveRiquadro
+  constructor(scena, base, texRidotte, riquadro = 0) {
+    this.riquadro = riquadro; this.riquadri = [];
     this.ombre = new THREE.Group(); this.ombre.name = 'ombre_tessere'; this.ombre.visible = false; scena.add(this.ombre);
     this.scena = scena; this.base = base; this.collisori = []; this.zoneCaricate = 0; this.gruppiZone = [];
     this.materiali = new Map(); this.alberi = new Map(); this.matChioma = {}; this.distanzaAlberi = 0; this.alberiVicini = 0;
     const gestore = new THREE.LoadingManager();
     if (texRidotte) gestore.setURLModifier((u) => u.replace('/tex/', '/tex512/'));
     this.loader = new GLTFLoader(gestore); this.loader.setMeshoptDecoder(MeshoptDecoder);
+    if (opzioniCaricamento.cedi) MeshoptDecoder.useWorkers(2);   // decodifica fuori dal thread della pagina
   }
 
   async dati() {
@@ -432,35 +466,37 @@ export class Citta {
     return this.info;
   }
 
-  caricaZona(z, suProgresso) {
-    return new Promise((ok, ko) => this.loader.load(this.base + z.file, (gltf) => {
-      gltf.scene.traverse((o) => {
-        if (!o.isMesh) return;
-        const g = o.geometry;
-        if (g.attributes.color) { g.setAttribute('ao', g.attributes.color); g.deleteAttribute('color'); }
-        else g.setAttribute('ao', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4).fill(1), 4));
-        // ogni file crea le sue copie dei materiali: una sola istanza per nome, cosi' le zone si possono riunire
-        const unico = this.materiali.get(o.material.name);
-        if (unico) { if (unico !== o.material) { o.material.dispose(); o.material = unico; } return; }   // gia' preparato
-        this.materiali.set(o.material.name, o.material);
-        condividiTexture(o.material); acqua(o.material); vetri(o.material); schiarisci(o.material); interni(o.material); conAO(o.material);
-      });
-      const tessere = new Map();
-      const zona = unisciZona(gltf.scene, z.nome, tessere);
-      for (const [k, { mo, geos }] of tessere) {
-        const m = new THREE.Mesh(geos.length > 1 ? mergeGeometries(geos, false) : geos[0], mo);
-        m.castShadow = true; m.receiveShadow = false; m.name = `ombra:${z.nome}:${k.split('|')[0]}`; m.raycast = () => {};
-        m.geometry.computeBoundingSphere(); this.ombre.add(m);
-      }
-      this.scena.add(zona); this.gruppiZone.push(zona);
-      this.collisori.push(geometriaCollisione(zona));
-      this.zoneCaricate++;
-      ok(zona);
-    }, (e) => { if (e.total && suProgresso) suProgresso(e.loaded / e.total); }, ko));
+  async caricaZona(z, suProgresso) {
+    const gltf = await new Promise((ok, ko) => this.loader.load(this.base + z.file, ok,
+      (e) => { if (e.total && suProgresso) suProgresso(e.loaded / e.total); }, ko));
+    await pausa();
+    gltf.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      const g = o.geometry;
+      if (g.attributes.color) { g.setAttribute('ao', g.attributes.color); g.deleteAttribute('color'); }
+      else g.setAttribute('ao', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4).fill(1), 4));
+      // ogni file crea le sue copie dei materiali: una sola istanza per nome, cosi' le zone si possono riunire
+      const unico = this.materiali.get(o.material.name);
+      if (unico) { if (unico !== o.material) { o.material.dispose(); o.material = unico; } return; }   // gia' preparato
+      this.materiali.set(o.material.name, o.material);
+      condividiTexture(o.material); acqua(o.material); vetri(o.material); schiarisci(o.material); interni(o.material); conAO(o.material);
+    });
+    const tessere = new Map();
+    const zona = await unisciZona(gltf.scene, z.nome, tessere, this.riquadro);
+    for (const [k, { mo, geos }] of tessere) {
+      await pausa();
+      const m = new THREE.Mesh(geos.length > 1 ? mergeGeometries(geos, false) : geos[0], mo);
+      m.castShadow = true; m.receiveShadow = false; m.name = `ombra:${z.nome}:${k.split('|')[0]}`; m.raycast = () => {};
+      m.geometry.computeBoundingSphere(); this.ombre.add(m);
+    }
+    this.scena.add(zona); this.gruppiZone.push(zona);
+    this.collisori.push(await geometriaCollisione(zona));
+    this.zoneCaricate++;
+    return zona;
   }
 
   // a zone tutte caricate: una mesh per materiale e quadrante per l'intera citta'
-  finalizza() {
+  async finalizza() {
     const gruppi = new Map();
     for (const zona of this.gruppiZone) for (const m of zona.children) {
       const t = m.userData.tessere, k = m.material.uuid + '|' + m.userData.quadrante + (t ? '|t' : '');
@@ -468,13 +504,27 @@ export class Citta {
     }
     const citta = new THREE.Group(); citta.name = 'citta';
     for (const { mat, q, t, meshes } of gruppi.values()) {
+      await pausa();
       const geo = meshes.length === 1 ? meshes[0].geometry : unisci(meshes.map((m) => m.geometry));
-      citta.add(nuovaMesh(geo, mat, `citta:${q}:${mat.name}`, t));
+      const m = nuovaMesh(geo, mat, `citta:${q}:${mat.name}`, t); m.userData.quadrante = q; citta.add(m);
       if (meshes.length > 1) meshes.forEach((m) => m.geometry.dispose());
     }
     for (const zona of this.gruppiZone) this.scena.remove(zona);
     this.gruppiZone = [citta]; this.scena.add(citta);
+    // riquadri (livello telefono): scatola di ogni mesh per limitaVista (le posizioni sono gia' nel mondo)
+    this.riquadri = this.riquadro > 0 ? citta.children.filter((m) => m.userData.quadrante !== 'c').map((m) => {
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      return { m, box: m.geometry.boundingBox };
+    }) : [];
     return citta.children.length;
+  }
+
+  // nasconde i riquadri la cui scatola sta tutta oltre 'distanza' m dal punto di vista (distanza vera, in 3D): con
+  // la nebbia che arriva al pieno proprio a 'distanza', spariscono quando sono gia' del colore della nebbia
+  limitaVista(pos, distanza) {
+    let visibili = 0;
+    for (const { m, box } of this.riquadri) { m.visible = box.distanceToPoint(pos) <= distanza; visibili += m.visible; }
+    return visibili;
   }
 
   async impostori() {

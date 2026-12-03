@@ -3,8 +3,9 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { SunLight } from 'three/examples/jsm/lights/SunLight.js';
-import { OmbraSole } from './ombre.js';
-import { Citta, uniformiAO, opzioniTexture, uniformiVento, VENTO } from './citta.js';
+import { OmbraSole, sfumaBordoOmbre } from './ombre.js';
+import { nebbiaRadiale, grigliaCielo, nebbiaDelCielo } from './nebbia.js';
+import { Citta, uniformiAO, opzioniTexture, opzioniCaricamento, pausa, uniformiVento, VENTO } from './citta.js';
 import { uniformiAcqua, creaSchizzi } from './fontana.js';
 import { Giocatore } from './giocatore.js';
 import { creaComposer } from './post.js';
@@ -18,9 +19,20 @@ const ALTEZZA_OCCHI = 1.7;
 const PARTENZA = [127, 15.6];                         // sul ponte fuori dalla Porta Est (Blender x, y)
 // tarata sul render Cycles via_maestra.png; rimbalzo = luce calda riflessa dai muri al sole
 const LUCE = { sole: 4.0, cielo: 0.45, rimbalzo: 0.8, esposizione: 1.0 };
-const PRESET = {                                      // ?q=basso | medio | alto
+const PRESET = {                                      // ?q=telefono | basso | medio | alto
   // alberi = distanza (m) entro cui gli alberi sono modelli veri (oltre: impostori); ?alberi=0 solo impostori
   // ombra = lato in pixel di OGNUNA delle due cascate del sole (vedi OMBRE)
+  // telefono (scelto da solo sugli schermi touch), obiettivo 30 fps su un telefono Android di fascia media:
+  //   cascate 1 + vicinoOmbre = ombre del sole solo entro 30 m (una mappa sola, 2048 px), oltre luce piena;
+  //   quadratoOmbre = la mappa copre un quadrato fisso di quel lato (m) attorno a cio' che si guarda (ombre.js);
+  //   passataUnica = tone mapping e gradazione in una sola passata (post.js);
+  //   pixelMin = risoluzione automatica: sotto 30 fps scende a gradini fino a 0,75 pixel per punto, poi risale;
+  //   attesa = si entra solo a borgo intero, con shader, texture e geometria gia' sulla GPU (niente blocchi dopo);
+  //   nebbia = variante predefinita della nebbia (NEBBIE, scelta con ?nebbia=1|2|3): la citta' e' a riquadri di
+  //   'riquadro' m (citta.js, chiaveRiquadro) e quelli oltre la distanza di vista non si disegnano; nebbia col colore
+  //   del cielo che sta dietro (nebbia.js). Prove: ?riquadro=m, ?vista=m
+  telefono: { pixel: 1.0, pixelMin: 0.75, ombra: 2048, cascate: 1, vicinoOmbre: 30, quadratoOmbre: 50, msaa: 0, n8ao: false,
+    tex512: true, alberi: 15, passataUnica: true, attesa: true, nebbia: 1, riquadro: 50 },
   basso: { pixel: 1.0, ombra: 1024, msaa: 0, n8ao: false, tex512: true, alberi: 15 },
   medio: { pixel: 1.25, ombra: 2048, msaa: 4, n8ao: false, tex512: false, alberi: 30 },
   alto:  { pixel: 2.0, ombra: 3072, msaa: 4, n8ao: true, tex512: false, alberi: 45 },
@@ -29,14 +41,36 @@ const PRESET = {                                      // ?q=basso | medio | alto
 // di 'lontano' m spostato 'avanti' m verso lo sguardo; raggio = morbidezza del bordo in texel (filtro PCF);
 // bias in profondita' e lungo la normale contro le striature sulle superfici in luce (tele comprese)
 const OMBRE = { vicino: 10, lontano: 100, avanti: 20, raggio: 2.5, bias: -0.0002, normalBias: 0.02 };
+// varianti della nebbia del preset telefono: da = dove comincia (m); vista = dove e' piena, che e' anche la distanza di
+// vista (oltre, i riquadri non si disegnano); esponente = forma della curva (1 = quella di three; piu' di 1 = resta
+// trasparente piu' a lungo e si chiude solo verso la fine, cosi' a 'vista' m e' comunque piena)
+const NEBBIE = {
+  1: { da: 40, vista: 100, esponente: 1 },     // vicina e fitta
+  2: { da: 70, vista: 150, esponente: 1 },     // piu' lontana
+  3: { da: 70, vista: 150, esponente: 2.5 },   // stessa distanza della 2, piu' leggera e trasparente
+};
 // vento: tutti i parametri (direzione, VENTO.forza che scala tutte le ampiezze, riduzioni) stanno in citta.js
 // =======================================================================
 
 const parametri = new URLSearchParams(location.search);
 const BENCH = parametri.has('bench');
 const TOUCH = matchMedia('(pointer: coarse)').matches;
-const Q = PRESET[parametri.get('q')] ? parametri.get('q') : (TOUCH ? 'basso' : 'medio');
+const Q = PRESET[parametri.get('q')] ? parametri.get('q') : (TOUCH ? 'telefono' : 'medio');
 const qualita = PRESET[Q];
+const LEGGERO = Q === 'basso' || Q === 'telefono';     // vento ridotto se gli fps calano, niente schizzi della fontana
+opzioniCaricamento.cedi = !!qualita.attesa;            // caricamento a pezzi, collisioni e meshopt nei worker
+// distanza di vista (solo preset con 'vista', che ha anche 'attesa': nessun materiale si compila prima che il cielo
+// sia caricato e la nebbia col suo colore pronta, vedi avviaTutto). Le modifiche agli shader (nebbia.js, bordo delle
+// ombre in ombre.js) valgono per tutti i materiali: solo in questo preset
+const VARIANTE_NEBBIA = qualita.nebbia ? (NEBBIE[parametri.get('nebbia')] ? Number(parametri.get('nebbia')) : qualita.nebbia) : 0;
+const VISTA = VARIANTE_NEBBIA ? (() => {
+  const n = NEBBIE[VARIANTE_NEBBIA], distanza = Number(parametri.get('vista')) || n.vista;
+  return { variante: VARIANTE_NEBBIA, distanza, nebbiaDa: n.da * distanza / n.vista, esponente: n.esponente,
+    riquadro: Number(parametri.get('riquadro')) || qualita.riquadro };
+})() : null;
+if (VISTA) nebbiaRadiale();
+if (qualita.quadratoOmbre) sfumaBordoOmbre();
+const NEBBIA = 0xcbd5df;
 const daBlender = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
 // --- renderer, scena, camera, luce --------------------------------------
@@ -49,14 +83,16 @@ renderer.info.autoReset = false;   // con la post-produzione: statistiche dell'i
 document.body.appendChild(renderer.domElement);
 
 const scena = new THREE.Scene();
-scena.fog = new THREE.FogExp2(0xcbd5df, 0.0018);
+scena.fog = VISTA ? new THREE.Fog(NEBBIA, VISTA.nebbiaDa, VISTA.distanza) : new THREE.FogExp2(NEBBIA, 0.0018);
 const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 2500);
 const az = THREE.MathUtils.degToRad(SOLE_AZIMUT), al = THREE.MathUtils.degToRad(SOLE_ALTEZZA);
 const dirSole = daBlender(Math.cos(al) * Math.cos(az), Math.cos(al) * Math.sin(az), Math.sin(al)).normalize();
 // SunLight: luce direzionale (dalla sua posizione verso l'origine) con ombre a cascate, vedi OmbraSole
 const sole = new SunLight(0xffecd2, LUCE.sole);
 sole.position.copy(dirSole).multiplyScalar(100);
-sole.castShadow = true; sole.shadow.dispose(); sole.shadow = new OmbraSole(OMBRE);
+sole.castShadow = true; sole.shadow.dispose();
+sole.shadow = new OmbraSole({ ...OMBRE, vicino: qualita.vicinoOmbre ?? OMBRE.vicino, cascate: qualita.cascate ?? 2,
+  quadrato: qualita.quadratoOmbre ?? 0 });
 sole.shadow.mapSize.set(qualita.ombra, qualita.ombra);
 Object.assign(sole.shadow, { radius: OMBRE.raggio, bias: OMBRE.bias, normalBias: OMBRE.normalBias });
 scena.add(sole);
@@ -79,7 +115,7 @@ function aggiornaVento(dt) {
   if (riduciMovimento.matches) { forza *= VENTO.ridotto; foglie = 0; acqua = VENTO.ridotto; }
   else if (fpsBassi) {
     acqua = VENTO.bassoLento;                                          // fontana: in ogni preset
-    if (Q === 'basso') { forza *= VENTO.bassoLento; foglie = 0; }      // vento: solo nel preset basso
+    if (LEGGERO) { forza *= VENTO.bassoLento; foglie = 0; }            // vento: solo nei preset basso e telefono
   }
   const u = uniformiVento, k = Math.min(1, dt * 0.8);                  // passaggio graduale, niente scatti
   u.uVento.value += (forza - u.uVento.value) * k;
@@ -96,6 +132,32 @@ function controllaFps(fps) {
   if (!fpsBassi && finestreLente >= 4) fpsBassi = true;
   if (fpsBassi && finestreSvelte >= 10) fpsBassi = false;
 }
+// risoluzione automatica (preset con pixelMin): sotto 'giu' fps per 2 s si scende di 'passo' pixel per punto, fino a
+// pixelMin; sopra 'su' fps per 10 s si risale. Se dopo una salita si deve riscendere, per 60 s niente altre salite
+// (niente altalena fra due gradini). Cambiare risoluzione rifa' i bersagli di disegno: per questo i gradini sono pochi.
+// Il cambio si applica all'inizio del fotogramma dopo, prima di disegnare: ridimensionare la tela la svuota, e se
+// succede dopo il disegno quel fotogramma arriva allo schermo vuoto (lampeggio)
+const RISOLUZIONE = { giu: 30, su: 50, passo: 0.125, finestreGiu: 4, finestreSu: 20, attesaSalita: 60000 };
+let pixelOra = Math.min(devicePixelRatio, qualita.pixel), risLente = 0, risSvelte = 0, ultimaSalita = -Infinity, noSalitaFino = 0;
+let pixelDaApplicare = null;
+function impostaPixel(p) {
+  pixelOra = p; pixelDaApplicare = p;
+  risLente = 0; risSvelte = 0;
+}
+function applicaPixel() {   // all'inizio del fotogramma (ciclo), prima di composer.render
+  renderer.setPixelRatio(pixelDaApplicare); composer.setPixelRatio(pixelDaApplicare); pixelDaApplicare = null;
+}
+function controllaRisoluzione(fps) {
+  if (!qualita.pixelMin || fpsForzati !== null || performance.now() < controllaDa) return;
+  const ora = performance.now(), massimo = Math.min(devicePixelRatio, qualita.pixel);
+  if (fps < RISOLUZIONE.giu) { risLente++; risSvelte = 0; } else if (fps > RISOLUZIONE.su) { risSvelte++; risLente = 0; } else { risLente = 0; risSvelte = 0; }
+  if (risLente >= RISOLUZIONE.finestreGiu && pixelOra > qualita.pixelMin + 1e-6) {
+    if (ora - ultimaSalita < 15000) noSalitaFino = ora + RISOLUZIONE.attesaSalita;
+    impostaPixel(Math.max(qualita.pixelMin, pixelOra - RISOLUZIONE.passo));
+  } else if (risSvelte >= RISOLUZIONE.finestreSu && pixelOra < massimo - 1e-6 && ora > noSalitaFino) {
+    ultimaSalita = ora; impostaPixel(Math.min(massimo, pixelOra + RISOLUZIONE.passo));
+  }
+}
 
 // --- interfaccia --------------------------------------------------------
 const $ = (id) => document.getElementById(id);
@@ -104,6 +166,7 @@ const zoneTesto = $('zone'), hud = $('hud');
 if (TOUCH) $('istruzioni').textContent = 'Levetta a sinistra per camminare, trascina a destra per guardare. Segnala salva posizione e screenshot.';
 
 // --- cielo HDRI: allineato al sole, disco del sole tolto dalla luce ambiente ---
+let datiCielo = null;
 function caricaCielo() {
   return new Promise((ok, ko) => new HDRLoader().load(CIELO, (tex) => {
     const { data, width, height } = tex.image;
@@ -120,16 +183,22 @@ function caricaCielo() {
     scena.background = tex; scena.environment = tex;
     scena.backgroundRotation.set(0, rot, 0); scena.environmentRotation.set(0, rot, 0);
     scena.environmentIntensity = LUCE.cielo;
+    datiCielo = { data, width, height, leggi, rot };   // per il colore della nebbia (preset con 'vista')
     ok();
   }, undefined, ko));
 }
 
 // --- avvio: centro subito, il resto in background ----------------------
 opzioniTexture.anisotropia = Math.min(renderer.capabilities.getMaxAnisotropy(), qualita.tex512 ? 4 : 8);
-const citta = new Citta(scena, BASE + 'citta/', qualita.tex512);
+const citta = new Citta(scena, BASE + 'citta/', qualita.tex512, VISTA ? VISTA.riquadro : 0);
 // le copie per le ombre a tessere (citta.ombre) esistono solo per le mappe delle ombre, non per la vista
 const disegnaOmbre = renderer.shadowMap.render.bind(renderer.shadowMap);
-renderer.shadowMap.render = (...a) => { citta.ombre.visible = true; disegnaOmbre(...a); citta.ombre.visible = false; };
+let triOmbre = 0;   // triangoli disegnati nelle mappe delle ombre in questo fotogramma (HUD del preset telefono)
+renderer.shadowMap.render = (...a) => {
+  const t0 = renderer.info.render.triangles;
+  citta.ombre.visible = true; disegnaOmbre(...a); citta.ombre.visible = false;
+  triOmbre += renderer.info.render.triangles - t0;
+};
 const giocatore = new Giocatore(camera, renderer.domElement, ALTEZZA_OCCHI, daBlender(...PARTENZA, ALTEZZA_OCCHI));
 giocatore.collisori = citta.collisori;
 camera.position.copy(giocatore.pos); camera.rotation.set(0, Math.PI / 2, 0, 'YXZ');   // verso la porta
@@ -163,11 +232,12 @@ addEventListener('resize', () => {
 
 async function avvia() {
   const info = await citta.dati();
+  if (qualita.attesa) { await avviaTutto(info); return; }
   const centro = info.zone[0], altre = info.zone.slice(1);
   let pc = 0, pz = 0;
   const barra = () => { riempimento.style.width = `${Math.round((pz * 0.88 + pc * 0.12) * 100)}%`; };
   await Promise.all([caricaCielo().then(() => { pc = 1; barra(); }), citta.caricaZona(centro, (f) => { pz = f; barra(); })]);
-  if (Q !== 'basso') { schizzi = creaSchizzi(uniformiVento); scena.add(schizzi); }   // fontana: niente schizzi nel preset basso
+  if (!LEGGERO) { schizzi = creaSchizzi(uniformiVento); scena.add(schizzi); }   // fontana: niente schizzi nei preset leggeri
   $('caricamento').style.display = 'none';
   if (!BENCH) ingresso.style.display = 'flex';
   window.__pronto = { gpu: GPU, qualita: Q };
@@ -183,8 +253,13 @@ async function avvia() {
   }
   zoneTesto.textContent = 'Il resto del borgo: rifinitura';
   await new Promise((r) => setTimeout(r, 50));
-  const oggetti = citta.finalizza();
+  const oggetti = await citta.finalizza();
   zoneTesto.style.display = 'none';
+  await borgoIntero(oggetti);
+}
+
+// dopo l'ultima zona (tutti i preset): segnali per i test, controllo delle trappole, controllo degli fps
+async function borgoIntero(oggetti) {
   window.__tutto = { zone: citta.zoneCaricate, oggetti };
   window.__alberi = () => ({ vicini: citta.alberiVicini, distanza: citta.distanzaAlberi });
   // ?trappole: controllo automatico dei punti da cui il giocatore non esce (src/trappole.js), risultato in __trappole
@@ -196,11 +271,81 @@ async function avvia() {
   controllaDa = performance.now() + 3000;
 }
 
+// preset con 'attesa' (telefono): tutto il borgo durante la schermata di caricamento, poi la preparazione della GPU;
+// "Entra" compare solo alla fine. La barra: cielo 3%, zone 72% (in proporzione ai triangoli), alberi 5%, rifinitura
+// 5%, GPU 15%
+async function avviaTutto(info) {
+  const zone = info.zone, pesi = zone.map((z) => z.triangoli || 1), tot = pesi.reduce((a, b) => a + b, 0);
+  const barra = (f) => { riempimento.style.width = `${Math.round(Math.min(1, f) * 100)}%`; };
+  stato.textContent = 'Caricamento del cielo...';
+  await caricaCielo(); barra(0.03);
+  if (VISTA) nebbiaDelCielo(grigliaCielo(datiCielo), VISTA.esponente);   // prima di ogni compilazione
+  let prima = 0;
+  for (const [i, z] of zone.entries()) {
+    stato.textContent = `Caricamento del borgo: zona ${i + 1} di ${zone.length}...`;
+    const quota = 0.72 * pesi[i] / tot, base = 0.03 + 0.72 * prima / tot;
+    await citta.caricaZona(z, (f) => barra(base + quota * 0.5 * f));   // scaricamento = prima meta' della quota
+    prima += pesi[i]; barra(0.03 + 0.72 * prima / tot);
+  }
+  stato.textContent = 'Gli alberi...';
+  await citta.impostori();
+  await citta.alberiVeri(parametri.has('alberi') ? Number(parametri.get('alberi')) : qualita.alberi);
+  barra(0.8);
+  stato.textContent = 'Rifinitura...';
+  const oggetti = await citta.finalizza();
+  barra(0.85);
+  stato.textContent = 'Preparazione della grafica...';
+  await preparaGPU((f) => barra(0.85 + 0.15 * f));
+  $('caricamento').style.display = 'none';
+  if (!BENCH) ingresso.style.display = 'flex';
+  window.__pronto = { gpu: GPU, qualita: Q };
+  ciclo();
+  await borgoIntero(oggetti);
+}
+
+// prima di entrare: shader compilati nella stessa variante del disegno vero (la scena si disegna nel bersaglio del
+// composer: niente tone mapping, colori lineari), texture caricate una alla volta, poi qualche fotogramma (dietro la
+// schermata di caricamento) in cui un gruppo di mesh alla volta si disegna per intero anche fuori vista, ombre
+// comprese: i buffer di geometria arrivano sulla GPU qui e non al primo sguardo. Alberi veri lontani (count 0):
+// un'istanza per il tempo di un fotogramma
+const GPU_VERTICI_PER_FOTOGRAMMA = 250000;
+async function preparaGPU(avanza) {
+  citta.aggiornaAlberi(camera.position, 1);
+  camera.updateMatrixWorld();
+  renderer.setRenderTarget(composer.readBuffer);
+  await renderer.compileAsync(scena, camera);
+  renderer.setRenderTarget(null);
+  avanza(0.25);
+  const tex = new Set(), chiavi = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'alphaMap', 'aoMap'];
+  scena.traverse((o) => {
+    for (const m of [o.material, o.customDepthMaterial]) if (m) for (const k of chiavi) if (m[k]?.isTexture) tex.add(m[k]);
+  });
+  let n = 0;
+  for (const t of tex) { renderer.initTexture(t); avanza(0.25 + 0.25 * ++n / tex.size); await pausa(); }
+  const mesh = [];
+  scena.traverse((o) => { if (o.isMesh || o.isPoints) mesh.push(o); });
+  const vertici = (o) => (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count);
+  let i = 0;
+  while (i < mesh.length) {
+    const gruppo = [];
+    for (let v = 0; i < mesh.length && (v === 0 || v + vertici(mesh[i]) <= GPU_VERTICI_PER_FOTOGRAMMA); i++) {
+      v += vertici(mesh[i]); gruppo.push(mesh[i]);
+    }
+    const stati = gruppo.map((o) => [o, o.frustumCulled, o.count]);
+    for (const o of gruppo) { o.frustumCulled = false; if (o.isInstancedMesh && o.count === 0) o.count = 1; }
+    composer.render(0);
+    for (const [o, fc, c] of stati) { o.frustumCulled = fc; if (o.isInstancedMesh) o.count = c; }
+    avanza(0.5 + 0.5 * i / mesh.length);
+    await pausa(true);
+  }
+  composer.render(0);
+}
+
 // --- ciclo, HUD ---------------------------------------------------------
 const gl = renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
 const GPU = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'sconosciuta';
 const orologio = new THREE.Timer();
-let fotogrammi = 0, tHud = performance.now(), percorso = null, tBench = 0, tempiBench = [];
+let storicoFps = [], fotogrammi = 0, tHud = performance.now(), percorso = null, tBench = 0, tempiBench = [];
 function ciclo(t) {
   orologio.update(t);
   const dt = Math.max(0, Math.min(orologio.getDelta(), 0.05));   // il primo fotogramma puo' dare un intervallo negativo
@@ -214,7 +359,9 @@ function ciclo(t) {
   if (registra) uniformiVento.uTempo.value += registra.passo;   // test: tempo a passo fisso fra i fotogrammi salvati
   else if (!ventoFermo) uniformiVento.uTempo.value += dt;
   aggiornaVento(registra ? registra.passo : dt);
-  renderer.info.reset();
+  if (VISTA) citta.limitaVista(camera.position, VISTA.distanza);
+  if (pixelDaApplicare !== null) applicaPixel();
+  renderer.info.reset(); triOmbre = 0;
   const q = misuraGPU ? iniziaMisuraGPU() : null;
   composer.render(dt);
   if (q) finisciMisuraGPU(q);
@@ -229,7 +376,16 @@ function ciclo(t) {
   if (ora - tHud > 500) {
     const r = renderer.info.render;
     controllaFps(fotogrammi * 1000 / (ora - tHud));
-    hud.textContent = `${(fotogrammi * 1000 / (ora - tHud)).toFixed(0)} fps | ${(r.triangles / 1e3).toFixed(0)}k tri | ${r.calls} draw call | ${Q}`;
+    controllaRisoluzione(fotogrammi * 1000 / (ora - tHud));
+    storicoFps.push([ora, fotogrammi, ora - tHud]);   // media degli ultimi 5 s (HUD del preset telefono)
+    while (ora - storicoFps[0][0] > 5000) storicoFps.shift();
+    const media5 = storicoFps.reduce((a, x) => a + x[1], 0) * 1000 / storicoFps.reduce((a, x) => a + x[2], 0);
+    const fps = (fotogrammi * 1000 / (ora - tHud)).toFixed(0), tri = (r.triangles / 1e3).toFixed(0);
+    hud.textContent = Q === 'telefono'   // due righe: in orizzontale una sola finirebbe sotto i pulsanti
+      ? `${fps} fps | media 5 s ${media5.toFixed(0)} fps | ${tri}k tri (ombre ${(triOmbre / 1e3).toFixed(0)}k) | ${r.calls} draw call
+`
+        + `${Q} ${pixelOra.toFixed(2)}` + (VISTA ? ` | riquadri ${VISTA.riquadro} m | nebbia ${VISTA.variante}` : '')
+      : `${fps} fps | ${tri}k tri | ${r.calls} draw call | ${Q}` + (qualita.pixelMin ? ` ${pixelOra.toFixed(2)}` : '');
     fotogrammi = 0; tHud = ora;
   }
   requestAnimationFrame(ciclo);
@@ -325,7 +481,15 @@ window.__chioma = (specie, tinta) => {                  // taratura: tinta linea
   if (tinta) m.color.setRGB(...tinta, THREE.LinearSRGBColorSpace);
   return m.color.toArray();   // lineare
 };
-window.__statistiche = () => ({ drawCall: renderer.info.render.calls, triangoli: renderer.info.render.triangles });
+window.__statistiche = () => ({ drawCall: renderer.info.render.calls, triangoli: renderer.info.render.triangles, triOmbre,
+  riquadriVisibili: VISTA ? citta.riquadri.filter((x) => x.m.visible).length : null, vista: VISTA,
+  pixel: renderer.getPixelRatio(), bersaglio: [renderer.domElement.width, renderer.domElement.height] });
+window.__pixel = (p) => impostaPixel(p);
+window.__nebbia = (da, a) => {                          // test (preset telefono): nebbia lineare da 'da' ad 'a' m
+  if (!scena.fog.isFog) return null;
+  if (da !== undefined) { scena.fog.near = da; scena.fog.far = a; }
+  return [scena.fog.near, scena.fog.far];
+};                // test: risoluzione imposta a mano (poi torna automatica)
 window.__luce = (o) => {                                 // per tarare la luce dai test
   if (o.sole !== undefined) sole.intensity = o.sole;
   if (o.cielo !== undefined) scena.environmentIntensity = o.cielo;
