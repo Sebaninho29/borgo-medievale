@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
 
 const VELOCITA = 3.2, CORSA = 6.5, GRAVITA = -20, RAGGIO = 0.32;
+// salita del gradino: a terra e fermato, il giocatore sale su una pedata alta al piu' GRADINO (le scale delle mura hanno
+// alzate di 0,296 m) se subito davanti al piede (a RAGGIO + DAVANTI) c'e' una superficie orizzontale a quella quota
+const GRADINO = 0.30, DAVANTI = 0.05;
 
 export class Giocatore {
   constructor(camera, elemento, altezza, partenza) {
@@ -76,13 +79,14 @@ export class Giocatore {
   }
 }
 
-// Un passo di fisica della capsula (gravita', spostamento orizzontale 'mossa' in m/s, spinta fuori dai triangoli).
-// stato = { pos (occhi), vel, aTerra, segmento }: lo usano il giocatore e il controllo delle trappole (trappole.js).
+// Un passo di fisica della capsula (gravita', spostamento orizzontale 'mossa' in m/s, spinta fuori dai triangoli,
+// salita del gradino). stato = { pos (occhi), vel, aTerra, segmento }: lo usano il giocatore e il controllo delle
+// trappole (trappole.js).
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _box = new THREE.Box3(), _seg = new THREE.Line3();
-export function passoCapsula(stato, mossa, dt, collisori) {
-  stato.vel.y += stato.aTerra ? 0 : dt * GRAVITA;
-  stato.pos.addScaledVector(stato.vel, dt);
-  stato.pos.addScaledVector(mossa, dt);
+const _p0 = new THREE.Vector3(), _prova = { pos: new THREE.Vector3(), segmento: null }, _ray = new THREE.Ray();
+
+// spinta che porta la capsula di 'stato' fuori dai triangoli dei collisori (restituita in _v, non applicata)
+function spinta(stato, collisori) {
   _seg.copy(stato.segmento); _seg.start.add(stato.pos); _seg.end.add(stato.pos);
   _box.makeEmpty(); _box.expandByPoint(_seg.start); _box.expandByPoint(_seg.end);
   _box.min.addScalar(-RAGGIO); _box.max.addScalar(RAGGIO);
@@ -99,11 +103,47 @@ export function passoCapsula(stato, mossa, dt, collisori) {
       },
     });
   }
-  const delta = _v.subVectors(_seg.start, stato.pos);
+  return _v.subVectors(_seg.start, stato.pos);
+}
+
+export function passoCapsula(stato, mossa, dt, collisori) {
+  const eraATerra = stato.aTerra; _p0.copy(stato.pos);
+  stato.vel.y += stato.aTerra ? 0 : dt * GRAVITA;
+  stato.pos.addScaledVector(stato.vel, dt);
+  stato.pos.addScaledVector(mossa, dt);
+  const delta = spinta(stato, collisori);
   stato.aTerra = delta.y > Math.abs(dt * stato.vel.y * 0.25);
   const off = Math.max(0, delta.length() - 1e-5); delta.normalize().multiplyScalar(off);
   stato.pos.add(delta);
   if (!stato.aTerra) { delta.normalize(); stato.vel.addScaledVector(delta, -delta.dot(stato.vel)); }
   else stato.vel.set(0, 0, 0);
+  // salita del gradino: solo se il passo e' andato avanti meno di meta' del voluto e se sotto i piedi c'e' davvero un
+  // appoggio (abbassata di 3 cm, la capsula viene rispinta in su): premuta contro una parete, aTerra puo' risultare
+  // vero anche sospesa, e si salirebbe a scalini su qualsiasi cosa
+  const mx = mossa.x * dt, mz = mossa.z * dt, voluto = Math.hypot(mx, mz);
+  if (!eraATerra || voluto < 1e-6) return;
+  if (((stato.pos.x - _p0.x) * mx + (stato.pos.z - _p0.z) * mz) / voluto > voluto * 0.5) return;
+  _prova.segmento = stato.segmento;
+  _prova.pos.set(_p0.x, _p0.y - 0.03, _p0.z);
+  if (spinta(_prova, collisori).y < 0.02) return;
+  // pedata davanti al piede: raggio verticale verso il basso da GRADINO + 5 cm sopra i piedi; deve trovare una faccia
+  // rivolta in su fra 2 cm e GRADINO sopra i piedi (dentro una cassa o una panca il raggio arriva a terra: niente pedata)
+  const piedi = _p0.y + stato.segmento.end.y - RAGGIO, k = (RAGGIO + DAVANTI) / voluto;
+  _ray.origin.set(_p0.x + mx * k, piedi + GRADINO + 0.05, _p0.z + mz * k); _ray.direction.set(0, -1, 0);
+  let primo = null;
+  for (const geo of collisori) {
+    if (!geo.boundingBox.containsPoint(_ray.origin) && !_ray.intersectsBox(geo.boundingBox)) continue;
+    const hit = geo.boundsTree.raycastFirst(_ray, THREE.DoubleSide, 0, GRADINO + 0.05);
+    if (hit && (!primo || hit.distance < primo.distance)) primo = hit;
+  }
+  if (!primo || primo.face.normal.y < 0.7) return;
+  const alzata = _ray.origin.y - primo.distance - piedi;
+  if (alzata < 0.02 || alzata > GRADINO + 0.005) return;
+  // alzati fin sopra la pedata e fai il passo intero: se si avanza quasi tutto, la si sale (poi ci si posa col peso)
+  _prova.pos.set(_p0.x + mx, _p0.y + alzata + 0.01, _p0.z + mz);
+  const d = spinta(_prova, collisori);
+  if (((_prova.pos.x + d.x - _p0.x) * mx + (_prova.pos.z + d.z - _p0.z) * mz) / voluto > voluto * 0.8 && d.y > -0.01) {
+    stato.pos.copy(_prova.pos).add(d); stato.vel.set(0, 0, 0); stato.aTerra = false;
+  }
 }
-export const FISICA = { VELOCITA, CORSA, RAGGIO };
+export const FISICA = { VELOCITA, CORSA, RAGGIO, GRADINO };

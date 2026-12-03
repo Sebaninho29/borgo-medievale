@@ -1,0 +1,60 @@
+// A cosa serve: trova nel browser le toppe di terra scoperta in mezzo al selciato (macchie che il generatore doveva lastricare).
+// Si lancia con lo strumento Playwright "run code" (parametro filename: web/strumenti/toppe_scoperte.js) con
+// l'anteprima servita su http://localhost:4173 (vite preview della build).
+// Cella 0,25 m: suolo in cima = il terreno piu' alto (selciato/lastricato = pavimentato; terra_erbosa/terra = terra).
+// Coperto = sotto un tetto/solaio (facce rivolte in su di mesh non di suolo, sopra 1,5 m).
+// Toppa = gruppo di celle di terra, area 0,3-40 m2, con almeno il 50% del bordo pavimentato e coperta al massimo per meta'.
+async (page) => {
+  await page.goto('http://localhost:4173/?bench&q=medio');
+  await page.waitForFunction(() => window.__tutto, null, { timeout: 300000 });
+  return await page.evaluate(() => {
+    const RAGGIO = 120, P = 0.25, key = (i, j) => i * 100003 + j;
+    const PAV = /^(selciato_web|lastricato_web)$/, TER = /^(terra_web|terra_erbosa_web)$/, SUOLO = /^(selciato_web|lastricato_web|terra_web|terra_erbosa_web|prato_web|terra_fossato_web)$/;
+    const top = new Map(), cop = new Set();
+    const tris = (o, f, nmin) => { const g = o.geometry, Po = g.attributes.position, I = g.index; const n = I ? I.count : Po.count;
+      o.updateMatrixWorld(); const e = o.matrixWorld.elements;
+      const v = (k) => { const a = I ? I.getX(k) : k; const x = Po.getX(a), y = Po.getY(a), z = Po.getZ(a);
+        return [e[0]*x+e[4]*y+e[8]*z+e[12], e[1]*x+e[5]*y+e[9]*z+e[13], e[2]*x+e[6]*y+e[10]*z+e[14]]; };
+      for (let t = 0; t < n; t += 3) { const A = v(t), B = v(t+1), C = v(t+2);
+        const ux = B[0]-A[0], uy = B[1]-A[1], uz = B[2]-A[2], wx = C[0]-A[0], wy = C[1]-A[1], wz = C[2]-A[2];
+        const nx = uy*wz - uz*wy, ny = uz*wx - ux*wz, nz = ux*wy - uy*wx;
+        if (Math.abs(ny) < nmin * Math.hypot(nx, ny, nz)) continue; f(A, B, C); } };
+    const raster = (A, B, C, cb) => { const x0 = Math.min(A[0],B[0],C[0]), x1 = Math.max(A[0],B[0],C[0]), z0 = Math.min(A[2],B[2],C[2]), z1 = Math.max(A[2],B[2],C[2]);
+      if (x1 < -RAGGIO || x0 > RAGGIO || z1 < -RAGGIO || z0 > RAGGIO) return;
+      const d = (B[0]-A[0])*(C[2]-A[2]) - (B[2]-A[2])*(C[0]-A[0]); if (Math.abs(d) < 1e-9) return;
+      for (let i = Math.ceil(x0/P - 0.5); (i+0.5)*P <= x1; i++) for (let j = Math.ceil(z0/P - 0.5); (j+0.5)*P <= z1; j++) { const x = (i+0.5)*P, z = (j+0.5)*P;
+        if (x*x + z*z > RAGGIO*RAGGIO) continue;
+        const u = ((B[0]-x)*(C[2]-z) - (B[2]-z)*(C[0]-x)) / d, w = ((C[0]-x)*(A[2]-z) - (C[2]-z)*(A[0]-x)) / d, s = 1 - u - w;
+        if (u > -1e-7 && w > -1e-7 && s > -1e-7) cb(i, j, u*A[1] + w*B[1] + s*C[1]); } };
+    window.__scena.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || !o.visible) return;
+      const nome = o.material && o.material.name;
+      if (SUOLO.test(nome)) tris(o, (A, B, C) => { if (Math.max(A[1], B[1], C[1]) > 0.3) return;
+        raster(A, B, C, (i, j, y) => { const k = key(i, j), t = top.get(k); if (!t || y > t.y + 1e-4) top.set(k, { y, n: nome }); }); }, 0.99);
+      else tris(o, (A, B, C) => { if (Math.min(A[1], B[1], C[1]) < 1.5) return; raster(A, B, C, (i, j) => cop.add(key(i, j))); }, 0.3);
+    });
+    const kij = (k) => { const i = Math.round(k / 100003); return [i, k - i * 100003]; };
+    const vis = new Set(), out = [];
+    for (const [k, t] of top) {
+      if (vis.has(k) || !TER.test(t.n)) continue;
+      vis.add(k); const q = [k], el = []; let troppo = false;
+      while (q.length) { const kk = q.pop(); el.push(kk); if (el.length > 40 / (P*P)) { troppo = true; }
+        const [i, j] = kij(kk);
+        for (const [a, b] of [[1,0],[-1,0],[0,1],[0,-1]]) { const k2 = key(i+a, j+b), t2 = top.get(k2);
+          if (t2 && TER.test(t2.n) && !vis.has(k2)) { vis.add(k2); q.push(k2); } } }
+      if (troppo) continue;
+      const area = el.length * P * P; if (area < 0.3) continue;
+      const S = new Set(el), bordo = new Set();
+      for (const kk of el) { const [i, j] = kij(kk); for (const [a, b] of [[1,0],[-1,0],[0,1],[0,-1]]) { const k2 = key(i+a, j+b); if (!S.has(k2)) bordo.add(k2); } }
+      let pav = 0; for (const b of bordo) { const t2 = top.get(b); if (t2 && PAV.test(t2.n)) pav++; }
+      const coperte = el.filter((kk) => cop.has(kk)).length / el.length;
+      if (pav < 0.5 * bordo.size || coperte > 0.5) continue;
+      const xs = el.map((kk) => (kij(kk)[0] + 0.5) * P), zs = el.map((kk) => (kij(kk)[1] + 0.5) * P);
+      const cx = xs.reduce((a, b) => a + b) / xs.length, cz = zs.reduce((a, b) => a + b) / zs.length;
+      const tipi = {}; for (const kk of el) { const n = top.get(kk).n; tipi[n] = (tipi[n] || 0) + 1; }
+      out.push({ area: +area.toFixed(2), blender: [+cx.toFixed(1), +(-cz).toFixed(1)], bordoPav: +(pav / bordo.size).toFixed(2), coperte: +coperte.toFixed(2), tipi });
+    }
+    out.sort((a, b) => b.area - a.area);
+    return { toppe: out.length, area: +out.reduce((s, t) => s + t.area, 0).toFixed(2), lista: out };
+  });
+}

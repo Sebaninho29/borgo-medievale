@@ -1,7 +1,7 @@
 // Comprime le zone esportate da Blender (web/_esportazione/citta) in web/public/citta:
 // geometria meshopt, texture WebP condivise fra le zone (stesso nome = stesso file) e copia a 512 px
 // per i telefoni e il preset basso. Uso: npm run citta
-import { NodeIO } from '@gltf-transform/core';
+import { NodeIO, PropertyType } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { dedup, prune, meshopt, textureCompress } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
@@ -22,7 +22,11 @@ fs.rmSync(path.join(DEST, 'tex'), { recursive: true, force: true });
 for (const z of dati.zone) {
   const doc = await io.read(path.join(SORGENTE, z.nome, z.file));
   await doc.transform(
-    dedup(), prune(),
+    // materiali: si fondono solo i doppioni con lo stesso nome. Il lastricato di passaggi e cortili e' una copia del
+    // selciato con altro nome (esporta_borgo.py, materiale_lastricato) e citta.js gli da' una profondita' diversa:
+    // fuso col selciato ne prendeva lo spostamento
+    dedup({ propertyTypes: [PropertyType.ACCESSOR, PropertyType.MESH, PropertyType.TEXTURE, PropertyType.SKIN] }),
+    dedup({ propertyTypes: [PropertyType.MATERIAL], keepUniqueNames: true }), prune(),
     textureCompress({ encoder: sharp, targetFormat: 'webp', quality: QUALITA_WEBP }),
     // posizioni a 16 bit, relative a ogni mesh (riquadri di 25 m: errore sotto il millimetro)
     meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePosition: 16, quantizationVolume: 'mesh' }),

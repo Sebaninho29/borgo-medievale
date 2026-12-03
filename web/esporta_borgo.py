@@ -28,6 +28,11 @@ CAMPIONI_AO  = 64
 DISTANZA_AO  = 4.0          # m: raggio dell'occlusione
 CELLA        = (2.6, 2.8)   # modulo di facciata delle finestre dipinte (larghezza, altezza)
 LATO_RIQUADRO = 25.0        # m: le zone si dividono in riquadri (precisione della quantizzazione, culling, ombre)
+FONDO_QUOTA = 0.01          # m: facce rivolte in basso sotto questa quota, chiuse fra pareti: fondi appoggiati a terra (si tolgono)
+FONDO_MAT = ('prato', 'terra', 'selciato', 'lastricato')   # ...solo di questi materiali (aiuole, prati, lastre); i fondi
+                            # degli edifici restano girati in su: sul web fanno da pavimento (in Cycles si vede il retro)
+CAMPAGNA_VICINA = 400.0     # m: il prato con tutti i vertici entro questa distanza dalla fontana va a riquadri anche lui
+                            # (la campagna lontana, fino a 2,5 km, quantizzata in un pezzo solo ha ~8 cm di precisione)
 SEMPLIFICA_INTERNI = False  # True = case interne con finestre dipinte (meno triangoli, brutte da vicino)
 LATO_TEX_SUOLO = 2048       # suolo vicino al giocatore: texture piu' fini
 SUOLO = {'selciato', 'terra', 'terra_erbosa'}   # 2k: strade e cortili; fossato e campagna restano a 1k
@@ -42,6 +47,13 @@ EMISSIONE_BRACE = 2.0       # la brace (30 in Cycles) sul web diventava una macc
 CUOCI = ('foglie', 'fieno')  # materiali procedurali senza immagine (rilievo Voronoi o rumore): colore e normale cotti
 LATO_CUOCI = 1024            # in immagini da 1 m di lato che si ripetono senza giunte
 SCURO_CAVITA, CHIARO_CIUFFI = 0.72, 1.15   # colore cotto: fattore sul colore di base nelle cavita' e sui ciuffi
+MACCHIE = ('terracotta', 'juta')   # tinta unita con macchie di sporco e variazione di tono (rumore): colore cotto
+LATO_MACCHIE = 512                 # in immagini da 1 m di lato che si ripetono senza giunte (macchie morbide)
+SCALA_MACCHIE = (6.0, 1.5)         # rumore delle macchie e del tono, per metro: in Blender il rumore e' in
+                                   # coordinate di oggetto a scala 0,35 (chiazze di metri); sul web le macchie
+                                   # devono stare sul singolo vaso o sacco
+SPORCO_MACCHIE = {'terracotta': 0.35}   # sporco massimo cotto (in Blender 0,22): sui vasi piccoli non si vedeva
+LATO_NOR_MACCHIE = 512             # normale del tessuto dei sacchi: basta 512 px (a 1k pesava quasi tutto il punto)
 # il selciato delle strade ha sul web uno spostamento di profondita' forte (citta.js) per vincere sul suolo:
 # gli altri oggetti con lo stesso materiale (lastricato dei passaggi e dei cortili) usano una copia senza
 LASTRICATO_SPOSTATO = ('Selciato',)
@@ -296,6 +308,68 @@ def cuoci_procedurale(m):
           [i.name for i in immagini.values()])
     return immagini['EMIT'], immagini['NORMAL']
 
+def cuoci_macchie(m):
+    """Colore di un materiale a tinta unita di pbr() (vasi, sacchi), cotto con Cycles in un'immagine LATO_MACCHIE px
+    che copre 1 m di UV e si ripete senza giunte (toro in 4D, come cuoci_procedurale): il colore di base con la
+    variazione di tono (+-var del materiale) e le macchie di sporco (stesso colore e stesso intervallo del rumore del
+    materiale), a scala SCALA_MACCHIE. La scena non cambia: tutto avviene in una scena temporanea che poi si cancella."""
+    nodi = m.node_tree.nodes; L0 = m.node_tree.links
+    rgb = next(n for n in nodi if n.type == 'RGB').outputs[0].default_value[:3]
+    no = next(n for n in nodi if n.type == 'TEX_NOISE' and _collegato_da(n.inputs['Vector'], 'TEX_COORD'))
+    mr0 = next(l.to_node for l in L0 if l.from_node == no and l.to_node.type == 'MAP_RANGE')
+    mix0 = next(l.to_node for l in L0 if l.from_node == mr0 and l.to_node.type == 'MIX')
+    sporco = next(x for x in mix0.inputs if x.name == 'B' and x.type == 'RGBA').default_value[:3]
+    intervallo = [mr0.inputs[k].default_value for k in ('From Min', 'From Max', 'To Min', 'To Max')]
+    intervallo[3] = SPORCO_MACCHIE.get(m.name, intervallo[3])
+    hs = next(n for n in nodi if n.type == 'HUE_SAT' and n.inputs['Value'].is_linked)   # variazione()
+    var = hs.inputs['Value'].links[0].from_node.inputs['To Max'].default_value - 1.0
+    sc = bpy.data.scenes.new("_cuoci_" + m.name); sc.render.engine = 'CYCLES'; sc.cycles.samples = 4
+    sc.render.bake.margin = 0
+    me = bpy.data.meshes.new("_cuoci"); me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+    uv = me.uv_layers.new(); [setattr(uv.data[i], 'uv', c) for i, c in enumerate(((0, 0), (1, 0), (1, 1), (0, 1)))]
+    ob = bpy.data.objects.new("_cuoci", me); sc.collection.objects.link(ob)
+    w = bpy.data.materials.new("_cuoci_" + m.name); w.use_nodes = True; nt = w.node_tree; L = nt.links
+    out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL')
+    tc = nt.nodes.new('ShaderNodeTexCoord'); se = nt.nodes.new('ShaderNodeSeparateXYZ'); L.new(tc.outputs['UV'], se.inputs[0])
+    r = 1.0 / (2 * math.pi)                                     # 2pi r = 1 m: si ripete ogni metro
+    def trig(op, s_):
+        a = nt.nodes.new('ShaderNodeMath'); a.operation = 'MULTIPLY'; L.new(s_, a.inputs[0]); a.inputs[1].default_value = 2 * math.pi
+        t = nt.nodes.new('ShaderNodeMath'); t.operation = op; L.new(a.outputs[0], t.inputs[0])
+        k = nt.nodes.new('ShaderNodeMath'); k.operation = 'MULTIPLY'; L.new(t.outputs[0], k.inputs[0]); k.inputs[1].default_value = r
+        return k.outputs[0]
+    cx = nt.nodes.new('ShaderNodeCombineXYZ')
+    L.new(trig('COSINE', se.outputs['X']), cx.inputs['X']); L.new(trig('SINE', se.outputs['X']), cx.inputs['Y'])
+    L.new(trig('COSINE', se.outputs['Y']), cx.inputs['Z']); w4 = trig('SINE', se.outputs['Y'])
+    def rumore(scala):
+        n = nt.nodes.new('ShaderNodeTexNoise'); n.noise_dimensions = '4D'
+        n.inputs['Scale'].default_value = scala; n.inputs['Detail'].default_value = no.inputs['Detail'].default_value
+        L.new(cx.outputs[0], n.inputs['Vector']); L.new(w4, n.inputs['W'])
+        return n.outputs['Fac']
+    def intervallo_(v, a, b_, c, d):
+        n = nt.nodes.new('ShaderNodeMapRange'); n.clamp = True
+        for k, x in zip(('From Min', 'From Max', 'To Min', 'To Max'), (a, b_, c, d)):
+            n.inputs[k].default_value = x
+        L.new(v, n.inputs['Value']); return n.outputs[0]
+    tono = nt.nodes.new('ShaderNodeVectorMath'); tono.operation = 'SCALE'; tono.inputs[0].default_value = rgb
+    L.new(intervallo_(rumore(SCALA_MACCHIE[1]), 0.3, 0.7, 1 - var, 1 + var), tono.inputs['Scale'])
+    mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'
+    L.new(intervallo_(rumore(SCALA_MACCHIE[0]), *intervallo), mx.inputs['Factor'])
+    L.new(tono.outputs[0], mx.inputs['A']); mx.inputs['B'].default_value = (*sporco, 1.0)
+    em = nt.nodes.new('ShaderNodeEmission'); L.new(mx.outputs['Result'], em.inputs['Color'])
+    L.new(em.outputs[0], out.inputs['Surface']); me.materials.append(w)
+    nome = m.name + "_cotto_col"
+    img = bpy.data.images.new(nome, LATO_MACCHIE, LATO_MACCHIE, alpha=False)
+    ti = nt.nodes.new('ShaderNodeTexImage'); ti.image = img; nt.nodes.active = ti
+    with bpy.context.temp_override(scene=sc, view_layer=sc.view_layers[0], active_object=ob, object=ob,
+                                   selected_objects=[ob], selected_editable_objects=[ob]):
+        ob.select_set(True, view_layer=sc.view_layers[0]); sc.view_layers[0].objects.active = ob
+        bpy.ops.object.bake(type='EMIT', use_clear=True, margin=0)
+    img = salva(img, nome, 'JPEG')
+    bpy.data.objects.remove(ob); bpy.data.meshes.remove(me); bpy.data.materials.remove(w); bpy.data.scenes.remove(sc)
+    print("Cotto", m.name, f"(macchie: colore {tuple(round(v, 2) for v in rgb)}, tono +-{var:.2f}, sporco "
+          f"{tuple(round(v, 2) for v in sporco)} fino a {intervallo[3]:.2f}):", img.name)
+    return img
+
 _MAT_LASTRICATO = {}
 def materiale_lastricato(w):
     """Copia del materiale web del selciato per il lastricato di passaggi e cortili: stesse immagini, altro nome
@@ -325,6 +399,8 @@ def materiale_web(m):
         col, nor = cuoci_procedurale(m)
         _immagine_su(nt, b, col, (1.0, 1.0))
         _immagine_su(nt, b, nor, (1.0, 1.0), 'Normal').inputs['Strength'].default_value = 1.0
+    elif m.name in MACCHIE:   # tinta unita con macchie e variazione di tono: colore cotto, ripetuto ogni metro
+        _immagine_su(nt, b, cuoci_macchie(m), (1.0, 1.0))
     elif m.name == 'paglia' and d['diff'] is not None:
         _immagine_su(nt, b, tetto_leggibile(immagine_web(d['diff'], d['tinta'], d['sat'], lato=lato), 'paglia_corsi',
                                             corsi=CORSI_PAGLIA, luce=1.7), (d['scala'], d['scala']))
@@ -337,9 +413,10 @@ def materiale_web(m):
         _immagine_su(nt, b, immagine_righe(*d['righe']), (1.0 / (2 * d['passo_righe']), 1.0))
     else:
         b.inputs['Base Color'].default_value = (*(d['colore'] or (0.5, 0.5, 0.5)), 1.0)
-    if d['diff'] is not None and d['nor'] is not None:
+    if (d['diff'] is not None or m.name in MACCHIE) and d['nor'] is not None:   # (la trama del sacco di juta)
         # le normali del suolo restano a 1k: a 2k pesavano 1,7 MB l'una e il dettaglio si vede nel colore
-        nm = _immagine_su(nt, b, immagine_web(d['nor'], dati=True, lato=min(lato, LATO_TEX)), (d['scala'], d['scala']), 'Normal')
+        lato_n = LATO_NOR_MACCHIE if m.name in MACCHIE else min(lato, LATO_TEX)
+        nm = _immagine_su(nt, b, immagine_web(d['nor'], dati=True, lato=lato_n), (d['scala'], d['scala']), 'Normal')
         nm.inputs['Strength'].default_value = d['forza_nor']
     if d['emissione']:
         b.inputs['Emission Color'].default_value = (*d['emissione'][0], 1.0)
@@ -870,8 +947,15 @@ def dividi_in_riquadri(ob, lato, sc):
     prato = np.array(['prato' in n for n in nomi], bool)[mi]
     kx, ky = _chiavi(me, lato)
     pezzi = []
-    if prato.any():
-        pezzi.append(_estrai(me, prato, ob.name + "_campagna"))
+    co = np.empty(len(me.vertices) * 3); me.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
+    ls = np.empty(len(me.polygons), np.int64); me.polygons.foreach_get('loop_start', ls)
+    lv = np.empty(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', lv)
+    vicina = prato & (np.maximum.reduceat(np.hypot(co[lv, 0], co[lv, 1]), ls) <= CAMPAGNA_VICINA) if len(ls) else prato
+    if (prato & ~vicina).any():
+        pezzi.append(_estrai(me, prato & ~vicina, ob.name + "_campagna"))
+    for r in np.unique(ky[vicina]):   # prato vicino: riquadri col nome 'campagna' (citta.js: quadrante 'c')
+        for c in np.unique(kx[vicina & (ky == r)]):
+            pezzi.append(_estrai(me, vicina & (ky == r) & (kx == c), "%s_campagna_%d_%d" % (ob.name, c, r)))
     for r in np.unique(ky[~prato]):
         riga = _estrai(me, (~prato) & (ky == r), ob.name + "_riga")
         kxr, _ = _chiavi(riga, lato)
@@ -989,19 +1073,53 @@ def main():
     sc.world.light_settings.distance = DISTANZA_AO
     # terreno: facce girate verso l'alto (alcuni nastri erano rivolti in basso: in Cycles non si vede);
     # durante la cottura gli strati di suolo scendono tutti di 6 cm, cosi' la base dei muri (z = 0) non
-    # resta sotto il selciato (z = 0,02) e l'ordine fra gli strati non cambia
-    giu = {}
+    # resta sotto il selciato (z = 0,02) e l'ordine fra gli strati non cambia.
+    # I fondi dei solidi di terreno appoggiati a terra (prati e aiuole rialzati, lastre: gruppi di facce rivolte in
+    # basso sotto FONDO_QUOTA, con un materiale FONDO_MAT, senza bordi liberi e circondati solo da pareti) non si
+    # vedono: si tolgono. Girati verso l'alto diventavano superfici di terreno a quota 0 sotto il prato e le aiuole
+    # (sul web sovrapposizioni e toppe).
+    giu = {}; fondi = {}; girate = {}
     for z, ob in zone.items():
         me = ob.data; bm = bmesh.new(); bm.from_mesh(me); bm.normal_update()
-        for f in bm.faces:
-            if f.normal.z < -0.9 and f.calc_center_median().z < 0.15:
-                f.normal_flip()
+        mats = [m.name.split('.')[0] if m else '' for m in me.materials]
+        di_terreno = lambda f: f.material_index < len(mats) and mats[f.material_index].removesuffix('_web') in FONDO_MAT
+        basse = {f for f in bm.faces if f.normal.z < -0.9 and f.calc_center_median().z < 0.15}
+        via = []; visti = set()
+        for f0 in basse:
+            if f0 in visti:
+                continue
+            gruppo = [f0]; visti.add(f0); chiuso = True; k = 0
+            while k < len(gruppo):   # facce rivolte in basso collegate per i lati
+                f = gruppo[k]; k += 1
+                for e in f.edges:
+                    if len(e.link_faces) != 2:
+                        chiuso = False; continue
+                    for g in e.link_faces:
+                        if g is f:
+                            continue
+                        if g in basse:
+                            if g not in visti:
+                                visti.add(g); gruppo.append(g)
+                        elif abs(g.normal.z) > 0.5:   # accanto c'e' una superficie, non una parete
+                            chiuso = False
+            if chiuso and max(v.co.z for f in gruppo for v in f.verts) < FONDO_QUOTA and all(di_terreno(f) for f in gruppo):
+                via += gruppo
+                for f in gruppo:
+                    fondi[mats[f.material_index]] = fondi.get(mats[f.material_index], 0) + 1
+            else:
+                for f in gruppo:
+                    f.normal_flip(); n_ = mats[f.material_index] if f.material_index < len(mats) else '?'
+                    girate[n_] = girate.get(n_, 0) + 1
+        if via:
+            bmesh.ops.delete(bm, geom=via, context='FACES_ONLY')
         bm.normal_update()
         idx = {v.index for f in bm.faces if f.normal.z > 0.9 and f.calc_center_median().z < 0.06 for v in f.verts}
         bm.to_mesh(me); bm.free()
         giu[z] = sorted(idx)
         for i in giu[z]:
             me.vertices[i].co.z -= 0.06
+    print("Fondi a terra tolti (facce per materiale):", dict(sorted(fondi.items())))
+    print("Facce basse rivolte in basso girate in su (per materiale):", dict(sorted(girate.items(), key=lambda t: -t[1])))
     for z, ob in zone.items():
         t1 = time.time()
         attr = ob.data.color_attributes.new("AO", 'FLOAT_COLOR', 'CORNER')   # float: resta lineare (byte = sRGB)

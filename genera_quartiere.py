@@ -43,6 +43,7 @@ RISOLUZIONE   = (1920, 1080)
 SMUSSO        = True          # bordi leggermente arrotondati
 CONTROLLA_APERTURE = True     # toglie finestre e porte oltre lo spigolo o contro un'altra casa
 PERCORSI      = True          # controllo di percorribilita': da ogni punto calpestabile si arriva alla piazza
+SOVRAPPOSIZIONI = True        # nessuna superficie di terreno con un'altra sotto: si taglia quella sotto e si ricontrolla
 PERCORSI_CORREGGI = True      # apre i passaggi chiusi accorciando o togliendo case, rimesse e orti dell'interno
 LARGHEZZA_VICOLI = 2.5        # larghezza minima (m) dei vicoli percorribili
 # Eccezioni al controllo dei percorsi (decise il 02/12/2026), ognuna con il suo motivo: il controllo le stampa a
@@ -2203,10 +2204,31 @@ P_Z_FASCIA = 0.004                    # quota del lastricato dei passaggi: sopra
                                       # (0,008) e lastricati (0,015), cosi' non copre la terra battuta vicino alle mura
 P_ERBA = (0.25, 60.0, 0.5)            # macchie d'erba da lastricare: area minima e massima (m2), quota minima del bordo
                                       # lastricato (le macchie piu' grandi o circondate da case sono prati voluti)
+P_ERBA_APERTO = (0.3, 0.5)           # ultimo passaggio, macchie anche sotto le gronde: almeno questa parte del bordo
+                                      # fuori dai muri e al piu' questa parte della macchia sotto un tetto (gli interni
+                                      # delle case sono tutti coperti, le aiuole degli orti hanno il bordo murato)
+P_ERBA_GRONDA = 1.0                   # ...e le macchie a cielo aperto col bordo libero (non muro ne' tetto) lastricato:
+                                      # il lastricato entra fino a tanto sotto la gronda (m)
 P_UNIONE = 0.05                       # griglia con cui i pezzi del lastricato dei passaggi diventano una superficie unica (m)
 P_UNIONE_TOLL = 0.02                  # semplificazione dei contorni della superficie unica (m)
 P_COPRE = 0.15                        # facce orizzontali fra P_Z_FASCIA e questa quota: suolo gia' coperto, non si lastrica (m)
+P_TERRENO = ('selciato', 'terra', 'prato')   # materiali delle superfici di terreno (il suolo erboso di base escluso)
+P_TERRENO_QUOTA = (-0.05, 0.15)       # superfici di terreno: facce orizzontali rivolte in su fra queste quote (m)
+P_TERRENO_TOLL = 1e-4                 # pari quota entro tanto: resta la faccia dell'oggetto venuto dopo (m)
+P_TERRENO_RIQUADRO = 5.0              # riquadri della ricerca delle facce sovrapposte (m)
+P_TERRENO_GRANDE = 1000.0             # facce piu' grandi (campagna): cercate coi vertici delle altre (m2)
+P_TERRENO_SCHEGGIA = (1e-6, 1e-4)     # pezzi tagliati sotto quest'area (m2) o piu' sottili (m): scartati
+P_CAMPAGNA_VICINA = 100.0             # anello della campagna oltre il fossato con facce piccole (strade, quantizzazione web) (m)
 P_SOTTO = 0.10                        # ...ma il lastricato entra di tanto sotto il loro bordo, per non lasciare fessure (m)
+P_CREPA = 0.10                        # crepe di suolo scoperto fra il lastricato unito e le altre superfici (lastricati dei
+                                      # cortili, selciato, prato): chiusura di questo raggio sulla griglia da P_UNIONE, si
+                                      # chiudono quelle larghe fino a circa il doppio (20 cm); sul web erano righe di terra (m)
+P_MACCHIA_APERTA = 10.0               # ultimo passaggio sulle macchie: suolo scoperto a cielo aperto fino a quest'area (m2),
+                                      # contando come gia' coperti prato, orti e lastricati (non come erba), si lastrica
+P_MURI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'legno_travi', 'mattoni',
+          'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_cornici')   # materiali dei muri, per le strisce d'erba al loro piede
+P_MURI_QUOTA = 0.3                    # quota a cui si tagliano i muri per trovarne il piede (m)
+P_MURI_SOTTO = 0.15                   # il lastricato delle strisce al piede dei muri entra di tanto sotto il muro (m)
 P_COLORI = dict(                      # colori della mappa dei percorsi (nessun verde: non e' erba)
     fondo=(0.80, 0.78, 0.72), fuori=(0.60, 0.60, 0.58), chiuso=(0.69, 0.69, 0.69), stretto=(0.86, 0.80, 0.93),
     rete=(0.98, 0.98, 0.97), strada=(0.99, 0.90, 0.55), costruzioni=(0.25, 0.22, 0.2), interno=(0.50, 0.33, 0.22),
@@ -2972,28 +2994,104 @@ class Percorsi:
                 pav[_campiona(G, V, lv, ls, lt, np.arange(len(ls)))] = True
         return pav
 
-    def macchie_erba(self, pav=None):
+    def _superfici(self, G, terra=False):
+        """Celle della griglia G (col centro dentro) di suolo gia' coperto da facce orizzontali fra P_Z_FASCIA e
+        P_COPRE: prato e vialetti dei giardini, orti, selciato delle strade, strada di ronda, lastricati dei cortili e
+        i pezzi dei passaggi. Le stesse fonti di unifica_lastricato (che lo usa con i pezzi gia' tolti). I triangoli
+        degli oggetti della scena si leggono una volta sola (non cambiano fra le due chiamate); i bmesh dell'interno
+        si rileggono ogni volta. Con terra=True restituisce anche le celle coperte dal materiale 'terra' (suolo degli
+        orti, aiuole, terra battuta)."""
+        inn = self.inn; z0 = P_Z_FASCIA; coperto = np.zeros(G.nx * G.ny, bool); di_terra = np.zeros(G.nx * G.ny, bool)
+
+        def orizzontali(V, lv, ls, lt, mi, nomi):
+            ok = lt > 0; zl = V[lv, 2]
+            zmin = np.full(len(ls), np.inf); zmax = np.full(len(ls), -np.inf)
+            if ok.any():
+                zmin[ok] = np.minimum.reduceat(zl, ls[ok]); zmax[ok] = np.maximum.reduceat(zl, ls[ok])
+            sel = (zmin >= z0 - 0.0005) & (zmax <= P_COPRE) & (lt >= 3)
+            ter = np.array([n.split('.')[0] == 'terra' for n in nomi] or [False])
+            ter = ter[np.minimum(mi, len(ter) - 1)] if len(mi) else np.zeros(len(ls), bool)
+            tri = []; fl = []
+            for k in range(1, int(lt[sel].max()) - 1) if sel.any() else ():   # triangoli a ventaglio
+                q = np.nonzero(sel & (lt > k + 1))[0]
+                tri.append(np.stack([V[lv[ls[q]], :2], V[lv[ls[q] + k], :2], V[lv[ls[q] + k + 1], :2]], 1)); fl.append(ter[q])
+            if not tri:
+                return None
+            T3 = np.concatenate(tri); fl = np.concatenate(fl)
+            a2 = np.abs((T3[:, 1, 0] - T3[:, 0, 0]) * (T3[:, 2, 1] - T3[:, 0, 1]) - (T3[:, 1, 1] - T3[:, 0, 1]) * (T3[:, 2, 0] - T3[:, 0, 0]))
+            return T3[a2 > 1e-12], fl[a2 > 1e-12]
+
+        def da_oggetto(o):
+            mi = np.empty(len(o.data.polygons), np.int64); o.data.polygons.foreach_get('material_index', mi)
+            return orizzontali(*_dati_mesh(o.data, o.matrix_world), mi, [sl.material.name if sl.material else '' for sl in o.material_slots])
+
+        if getattr(self, '_tri_superfici', None) is None:
+            self._tri_superfici = [da_oggetto(o) for o in bpy.context.scene.objects
+                                   if o.type == 'MESH' and len(o.data.polygons) and o.name not in (inn.lastricato, 'Vicoli_terra')
+                                   and min((o.matrix_world @ Vector(c)).z for c in o.bound_box) < P_COPRE]
+        tri = self._tri_superfici + [orizzontali(*_dati_bm(b), np.array([f.material_index for f in b.faces], np.int64), MB)
+                                     for b in [inn.pav, inn.terra] + inn.blocchi if len(b.faces)]
+        for t in tri:
+            if t is not None and len(t[0]):
+                coperto[G.triangoli(t[0])] = True
+                if terra and t[1].any():
+                    di_terra[G.triangoli(t[0][t[1]])] = True
+        return (coperto, di_terra) if terra else coperto
+
+    def macchie_erba(self, pav=None, coperte=False):
         """Macchie di suolo erboso a cielo aperto quasi chiuse dal lastricato (area fra P_ERBA[0] e P_ERBA[1] m2,
-        bordo lastricato per almeno P_ERBA[2]): strisce e toppe fra lastricati vicini."""
+        bordo lastricato per almeno P_ERBA[2]): strisce e toppe fra lastricati vicini. Con 'coperte' anche le celle
+        sotto gronde e sporti: la quota di lastricato si conta sul bordo fuori dai muri, che deve essere almeno
+        P_ERBA_APERTO[0] del bordo, e la macchia puo' essere coperta per al piu' P_ERBA_APERTO[1] (cosi' restano
+        fuori gli interni delle case e le aiuole degli orti). Con coperte='gronda' le macchie a cielo aperto (anche
+        quelle che sotto le gronde si collegano agli interni) col bordo libero, ne' muro ne' tetto, lastricato:
+        si allargano fino a P_ERBA_GRONDA sotto la gronda. Con coperte='aperte' (ultimo passaggio) il suolo gia'
+        coperto da prato, orti, vialetti e lastricati (_superfici) non e' erba: le macchie di suolo scoperto a cielo
+        aperto fino a P_MACCHIA_APERTA m2 accanto ai giardini non si collegano piu' al prato. Il bordo lastricato si
+        conta sempre sul lastricato vero (i vialetti fra le aiuole degli orti, chiusi dalle aiuole, restano) e le
+        macchie che toccano il materiale 'terra' (suolo degli orti, terra battuta) restano: terra accanto a terra.
+        Come con 'gronda', le macchie lastricate si allargano fino a P_ERBA_GRONDA sotto la gronda."""
         G = self.G; pav = self._pavimentato() if pav is None else pav
-        terra = self.dentro & ~self.blocco & ~self.coperto & ~pav
+        terra = self.dentro & ~self.blocco & ~pav
+        if coperte == 'aperte':   # prato e orti non sono erba (non collegano), ma nel bordo non contano come lastricato
+            sup, di_terra = self._superfici(G, terra=True); terra &= ~sup
+        if coperte in ('gronda', 'aperte'):   # parte a cielo aperto; il bordo si conta dove non c'e' ne' muro ne' tetto
+            sotto = terra & self.coperto; terra = terra & ~self.coperto
+        elif not coperte:
+            terra &= ~self.coperto
         lab, _ = _componenti(terra, G); out = []
         for c in _per_componente(lab):
             area = len(c) * P_PASSO ** 2
-            if area < P_ERBA[0] or area > P_ERBA[1]:
+            if area < P_ERBA[0] or area > (P_MACCHIA_APERTA if coperte == 'aperte' else P_ERBA[1]):
                 continue
             j, i = np.divmod(c, G.nx)
             j0, j1, i0, i1 = max(0, j.min() - 1), min(G.ny, j.max() + 2), max(0, i.min() - 1), min(G.nx, i.max() + 2)
             m = np.zeros((j1 - j0, i1 - i0), bool); m[j - j0, i - i0] = True
             bj, bi = np.nonzero(_dilata(m, 1.0) & ~m); b = (bj + j0) * G.nx + bi + i0; b = b[self.dentro[b]]
+            if coperte == 'aperte' and di_terra[b].any():   # accanto alla terra di un orto o alla terra battuta:
+                continue                                         # terra vicino a terra, non e' una toppa
+            if coperte in ('gronda', 'aperte'):
+                n = len(b); b = b[~self.blocco[b] & ~self.coperto[b]]
+                if len(b) < P_ERBA_APERTO[0] * n:
+                    continue
+                if pav[b].mean() >= P_ERBA[2]:   # si allarga sotto la gronda vicina (finestra allargata del raggio)
+                    R = int(np.ceil(P_ERBA_GRONDA / P_PASSO)) + 1
+                    k0, k1, h0, h1 = max(0, j.min() - R), min(G.ny, j.max() + R + 1), max(0, i.min() - R), min(G.nx, i.max() + R + 1)
+                    m2 = np.zeros((k1 - k0, h1 - h0), bool); m2[j - k0, i - h0] = True
+                    gj, gi = np.nonzero(_dilata(m2, P_ERBA_GRONDA / P_PASSO)); g = (gj + k0) * G.nx + gi + h0
+                    c = np.union1d(c, g[sotto[g]]); area = len(c) * P_PASSO ** 2
+            elif coperte:
+                n = len(b); b = b[~self.blocco[b]]
+                if len(b) < P_ERBA_APERTO[0] * n or self.coperto[c].mean() > P_ERBA_APERTO[1]:
+                    continue
             if len(b) and pav[b].mean() >= P_ERBA[2]:
                 out.append(dict(celle=c, area=area, centro=(float(G.cx.ravel()[c].mean()), float(G.cy.ravel()[c].mean()))))
         return out
 
-    def lastrica_erba(self):
+    def lastrica_erba(self, coperte=False):
         """Lastrica le macchie d'erba chiuse fra i lastricati (macchie_erba), a righe di celle con un po' di
         sovrapposizione, alla quota del lastricato dei passaggi. Nessun numero casuale."""
-        G = self.G; macchie = self.macchie_erba(); e = 0.05
+        G = self.G; macchie = self.macchie_erba(coperte=coperte); e = 0.05
         for z in macchie:
             j, i = np.divmod(z['celle'], G.nx); o = np.lexsort((i, j)); j, i = j[o], i[o]
             rot = np.nonzero((np.diff(j) != 0) | (np.diff(i) != 1))[0]
@@ -3002,14 +3100,67 @@ class Percorsi:
                 y0 = G.y0 + j[a] * P_PASSO - e; y1 = y0 + P_PASSO + 2 * e
                 bm = self._bm_per((x0 + x1) / 2, (y0 + y1) / 2)
                 bm.faces.new([bm.verts.new((x, y, P_Z_FASCIA)) for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
-        print(f"Macchie d'erba fra i lastricati lastricate: {len(macchie)}, {sum(z['area'] for z in macchie):.1f} m2")
-        self.erba_lastricata = macchie
+        nota = {False: '', 'aperte': ' (a cielo aperto, prato e orti come coperti)'}.get(coperte, ' (anche sotto le gronde)')
+        print(f"Macchie d'erba fra i lastricati lastricate{nota}: {len(macchie)}, {sum(z['area'] for z in macchie):.1f} m2",
+              ("- " + ", ".join(f"{z['area']:.1f} m2 in ({z['centro'][0]:.1f}; {z['centro'][1]:.1f})" for z in macchie))
+              if 0 < len(macchie) <= (40 if coperte == 'aperte' else 5) else "")
+        self.erba_lastricata = getattr(self, 'erba_lastricata', []) + macchie
         return macchie
 
+    def _muri(self, G, quota=P_MURI_QUOTA):
+        """Celle della griglia G attraversate a 'quota' dalle facce con un materiale dei muri (P_MURI): oggetti della
+        scena (non il terreno) ed elementi dell'interno, che non sono ancora oggetti (tolti esclusi, ricostruiti nella
+        forma nuova)."""
+        muro = np.zeros(G.nx * G.ny, bool); passo = G.passo
+
+        def segna(V, lv, ls, lt, mi, nomi, sel=None):
+            ok = np.array([n in P_MURI for n in nomi] or [False])
+            q = ok[np.minimum(mi, len(ok) - 1)] if len(mi) else np.zeros(0, bool)
+            if sel is not None:
+                q &= sel
+            q = np.nonzero(q)[0]
+            if not len(q):
+                return
+            lt2 = lt[q]; ls2 = np.cumsum(np.r_[0, lt2[:-1]]); lv2 = np.concatenate([lv[a:a + b] for a, b in zip(ls[q], lt2)])
+            segs, _ = _sezioni(V, lv2, ls2, lt2, quote=(quota,))
+            if not len(segs):
+                return
+            d = np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]); n = np.ceil(d / (passo * 0.4)).astype(np.int64) + 1
+            rep = np.repeat(np.arange(len(segs)), n)
+            t = (np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)) / np.repeat(np.maximum(n - 1, 1), n)
+            c, _ = G.celle(segs[rep, 0] + (segs[rep, 2] - segs[rep, 0]) * t, segs[rep, 1] + (segs[rep, 3] - segs[rep, 1]) * t)
+            muro[c] = True
+
+        vl = bpy.context.view_layer.objects
+        for o in bpy.context.scene.objects:
+            if o.type != 'MESH' or o.name not in vl or o.hide_render or o.name.startswith(P_SUOLO) or not len(o.data.polygons):
+                continue
+            if min((o.matrix_world @ Vector(c)).z for c in o.bound_box) > quota:
+                continue
+            V, lv, ls, lt = _dati_mesh(o.data, o.matrix_world)
+            mi = np.empty(len(ls), np.int64); o.data.polygons.foreach_get('material_index', mi)
+            segna(V, lv, ls, lt, mi, [sl.material.name if sl.material else '' for sl in o.material_slots])
+        if self.inn is not None:
+            for b, bm in enumerate(self.inn.blocchi):
+                if not len(bm.faces):
+                    continue
+                V, lv, ls, lt = _dati_bm(bm); mi = np.array([f.material_index for f in bm.faces], np.int64)
+                fv = lv[ls]; tieni = np.ones(len(ls), bool)
+                for v in self.inn.voci:   # facce degli elementi tolti o ricostruiti: non ci sono piu'
+                    if v['blocco'] == b and (v['tolto'] or v['nuovo'] is not None):
+                        tieni &= ~((fv >= v['v0']) & (fv < v['v1']))
+                segna(V, lv, ls, lt, mi, MB, tieni)
+            for v in self.inn.voci:
+                if v['nuovo'] is not None and not v['tolto'] and len(v['nuovo'].faces):
+                    segna(*_dati_bm(v['nuovo']), np.array([f.material_index for f in v['nuovo'].faces], np.int64), MB)
+        return muro
+
     def chiudi_fessure(self, passo=0.1, r=0.5):
-        """Strisce d'erba sottili fra due lastricati (larghe meno di 2r, come il cuneo fra i lastricati di due lotti
-        vicini): chiusura morfologica del lastricato su una griglia da 'passo' m, contando lastricata una cella solo se
-        il suo centro e' coperto. Si lastrica cio' che la chiusura aggiunge. Nessun numero casuale."""
+        """Strisce d'erba sottili (larghe meno di 2r) fra due lastricati, come il cuneo fra i lastricati di due lotti
+        vicini, o fra un lastricato e un muro (P_MURI), al piede delle facciate: chiusura morfologica di lastricato e
+        muri su una griglia da 'passo' m, contando lastricata una cella solo se il suo centro e' coperto. Si lastrica
+        cio' che la chiusura aggiunge e tocca un lastricato (le fessure fra due muri senza lastricato restano), e
+        dentro i muri per P_MURI_SOTTO, cosi' non resta un filo d'erba al piede. Nessun numero casuale."""
         t = time.time(); G = _Griglia(passo=passo); N = G.nx * G.ny; sh = (G.ny, G.nx)
         facce = [_dati_mesh(o.data, o.matrix_world) for o in bpy.context.scene.objects
                  if o.type == 'MESH' and o.name.startswith(('Selciato', 'Lastricati', 'Strada_di_ronda')) and len(o.data.polygons)]
@@ -3025,8 +3176,16 @@ class Percorsi:
         a2 = np.abs((T3[:, 1, 0] - T3[:, 0, 0]) * (T3[:, 2, 1] - T3[:, 0, 1]) - (T3[:, 1, 1] - T3[:, 0, 1]) * (T3[:, 2, 0] - T3[:, 0, 0]))
         pav = np.zeros(N, bool); pav[G.triangoli(T3[a2 > 1e-9])] = True
         dentro = np.zeros(N, bool); dentro[G.poligono(MURA)] = True
-        chiuso = ~_dilata(~_dilata(pav.reshape(sh), r / passo), r / passo)
-        nuovo = (chiuso.ravel() & ~pav & dentro)
+        t1 = time.time(); muro = self._muri(G); t2 = time.time()
+        solo_pav = ~_dilata(~_dilata(pav.reshape(sh), r / passo), r / passo).ravel() & ~pav & dentro   # come prima
+        chiuso = ~_dilata(~_dilata((pav | muro).reshape(sh), r / passo), r / passo).ravel() & ~pav & ~muro & dentro
+        lab, _ = _componenti(chiuso, G); tocca = _dilata(pav.reshape(sh), 1.5).ravel()
+        buone = [c for c in _per_componente(lab) if tocca[c].any()]   # pezzi che toccano un lastricato
+        nuovo = np.zeros(N, bool)
+        if buone:
+            nuovo[np.concatenate(buone)] = True
+        nuovo |= _dilata(nuovo.reshape(sh), P_MURI_SOTTO / passo).ravel() & muro & dentro   # sotto il muro
+        nuovo |= solo_pav
         j, i = np.divmod(np.nonzero(nuovo)[0], G.nx); e = 0.03
         rot = np.nonzero((np.diff(j) != 0) | (np.diff(i) != 1))[0]   # gia' ordinate per riga e colonna
         for a, b in zip(np.r_[0, rot + 1], np.r_[rot, len(i) - 1]) if len(i) else ():
@@ -3034,7 +3193,9 @@ class Percorsi:
             y0 = G.y0 + j[a] * passo - e; y1 = y0 + passo + 2 * e
             bm = self._bm_per((x0 + x1) / 2, (y0 + y1) / 2)
             bm.faces.new([bm.verts.new((x, y, P_Z_FASCIA)) for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
-        print(f"Fessure sottili fra i lastricati chiuse: {nuovo.sum() * passo ** 2:.1f} m2", round(time.time() - t, 1), "s")
+        a = passo ** 2; self.fessure = dict(lastricati=solo_pav.sum() * a, muri=(nuovo & ~solo_pav).sum() * a)
+        print(f"Fessure sottili chiuse: {solo_pav.sum() * a:.1f} m2 fra i lastricati e {(nuovo & ~solo_pav).sum() * a:.1f} m2 "
+              f"al piede dei muri", round(time.time() - t, 1), "s (muri", round(t2 - t1, 1), "s)")
         return nuovo.sum() * passo ** 2
 
     def unifica_lastricato(self):
@@ -3085,24 +3246,38 @@ class Percorsi:
 
         t1 = time.time()
         # 2) suolo gia' coperto: facce orizzontali fra P_Z_FASCIA e P_COPRE di tutto il resto
-        coperto = np.zeros(N, bool)
-        fonti = [(_dati_mesh(o.data, o.matrix_world)) for o in bpy.context.scene.objects
-                 if o.type == 'MESH' and len(o.data.polygons) and o.name not in (inn.lastricato, 'Vicoli_terra')
-                 and min((o.matrix_world @ Vector(c)).z for c in o.bound_box) < P_COPRE]
-        fonti += [_dati_bm(b) for b in [inn.pav, inn.terra] + inn.blocchi if len(b.faces)]
-        for V, lv, ls, lt in fonti:
-            if not len(ls):
-                continue
-            zmin, zmax = quote(V, lv, ls, lt)
-            sel = (zmin >= z0 - 0.0005) & (zmax <= P_COPRE) & (lt >= 3)
-            if not sel.any():
-                continue
-            T3 = triangoli(V, lv, ls, lt, sel)
-            coperto[celle(T3)] = True
+        coperto = self._superfici(G)
         dentro = ~_dilata(~coperto.reshape(sh), P_SOTTO / p).ravel()   # coperto, meno una fascia di P_SOTTO dal bordo
         pietra = pezzi['pietra'] & ~dentro
         terra = pezzi['terra'] & ~pezzi['pietra'] & ~dentro
         tolto = ((pezzi['pietra'] | pezzi['terra']) & dentro).sum() * p * p
+        # 2b) crepe: strisce di suolo scoperto larghe fino a circa 2 x P_CREPA fra il lastricato unito e le altre
+        # superfici o il piede dei muri (o dentro il lastricato stesso, fra pezzi che non si toccavano): chiusura
+        # morfologica, solo dentro le mura e solo i pezzi che toccano il lastricato; pietra se toccano la pietra,
+        # altrimenti terra battuta. Accanto ai muri il lastricato entra P_MURI_SOTTO sotto il muro (come chiudi_fessure)
+        muro = self._muri(G)
+        S = pietra | terra | coperto | muro
+        Gp = self.G; jc = np.minimum(((np.arange(G.ny) + 0.5) * p / Gp.passo).astype(np.int64), Gp.ny - 1)
+        ic = np.minimum(((np.arange(G.nx) + 0.5) * p / Gp.passo).astype(np.int64), Gp.nx - 1)
+        mura = self.dentro.reshape(Gp.ny, Gp.nx)[jc[:, None], ic[None, :]].ravel()   # dentro le mura, dalla griglia larga
+        crepa = ~_dilata(~_dilata(S.reshape(sh), P_CREPA / p), P_CREPA / p).ravel() & ~S & mura
+        del S
+        lab, _ = _componenti(crepa, G)
+        tocca_p = _dilata(pietra.reshape(sh), 1.5).ravel(); tocca_t = _dilata(terra.reshape(sh), 1.5).ravel()
+        chiuse = {'pietra': 0, 'terra': 0}; nuove = {'pietra': np.zeros(N, bool), 'terra': np.zeros(N, bool)}
+        for c in _per_componente(lab):
+            if tocca_p[c].any():
+                nuove['pietra'][c] = True; chiuse['pietra'] += len(c)
+            elif tocca_t[c].any():
+                nuove['terra'][c] = True; chiuse['terra'] += len(c)
+        del tocca_p, tocca_t, lab
+        sotto_muro = 0
+        for nome, m in (('pietra', pietra), ('terra', terra)):
+            if nuove[nome].any():
+                giu = _dilata(nuove[nome].reshape(sh), P_MURI_SOTTO / p).ravel() & muro & ~m   # sotto il muro
+                sotto_muro += giu.sum(); m |= nuove[nome] | giu
+        del nuove, muro
+        crepe = (chiuse['pietra'] + chiuse['terra'] + sotto_muro) * p * p
 
         t2 = time.time()
         # 3) contorni e riempimento, una superficie per bmesh
@@ -3125,10 +3300,10 @@ class Percorsi:
                     f.normal_flip()
             nt += len(nuove)
         self.lastricato_unito = dict(pietra=pietra.sum() * p * p, terra=terra.sum() * p * p, pezzi=area_pezzi,
-                                     tolto=tolto, triangoli=nt)
+                                     tolto=tolto, triangoli=nt, crepe=crepe)
         print(f"Lastricato dei passaggi unito: {pietra.sum() * p * p:.0f} m2 in pietra e {terra.sum() * p * p:.0f} m2 "
               f"in terra battuta (pezzi: {area_pezzi:.0f} m2 con le sovrapposizioni), tolto dove il suolo era gia' "
-              f"coperto: {tolto:.0f} m2, {nt} triangoli", round(time.time() - t, 1), "s (pezzi",
+              f"coperto: {tolto:.0f} m2, crepe chiuse: {crepe:.1f} m2, {nt} triangoli", round(time.time() - t, 1), "s (pezzi",
               round(t1 - t, 1), "- suolo coperto", round(t2 - t1, 1), "- contorni", round(time.time() - t2, 1), ")")
         return self.lastricato_unito
 
@@ -3426,6 +3601,220 @@ def porte_vicoli(inn):
         print(f"Porta in fondo al vicolo {p}: casa ({c.x:.1f}; {c.y:.1f}) {v['W']:.1f} x {v['D']:.1f} m, facciata {f}, "
               f"posto {i + 1} di {nw}, a {d:.1f} m dal fondo del vicolo - {motivo}")
 
+def _dentro_poligoni(Q, polys):
+    """Matrice (poligoni x punti): il punto Q[j] sta dentro il poligono polys[i] (regola pari-dispari), tutto insieme."""
+    M = np.zeros((len(polys), len(Q)), bool)
+    if not len(Q) or not polys:
+        return M
+    T = np.concatenate(polys); n = np.array([len(P) for P in polys]); fine = np.cumsum(n); inizio = fine - n
+    succ = np.arange(1, len(T) + 1); succ[fine - 1] = inizio   # vertice seguente nello stesso poligono
+    xa, ya = T[:, 0], T[:, 1]; xb, yb = xa[succ], ya[succ]
+    pend = ((xb - xa) / np.where(yb == ya, 1.0, yb - ya))[:, None]
+    passo = max(1, int(2e6 // len(xa)))
+    for s in range(0, len(Q), passo):
+        qx = Q[s:s + passo, 0][None, :]; qy = Q[s:s + passo, 1][None, :]
+        c = ((ya[:, None] > qy) != (yb[:, None] > qy)) & (qx < xa[:, None] + (qy - ya[:, None]) * pend)
+        M[:, s:s + passo] = np.logical_xor.reduceat(c, inizio, axis=0)
+    return M
+
+
+def _triangola_lati(polys):
+    """Triangolazione vincolata di tutti i lati dei poligoni (n, 2): vertici, triangoli (m, 3), baricentri, aree.
+    A quale poligono appartiene un triangolo si calcola a parte (baricentro dentro il poligono): l'indicazione della
+    triangolazione stessa sbaglia con le facce quasi degeneri."""
+    from mathutils.geometry import delaunay_2d_cdt
+    vco = []; lati = []
+    for P in polys:
+        n0 = len(vco); n = len(P); vco += [Vector(p) for p in P]
+        lati += [(n0 + e, n0 + (e + 1) % n) for e in range(n)]
+    ov, _, of, *_ = delaunay_2d_cdt(vco, lati, [], 0, 1e-7)
+    V = np.array([(v.x, v.y) for v in ov]); T = np.array([t for t in of if len(t) == 3], np.int64).reshape(-1, 3)
+    a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+    A = np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])) / 2
+    return V, T, (a + b + c) / 3, A
+
+
+def sovrapposizioni_terreno(taglia=False):
+    """Regola: nessuna superficie di terreno ne ha un'altra sotto. Superfici di terreno: facce orizzontali rivolte in
+    su, con un materiale P_TERRENO, fra le quote P_TERRENO_QUOTA (selciato, lastricato, terra battuta, ronda, prato,
+    vialetti, orti; il suolo erboso di base no: sta sotto tutto e chiude le fessure).
+    1) Coppie: in riquadri da P_TERRENO_RIQUADRO m una triangolazione vincolata di tutti i lati; due facce sono
+       compagne se il baricentro di un triangolo sta in entrambe (le facce oltre P_TERRENO_GRANDE m2, la campagna:
+       compagne delle facce che hanno un vertice dentro).
+    2) Per ogni faccia con compagne la triangolazione con le compagne: in ogni triangolo vince la piu' alta (a pari
+       quota, entro P_TERRENO_TOLL, l'oggetto venuto dopo nella scena e poi la faccia con indice maggiore).
+    Con 'taglia' le facce che perdono qualcosa si rifanno coi soli triangoli dove vincono (vertici originali riusati,
+    quota sul piano della faccia, UV dalla mappa affine della faccia, stesso materiale), senza le schegge
+    P_TERRENO_SCHEGGIA. Restituisce l'area coperta per coppia (oggetto sotto, oggetto sopra) in m2 e le facce
+    tagliate. Nessun numero casuale."""
+    t0 = time.time()
+    fonti = []; Fk, Fi, Fp, Fpiano, Farea, Fbb = [], [], [], [], [], []
+    for o in bpy.context.scene.objects:
+        if o.type != 'MESH' or o.hide_render or not len(o.data.polygons):
+            continue
+        nomi = [s.material.name if s.material else '' for s in o.material_slots]
+        if not any(n in P_TERRENO for n in nomi):
+            continue
+        if min((o.matrix_world @ Vector(c)).z for c in o.bound_box) > P_TERRENO_QUOTA[1]:
+            continue
+        me = o.data; npo = len(me.polygons); mw = np.array(o.matrix_world); R = mw[:3, :3]
+        mi = np.empty(npo, np.int64); me.polygons.foreach_get('material_index', mi)
+        sel = np.array([n in P_TERRENO for n in nomi])[np.minimum(mi, len(nomi) - 1)]
+        co = np.empty(len(me.vertices) * 3); me.vertices.foreach_get('co', co); co = co.reshape(-1, 3) @ R.T + mw[:3, 3]
+        ls = np.empty(npo, np.int64); me.polygons.foreach_get('loop_start', ls)
+        lt = np.empty(npo, np.int64); me.polygons.foreach_get('loop_total', lt)
+        lv = np.empty(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', lv)
+        nr = np.empty(npo * 3); me.polygons.foreach_get('normal', nr); nr = nr.reshape(-1, 3) @ np.linalg.inv(R)
+        nr /= np.linalg.norm(nr, axis=1, keepdims=True) + 1e-30
+        ar = np.empty(npo); me.polygons.foreach_get('area', ar); ar *= abs(np.linalg.det(R))
+        L3 = co[lv]
+        zmin = np.minimum.reduceat(L3[:, 2], ls); zmax = np.maximum.reduceat(L3[:, 2], ls)
+        sel &= (nr[:, 2] >= 0.99) & (zmin >= P_TERRENO_QUOTA[0]) & (zmax <= P_TERRENO_QUOTA[1]) & (ar >= P_TERRENO_SCHEGGIA[0])
+        idx = np.nonzero(sel)[0]
+        if not len(idx):
+            continue
+        k = len(fonti); fonti.append(o)
+        p0 = L3[ls[idx]]; a_ = -nr[idx, 0] / nr[idx, 2]; b_ = -nr[idx, 1] / nr[idx, 2]
+        Fpiano.append(np.c_[a_, b_, p0[:, 2] - a_ * p0[:, 0] - b_ * p0[:, 1]])
+        Fbb.append(np.c_[np.minimum.reduceat(L3[:, 0], ls)[idx], np.minimum.reduceat(L3[:, 1], ls)[idx],
+                         np.maximum.reduceat(L3[:, 0], ls)[idx], np.maximum.reduceat(L3[:, 1], ls)[idx]])
+        Fk.append(np.full(len(idx), k)); Fi.append(idx); Farea.append(ar[idx])
+        Fp += [L3[s:s + n, :2] for s, n in zip(ls[idx], lt[idx])]
+    t1 = time.time()
+    coppie = {}; tagliate = 0
+    if not Fp:
+        return coppie, tagliate
+    Fk, Fi, Fpiano, Farea, Fbb = (np.concatenate(x) for x in (Fk, Fi, Fpiano, Farea, Fbb))
+    # 1) coppie
+    compagne = {}
+    piccole = np.nonzero(Farea <= P_TERRENO_GRANDE)[0]
+    if len(piccole):
+        bb = Fbb[piccole]
+        L = P_TERRENO_RIQUADRO; X0, Y0 = bb[:, 0].min(), bb[:, 1].min()
+        ti0 = np.floor((bb[:, 0] - X0) / L).astype(np.int64); ti1 = np.floor((bb[:, 2] - X0) / L).astype(np.int64)
+        tj0 = np.floor((bb[:, 1] - Y0) / L).astype(np.int64); tj1 = np.floor((bb[:, 3] - Y0) / L).astype(np.int64)
+        wi = ti1 - ti0 + 1; n = wi * (tj1 - tj0 + 1)
+        r = np.repeat(np.arange(len(piccole)), n); q = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+        chiave = (tj0[r] + q // wi[r]) * 100000 + ti0[r] + q % wi[r]
+        o_ = np.argsort(chiave, kind='stable'); chiave, r = chiave[o_], r[o_]
+        inizio = np.r_[0, np.nonzero(chiave[1:] != chiave[:-1])[0] + 1, len(chiave)]
+        for a_, b_ in zip(inizio[:-1], inizio[1:]):
+            if b_ - a_ < 2:
+                continue
+            tj, ti = divmod(int(chiave[a_]), 100000); x0, y0 = X0 + ti * L, Y0 + tj * L
+            ids = piccole[r[a_:b_]]
+            _, _, G, A = _triangola_lati([Fp[i] for i in ids])
+            G = G[(A > 1e-8) & (G[:, 0] >= x0) & (G[:, 0] < x0 + L) & (G[:, 1] >= y0) & (G[:, 1] < y0 + L)]
+            M = _dentro_poligoni(G, [Fp[i] for i in ids])
+            M = M[:, M.sum(0) >= 2].astype(np.int32)
+            if not M.shape[1]:
+                continue
+            for x, y in zip(*np.nonzero(np.triu(M @ M.T, 1))):
+                compagne.setdefault(int(ids[x]), {int(ids[x])}).add(int(ids[y]))
+                compagne.setdefault(int(ids[y]), {int(ids[y])}).add(int(ids[x]))
+    grandi = np.nonzero(Farea > P_TERRENO_GRANDE)[0]
+    if len(grandi) and len(piccole):
+        VV = np.concatenate([Fp[i] for i in piccole]); VF = np.repeat(piccole, [len(Fp[i]) for i in piccole])
+        for g in grandi.tolist():
+            for f in set(VF[_dentro_poligoni(VV, [Fp[g]])[0]].tolist()):
+                compagne.setdefault(g, {g}).add(f); compagne.setdefault(f, {f}).add(g)
+    t2 = time.time()
+    # 2) per faccia: triangoli dove vince
+    nuove = []
+    for f in sorted(compagne):
+        tutte = [f] + sorted(compagne[f] - {f})
+        polys = [Fp[i] for i in tutte]
+        V, T, G, A = _triangola_lati(polys)
+        D = _dentro_poligoni(G, polys)
+        s_ = D[0] & (A > 0)
+        T, G, A, D = T[s_], G[s_], A[s_], D[:, s_]
+        if not len(T):
+            continue
+        pi = Fpiano[tutte]
+        Z = pi[:, 0:1] * G[:, 0] + pi[:, 1:2] * G[:, 1] + pi[:, 2:3]
+        punti = np.round(Z / P_TERRENO_TOLL) * 1e9 + Fk[tutte][:, None] * 1e7 + Fi[tutte][:, None]
+        top = np.where(D, punti, -np.inf).argmax(0)
+        perso = top != 0
+        if not perso.any():
+            continue
+        tagliate += 1
+        for x in np.unique(top[perso]).tolist():
+            kk = (fonti[Fk[f]].name, fonti[Fk[tutte[x]]].name)
+            coppie[kk] = coppie.get(kk, 0.0) + float(A[top == x].sum())
+        if taglia:
+            a, b, c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
+            lato = np.max([np.hypot(*(a - b).T), np.hypot(*(b - c).T), np.hypot(*(c - a).T)], 0)
+            tieni = ~perso & (A >= P_TERRENO_SCHEGGIA[0]) & (2 * A / np.maximum(lato, 1e-12) >= P_TERRENO_SCHEGGIA[1])
+            nuove.append((f, V, T[tieni]))
+    t3 = time.time()
+    if taglia and nuove:
+        bms = {}
+        for f, _, _ in nuove:
+            k = int(Fk[f])
+            if k not in bms:
+                bm = bmesh.new(); bm.from_mesh(fonti[k].data); bm.faces.ensure_lookup_table(); bms[k] = bm
+        dati = []
+        for f, V, T in nuove:
+            k = int(Fk[f]); bm = bms[k]; bf = bm.faces[int(Fi[f])]; Pf = Fp[f]
+            A_ = np.c_[Pf, np.ones(len(Pf))]
+            mappe = [(lay, np.linalg.lstsq(A_, np.array([tuple(l[lay].uv) for l in bf.loops]), rcond=None)[0])
+                     for lay in bm.loops.layers.uv.values()]
+            esistenti = {(round(p[0], 6), round(p[1], 6)): v for p, v in zip(Pf, bf.verts)}
+            dati.append((f, V, T, bf, mappe, esistenti, bf.material_index, bf.smooth))
+        per_bm = {}; sciolti = {}
+        for f, _, _, bf, *_ in dati:
+            per_bm.setdefault(int(Fk[f]), []).append(bf)
+            sciolti.setdefault(int(Fk[f]), set()).update(bf.edges)
+        for k, fs in per_bm.items():
+            bmesh.ops.delete(bms[k], geom=fs, context='FACES_ONLY')
+        nvs = {}   # vertici nuovi per oggetto (posizione al micron): condivisi fra le facce rifatte accanto
+        for f, V, T, _, mappe, esistenti, mat, liscia in dati:
+            k = int(Fk[f]); piano = Fpiano[f]
+            o = fonti[k]; bm = bms[k]; mw = o.matrix_world; inv = mw.inverted(); mn = mw.to_3x3()
+            nv = nvs.setdefault(k, {})
+            def vert(i):
+                x, y = V[i]; key = (round(x, 6), round(y, 6))
+                if key in esistenti and esistenti[key].is_valid:
+                    return esistenti[key]
+                z = piano[0] * x + piano[1] * y + piano[2]; k3 = key + (round(z, 5),)
+                if k3 not in nv or not nv[k3].is_valid:
+                    nv[k3] = bm.verts.new(inv @ Vector((x, y, z)))
+                return nv[k3]
+            for t in T:
+                vs = [vert(i) for i in t]
+                if len(set(vs)) < 3:
+                    continue
+                try:
+                    nf = bm.faces.new(vs)
+                except ValueError:   # faccia gia' presente
+                    continue
+                nf.material_index = mat; nf.smooth = liscia; nf.normal_update()
+                if (mn @ nf.normal).z < 0:
+                    nf.normal_flip()
+                for lay, M in mappe:
+                    for l in nf.loops:
+                        p = (mw @ l.vert.co).xy
+                        l[lay].uv = (M[0, 0] * p.x + M[1, 0] * p.y + M[2, 0], M[0, 1] * p.x + M[1, 1] * p.y + M[2, 1])
+        for k, bm in bms.items():   # lati e vertici delle facce tolte rimasti senza facce
+            el = [e for e in sciolti.get(k, ()) if e.is_valid and not e.link_faces]
+            vl = {v for e in el for v in e.verts}
+            bmesh.ops.delete(bm, geom=el, context='EDGES')
+            bmesh.ops.delete(bm, geom=[v for v in vl if v.is_valid and not v.link_edges], context='VERTS')
+            bm.to_mesh(fonti[k].data); fonti[k].data.update(); bm.free()
+    print(f"   ({len(Fp)} facce di terreno in {len(fonti)} oggetti, {len(compagne)} con altre sopra o sotto; lettura "
+          f"{t1 - t0:.1f} s, coppie {t2 - t1:.1f} s, confronto {t3 - t2:.1f} s, taglio {time.time() - t3:.1f} s)")
+    return coppie, tagliate
+
+
+def riassunto_sovrapposizioni(coppie, titolo):
+    """Riepilogo nel log: area totale e per coppia di oggetti (sotto / sopra)."""
+    tot = sum(coppie.values())
+    print(f"  {titolo}: {tot:.2f} m2" + (" (obiettivo 0)" if tot >= 0.005 else ""))
+    for (a, b), v in sorted(coppie.items(), key=lambda x: -x[1]):
+        if v >= 0.005:
+            print(f"      {a} sotto {b}: {v:.2f} m2")
+
+
 def riassunto_percorsi(P, inn):
     """Stampa cosa ha trovato il controllo (prima delle correzioni e alla fine) e cosa e' cambiato."""
     def elenco(titolo, voci, chiave):
@@ -3494,8 +3883,16 @@ def percorsi(inn, correggi=True, cartella=None):
         print("Percorsi, finale: zone isolate {}, strozzature {}, vicoli ciechi {}".format(*giri[-1]), round(time.time() - t, 1), "s")
         # lastricato: tutta la larghezza dei passaggi aperti, poi le macchie d'erba rimaste chiuse fra i lastricati
         # (anche quelle che c'erano gia' prima delle correzioni)
-        P.lastrica_passaggi(); P.lastrica_erba(); P.chiudi_fessure(); P.unifica_lastricato()
-        resto = P.macchie_erba()
+        # (le strisce chiuse al piede dei muri possono chiudere altre macchie e far toccare il lastricato a fessure
+        # fra due case: si ripassano entrambe)
+        P.lastrica_passaggi(); P.lastrica_erba(); P.chiudi_fessure(); P.lastrica_erba(); P.chiudi_fessure()
+        # ultimo passaggio: anche le macchie in parte sotto gronde e sporti (sul web sono toppe di terra nel selciato)
+        P.lastrica_erba(); P.lastrica_erba(coperte=True); P.lastrica_erba(coperte='gronda')
+        # macchie piccole a cielo aperto accanto a giardini e orti (il prato non e' erba da collegare); le crepe
+        # sottili rimaste fra i pezzi si chiudono dentro unifica_lastricato (P_CREPA)
+        t_ap = time.time(); P.lastrica_erba(coperte='aperte'); print('   (macchie a cielo aperto', round(time.time() - t_ap, 1), 's)')
+        P.unifica_lastricato()
+        resto = P.macchie_erba(coperte=True)
         print(f"Macchie d'erba fra i lastricati rimaste: {len(resto)}, {sum(z['area'] for z in resto):.1f} m2",
               round(time.time() - t, 1), "s")
     P.controlla_scale()   # regola generale: spazio libero davanti al primo gradino di ogni scala (solo segnalazione)
@@ -5225,7 +5622,9 @@ def terreno(coll, porte):
     bm = nuovo_bm()
     bordo = scosta_chiusa(MC, anelli[-1][0])
     c = sum(bordo, Vector((0, 0))) / len(bordo)
-    anello(bm, bordo, [c + (p - c).normalized() * 2500.0 for p in bordo], 0.0, 0.0)
+    vicina = scosta_chiusa(MC, anelli[-1][0] + P_CAMPAGNA_VICINA)   # le facce vicine al borgo restano piccole
+    anello(bm, bordo, vicina, 0.0, 0.0)
+    anello(bm, vicina, [c + (p - c).normalized() * 2500.0 for p in vicina], 0.0, 0.0)
     in_su(bm); uv_finale(oggetto("Campagna", bm, ['prato'], coll, ricalcola=False))
     return ob
 
@@ -5723,6 +6122,13 @@ def main():
         print("    balcone", tuple(round(v, 1) for v in c), "verso", tuple(round(v, 2) for v in n))
     vegetazione(collezione("Campagna"), porte)   # per ultima: non altera la sequenza casuale del resto
     print("Vegetazione pronta", round(time.time() - t0, 1))
+    if SOVRAPPOSIZIONI:
+        print("Sovrapposizioni a terra (superfici di terreno con un'altra sopra):")
+        prima, nt = sovrapposizioni_terreno(taglia=True)
+        riassunto_sovrapposizioni(prima, f"PRIMA del taglio ({nt} facce tagliate)")
+        dopo, _ = sovrapposizioni_terreno(taglia=False)
+        riassunto_sovrapposizioni(dopo, "DOPO il taglio")
+        print("Sovrapposizioni a terra controllate", round(time.time() - t0, 1))
     cielo_e_sole(c_luci)
     impostazioni_render()
     # camere definitive: piazza, una per zona, la campagna con la porta e l'aerea con la pianta intera
