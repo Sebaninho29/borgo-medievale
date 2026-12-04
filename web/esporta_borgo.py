@@ -524,6 +524,18 @@ def infittisci_chioma(path):
     im.save(); bpy.data.images.remove(im)
     return int(nuovi.sum())
 
+def togli_metadati_png(path):
+    """Toglie da un PNG i blocchi di testo e la data (tEXt, zTXt, iTXt, tIME): Blender ci scrive il percorso del .blend,
+    la data e la durata del render. Le immagini pubblicate non devono contenere percorsi della macchina."""
+    import struct
+    b = open(path, 'rb').read(); i = 8; out = [b[:8]]
+    while i < len(b):
+        n, tp = struct.unpack('>I4s', b[i:i + 8])
+        if tp not in (b'tEXt', b'zTXt', b'iTXt', b'tIME'):
+            out.append(b[i:i + 12 + n])
+        i += 12 + n
+    open(path, 'wb').write(b''.join(out))
+
 def impostori():
     """Un'immagine per variante (vista di lato, sfondo trasparente, chioma infittita) e la lista delle istanze."""
     istanze = [o for o in bpy.context.scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection]
@@ -534,6 +546,9 @@ def impostori():
     sc.render.film_transparent = True
     sc.render.resolution_x = sc.render.resolution_y = LATO_IMPOST
     sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGBA'
+    for p in sc.render.bl_rna.properties:      # niente metadati del render (percorso del .blend, data, ...)
+        if p.identifier.startswith('use_stamp') and not p.is_readonly:
+            setattr(sc.render, p.identifier, False)
     sc.view_settings.view_transform = 'Standard'
     w = bpy.data.worlds.new("_impostori"); w.use_nodes = True
     w.node_tree.nodes['Background'].inputs['Color'].default_value = (0.75, 0.82, 0.95, 1)
@@ -557,6 +572,7 @@ def impostori():
         sc.render.filepath = os.path.join(PUBBLICO, "impostori", v + ".png")
         bpy.ops.render.render(write_still=True, scene=sc.name)
         print("  impostore", v, "pixel di chioma riempiti:", infittisci_chioma(sc.render.filepath))
+        togli_metadati_png(sc.render.filepath)
         info[v] = dict(file="impostori/" + v + ".png", lato=round(lato, 3), base=round(z0, 3),
                        cx=round((x0 + x1) / 2, 3))
         bpy.data.objects.remove(e)

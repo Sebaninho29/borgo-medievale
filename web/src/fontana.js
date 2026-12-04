@@ -1,18 +1,21 @@
 // Fontana animata, come il vento: tutto negli shader, niente simulazione fisica.
-// - getti (materiale acqua_getto): striature che scorrono verso il basso, trasparenza variabile, leggero tremolio
+// - getti (materiale acqua_getto): striature che scorrono verso il basso, trasparenza variabile, leggero tremolio;
+//   trasparenti al centro e chiari ai bordi (dove il getto si vede di striscio, come l'acqua vera)
 // - vasche (materiale acqua, solo entro 3,6 m dal centro della piazza): increspature circolari dai punti d'impatto e
 //   un'ondulazione lieve di tutta la superficie; si piega la normale, quindi si muovono i riflessi del cielo
 // - schizzi: poche particelle (232) nei punti d'impatto, solo nei preset medio e alto
-// Geometria da genera_quartiere.py, fontana(): centro nell'origine, 4 getti alti che cadono a r = 0,85 m nella vasca
-// alta (pelo dell'acqua a z = 2,29), 16 getti bassi a r = 1,55 / 1,5 m (alternati ogni 22,5 gradi) nella vasca bassa
-// (z = 0,66). I punti sono simmetrici, quindi valgono uguali nelle coordinate di three (x, z = -y di Blender).
+// Geometria da genera_quartiere.py, fontana(): centro nell'origine, getti a parabola (GETTI_FONTANA) che si
+// assottigliano e finiscono in gocce. 4 getti alti cadono a r = 0,78 m nella vasca alta (pelo dell'acqua a z = 2,29),
+// 16 getti bassi a r = 1,97 / 1,84 m (alternati ogni 22,5 gradi) nella vasca bassa (z = 0,66). Gli impatti sono
+// stampati nel log del generatore ("Fontana: impatti dei getti"): se cambiano i getti, aggiornare ALTO.r e BASSO.r.
+// I punti sono simmetrici, quindi valgono uguali nelle coordinate di three (x, z = -y di Blender).
 import * as THREE from 'three';
 
 // uAcqua: forza dell'effetto (1 normale; main.js la riduce con "riduci movimento" o con gli fps bassi)
 export const uniformiAcqua = { uAcqua: { value: 1 } };
 
-const ALTO = { z: 2.29, r: 0.85, n: 4, a0: Math.PI / 4 };
-const BASSO = { z: 0.66, r: [1.55, 1.5], n: 16 };
+const ALTO = { z: 2.29, r: 0.78, n: 4, a0: Math.PI / 4 };
+const BASSO = { z: 0.66, r: [1.97, 1.84], n: 16 };
 
 // comune ai due materiali: rumore e punti d'impatto (uTempo arriva dalle uniformi del vento)
 export const FONTANA_GLSL = `
@@ -35,15 +38,18 @@ export const GETTO_VERTEX = `
     transformed.xz += (0.002 + 0.004 * c) * uAcqua * vec2(sin(uTempo * 23.0 + transformed.y * 37.0 + transformed.x * 11.0),
                                                          cos(uTempo * 19.0 + transformed.y * 31.0 + transformed.z * 13.0)); }
 `;
-// fragment dei getti: striature lungo il getto che scendono (fase legata all'altezza), trasparenza che varia con esse
+// fragment dei getti: striature lungo il getto che scendono (fase legata all'altezza), trasparenza che varia con esse;
+// bordo = quanto il getto si vede di striscio (Fresnel): al centro quasi trasparente, ai bordi chiaro e piu' opaco
 export const GETTO_FRAGMENT = `
   { float v = (0.6 + 0.4 * uAcqua) * 3.2;                       // velocita' delle striature (m/s)
     float id = floor(atan(vPosMondo.z, vPosMondo.x) * 2.546);   // ogni getto la sua fase (16 settori)
     float s = fn(vec2(id * 7.3 + vPosMondo.x * 40.0 + vPosMondo.z * 40.0, (vPosMondo.y + uTempo * v) * 9.0));
     s = 0.6 * s + 0.4 * fn(vec2(id * 3.1, (vPosMondo.y + uTempo * v * 1.3) * 23.0));
     float st = mix(0.5, s, uAcqua);
-    diffuseColor.rgb *= 0.7 + 0.6 * st;
-    diffuseColor.a = clamp(diffuseColor.a * (0.35 + 1.5 * st), 0.08, 0.85); }
+    float bordo = 1.0 - abs(dot(normalize(vNormMondo), normalize(cameraPosition - vPosMondo)));
+    bordo = bordo * bordo;
+    diffuseColor.rgb = mix(diffuseColor.rgb * 0.8, vec3(0.93, 0.97, 1.0), bordo) * (0.75 + 0.5 * st);
+    diffuseColor.a = clamp(diffuseColor.a * (0.5 + 1.0 * st) * mix(0.35, 2.2, bordo), 0.05, 0.9); }
 `;
 // fragment delle vasche: pendenza della superficie = increspature dai punti d'impatto + ondulazione lieve; la normale
 // (nello spazio della camera) si piega di conseguenza; schiuma chiara attorno agli impatti. Il pelo dell'acqua si

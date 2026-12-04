@@ -413,14 +413,17 @@ def acqua():
     nt.links.new(no.outputs['Fac'], bu.inputs['Height']); nt.links.new(bu.outputs['Normal'], b.inputs['Normal'])
 
 def acqua_getto():
+    """Getti della fontana: acqua trasparente, chiara solo ai bordi (dove la si guarda di striscio: Layer Weight)."""
     m, nt, b, out = nuovo_mat('acqua_getto')
-    b.inputs['Base Color'].default_value = (0.8, 0.88, 0.9, 1)
-    b.inputs['Roughness'].default_value = 0.05
-    b.inputs['Alpha'].default_value = 0.55
+    b.inputs['Base Color'].default_value = (0.86, 0.94, 0.97, 1)
+    b.inputs['Roughness'].default_value = 0.03
+    b.inputs['IOR'].default_value = 1.33
     try:
-        b.inputs['Transmission Weight'].default_value = 0.3
+        b.inputs['Transmission Weight'].default_value = 0.9
     except KeyError:
         pass
+    lw = _n(nt, 'ShaderNodeLayerWeight', 500, -400); lw.inputs['Blend'].default_value = 0.35
+    nt.links.new(_intervallo(nt, lw.outputs['Facing'], 0.0, 1.0, 0.2, 0.95, 800, -400), b.inputs['Alpha'])
 
 def con_erba(m, quota=0.48):
     """Aggiunge chiazze d'erba (tinta verde sulla stessa texture) a un materiale fatto con pbr()."""
@@ -1829,7 +1832,8 @@ def carica_piante():
             elif os.path.isfile(gltf):
                 bpy.ops.import_scene.gltf(filepath=gltf)
                 nuovi = [o for o in bpy.data.objects if o not in prima]
-                bpy.data.libraries.write(cache, set(nuovi), path_remap='ABSOLUTE')
+                # percorsi relativi alla cache (//textures/...): niente percorsi assoluti della macchina nel file
+                bpy.data.libraries.write(cache, set(nuovi), path_remap='RELATIVE')
             else:
                 print("Modello mancante:", mid); continue
         except Exception as ex:
@@ -5820,25 +5824,46 @@ def terreno(coll, porte):
     in_su(bm); uv_finale(oggetto("Campagna", bm, ['prato'], coll, ricalcola=False))
     return ob
 
-def curva(nome, tratti, raggio, mat, coll):
+def curva(nome, tratti, raggio, mat, coll, tappi=False):
+    """Tubi lungo polilinee. Un punto (x, y, z, k) ha raggio raggio * k; tappi: estremita' chiuse (gocce)."""
     cu = bpy.data.curves.new(nome, 'CURVE'); cu.dimensions = '3D'
-    cu.bevel_depth = raggio; cu.bevel_resolution = 2
+    cu.bevel_depth = raggio; cu.bevel_resolution = 2; cu.use_fill_caps = tappi
     for pts in tratti:
         sp = cu.splines.new('POLY'); sp.points.add(len(pts) - 1)
         for p, c in zip(sp.points, pts):
             p.co = (c[0], c[1], c[2], 1.0)
+            if len(c) > 3:
+                p.radius = c[3]
     cu.materials.append(MAT[mat])
     ob = bpy.data.objects.new(nome, cu); coll.objects.link(ob)
     return ob
 
-def getto(p0, p1, alza=0.1, n=14):
-    out = []
-    for i in range(n + 1):
-        t = i / n
-        x = p0[0] + (p1[0] - p0[0]) * t; y = p0[1] + (p1[1] - p0[1]) * t
-        z = p0[2] + alza * t - (p0[2] - p1[2] + alza) * t * t
-        out.append((x, y, z))
-    return out
+# getti della fontana: (velocita' d'uscita m/s, alzo in gradi sopra l'orizzontale). Gli impatti (stampati nel log)
+# vanno copiati in web/src/fontana.js (ALTO.r, BASSO.r): increspature e schizzi partono da li'
+GETTI_FONTANA = {'alti': (1.15, 10.0), 'bassi_a': (1.35, 10.0), 'bassi_b': (1.15, 8.0)}
+ROTTURA_GETTO = 0.72   # frazione del tempo di volo oltre la quale il getto continuo si spezza in gocce
+GOCCE_GETTO = ((0.77, 0.82), (0.86, 0.895), (0.925, 0.95), (0.962, 0.982))   # gocce: (inizio, fine) nel tempo di volo
+GRAVITA = 9.81
+
+def getto(p0, ang, v, alzo, z_acqua, k=0, n=16):
+    """Getto balistico da p0 (x, y, z) in direzione orizzontale ang (rad), velocita' v (m/s), alzo in gradi, fino al
+    pelo dell'acqua z_acqua. Punti a tempi uguali; raggio relativo sqrt(v / velocita' nel punto): la portata e'
+    costante, l'acqua accelera cadendo e il getto si assottiglia. Oltre ROTTURA_GETTO si spezza in gocce allungate
+    (la coda sottile in alto, la testa piu' grossa in basso), sfasate da getto a getto con k (niente RNG).
+    Restituisce (tratti, distanza orizzontale dell'impatto sul pelo dell'acqua)."""
+    vx, vz = v * math.cos(math.radians(alzo)), v * math.sin(math.radians(alzo))
+    def volo(z1):
+        return (vz + math.sqrt(vz * vz + 2 * GRAVITA * (p0[2] - z1))) / GRAVITA
+    T = volo(z_acqua - 0.02)              # la goccia finale entra di poco nell'acqua
+    c, s = math.cos(ang), math.sin(ang)
+    def punto(t, kr=1.0):
+        d = vx * t; vel = math.hypot(vx, vz - GRAVITA * t)
+        return (p0[0] + c * d, p0[1] + s * d, p0[2] + vz * t - GRAVITA * t * t / 2, kr * math.sqrt(v / vel))
+    continuo = [punto(ROTTURA_GETTO * T * i / n) for i in range(n)] + [punto(ROTTURA_GETTO * T, 0.6)]
+    sp = 0.012 * ((k * 7) % 3 - 1)
+    gocce = [[punto((a + sp) * T, 0.3), punto((a + sp + (b - a) * 0.6) * T, 1.0), punto((b + sp) * T, 0.55)]
+             for a, b in GOCCE_GETTO]
+    return [continuo] + gocce, vx * volo(z_acqua)
 
 def fontana(coll):
     mats = ['pietra_cornici', 'pietra_blocchi', 'acqua', 'ferro']
@@ -5846,10 +5871,12 @@ def fontana(coll):
     lathe(bm, [(3.6, -0.05), (3.6, 0.14), (3.25, 0.14), (3.25, 0.28)], 8, 0, liscio=False, fase=f8)
     lathe(bm, [(2.75, 0.27), (2.8, 0.75), (2.92, 0.8), (2.92, 0.92), (2.42, 0.92), (2.42, 0.8),
                (2.48, 0.75), (2.45, 0.27)], 8, 0, chiuso=True, liscio=False, fase=f8)
-    lathe(bm, [(2.47, 0.6), (2.47, 0.66)], 8, 2, liscio=False, fase=f8)
+    # acqua: solo il pelo (una faccia rivolta in su), niente fondo ne' fascia: sul web l'acqua e' trasparente e una
+    # lastra chiusa mostrava il fondo attraverso il pelo a tratti (riquadri chiari dai bordi netti)
+    lathe(bm, [(2.47, 0.66)], 8, 2, cap0=False, liscio=False, fase=f8)
     lathe(bm, [(0.6, 0.27), (0.6, 0.45), (0.45, 0.55), (0.32, 0.7), (0.26, 0.9), (0.24, 1.7), (0.3, 1.8),
                (0.5, 1.9), (0.9, 2.05), (1.15, 2.15), (1.18, 2.25), (1.1, 2.27), (1.05, 2.27)], 32, 0)
-    lathe(bm, [(1.07, 2.24), (1.07, 2.29)], 32, 2)
+    lathe(bm, [(1.07, 2.29)], 32, 2, cap0=False)
     lathe(bm, [(0.22, 2.27), (0.16, 2.4), (0.14, 2.9), (0.2, 3.0), (0.26, 3.05), (0.14, 3.12), (0.1, 3.3)], 24, 0)
     sfera(bm, (0, 0, 3.42), 0.16, 0)
     tratti = []
@@ -5857,15 +5884,23 @@ def fontana(coll):
         a = math.pi / 4 + i * math.pi / 2
         c, s = math.cos(a), math.sin(a)
         box(bm, (0, -0.025, 2.82), (0.38, 0.025, 2.87), 3, RZ(a))
-        tratti.append(getto((0.38 * c, 0.38 * s, 2.84), (0.85 * c, 0.85 * s, 2.28), 0.06))
+        tr, d = getto((0.38 * c, 0.38 * s, 2.84), a, *GETTI_FONTANA['alti'], 2.29, i)
+        tratti += tr; impatti = [0.38 + d]
     for i in range(8):
         a = i * math.pi / 4
         c, s = math.cos(a), math.sin(a)
-        tratti.append(getto((1.18 * c, 1.18 * s, 2.24), (1.55 * c, 1.55 * s, 0.64), 0.02))
+        tr, d = getto((1.18 * c, 1.18 * s, 2.24), a, *GETTI_FONTANA['bassi_a'], 0.66, 2 * i)
+        tratti += tr; ra = 1.18 + d
         a2 = a + math.pi / 8; c2, s2 = math.cos(a2), math.sin(a2)
-        tratti.append(getto((1.17 * c2, 1.17 * s2, 2.24), (1.5 * c2, 1.5 * s2, 0.64), 0.015))
+        tr, d = getto((1.17 * c2, 1.17 * s2, 2.24), a2, *GETTI_FONTANA['bassi_b'], 0.66, 2 * i + 1)
+        tratti += tr; rb = 1.17 + d
+    impatti += [ra, rb]
+    print("Fontana: impatti dei getti a r = %.2f (vasca alta), %.2f / %.2f (vasca bassa)" % tuple(impatti))
     ob = oggetto("Fontana", bm, mats, coll); uv_finale(ob); smussa(ob, 0.01)
-    curva("Fontana_getti", tratti, 0.014, 'acqua_getto', coll)
+    for p in ob.data.polygons:             # il pelo dell'acqua e' una faccia sola: rivolta in su
+        if p.material_index == 2 and p.normal.z < 0:
+            p.flip()
+    curva("Fontana_getti", tratti, 0.014, 'acqua_getto', coll, tappi=True)
     return ob
 
 def cassetta(bm, w, d, h, mi, M):

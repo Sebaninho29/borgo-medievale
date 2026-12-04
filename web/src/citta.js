@@ -214,7 +214,8 @@ function conAO(mat) {
   mat.needsUpdate = true;
 }
 
-// acqua della fontana: i getti trasparenti e senza scrittura di profondita', la vasca scura e lucida
+// acqua della fontana: i getti trasparenti e senza scrittura di profondita', la vasca scura e lucida e a una faccia
+// (l'acqua e' solo il pelo, rivolto in su: vista da entrambi i lati, con la trasparenza, si sommavano strati a tratti)
 function acqua(m) {
   const n = m.name || '';
   if (!n.startsWith('acqua')) return;
@@ -222,7 +223,7 @@ function acqua(m) {
   if (n.startsWith('acqua_getto')) {
     m.color.set(0xdbeef5); Object.assign(m, { transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.05 });
   } else {
-    m.color.set(0x1f3a3c); Object.assign(m, { transparent: true, opacity: 0.9, roughness: 0.04, metalness: 0 });
+    m.color.set(0x1f3a3c); Object.assign(m, { transparent: true, opacity: 0.9, roughness: 0.04, metalness: 0, side: THREE.FrontSide });
   }
 }
 
