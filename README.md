@@ -23,3 +23,9 @@ La scena `.blend`, le texture e i modelli Poly Haven (CC0, si riscaricano da pol
    `D:\Quartiere_Mercato\Blender\textures`).
 2. Web: esportazione e compressione come in `web/README.md`, poi `npm install` e `npm run build` in `web/`.
 3. Pubblicazione: `bash web/strumenti/pubblica_pages.sh` (copia `web/dist` sul ramo `gh-pages`).
+
+## Controllo dei dati personali prima del commit
+`.githooks/pre-commit` blocca il commit se un file in stage (anche binario, per esempio un PNG con i metadati)
+contiene un percorso della cartella utente di Windows o il nome utente del computer. Va attivato una volta per ogni
+copia del repository: `git config core.hooksPath .githooks`. Altre parole da vietare solo su un computer:
+`git config --add controllo.vietato "parola"` (configurazione locale, non finisce nel repository).

@@ -1,0 +1,2 @@
+# script degli hook di git: sempre con fine riga LF (con CRLF sh non li esegue)
+.githooks/* text eol=lf

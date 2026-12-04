@@ -1,0 +1,41 @@
+#!/bin/sh
+# Controllo dei dati personali prima di ogni commit: blocca il commit se un file messo in stage (testo o binario,
+# per esempio un PNG con i metadati) contiene
+#   - un percorso della cartella utente di Windows (C: + /Users oppure C: + \Users, maiuscole o minuscole);
+#   - il nome utente del computer (variabile USERNAME o USER, almeno 3 lettere, maiuscole o minuscole);
+#   - le parole aggiunte a mano nella configurazione LOCALE del repository (mai nel repository pubblico):
+#       git config --add controllo.vietato "parola"
+# I testi vietati sono composti a pezzi: questo file non contiene ne' i percorsi ne' il nome.
+#
+# Attivazione (una volta per ogni copia del repository, su ogni computer):
+#   git config core.hooksPath .githooks
+# Prova a mano senza fare il commit:   sh .githooks/pre-commit
+# Saltarlo (solo se si e' sicuri):      git commit --no-verify
+set -u
+trap '' PIPE   # un'uscita chiusa (per esempio git commit | head) non deve far passare il commit
+
+vietati_file=$(mktemp)
+trap 'rm -f "$vietati_file" "$vietati_file.trovati"' EXIT
+{
+  printf '%s\n' "C:/""Users" "C:\\""Users"
+  nome="${USERNAME:-${USER:-}}"
+  [ ${#nome} -ge 3 ] && printf '%s\n' "$nome"
+  git config --get-all controllo.vietato 2>/dev/null
+} | grep -v '^$' > "$vietati_file"
+
+# file aggiunti, copiati, modificati o rinominati nello stage; il contenuto e' quello dello stage (git show :file)
+git -c core.quotepath=off diff --cached --name-only --diff-filter=ACMR | {
+  while IFS= read -r f; do
+    if git show ":$f" | grep -a -i -q -F -f "$vietati_file"; then
+      righe=$(git show ":$f" | grep -a -i -n -F -o -f "$vietati_file" | cut -d: -f1 | sort -un | head -5 | tr '\n' ' ')
+      echo "  $f  (righe: $righe)" >> "$vietati_file.trovati"
+    fi
+  done
+}
+if [ -s "$vietati_file.trovati" ]; then
+  echo "COMMIT BLOCCATO: dati personali (percorsi della cartella utente o nome utente) in questi file:" >&2
+  cat "$vietati_file.trovati" >&2
+  echo "Toglili e rifai 'git add'. Controllo: .githooks/pre-commit" >&2
+  exit 1
+fi
+exit 0
