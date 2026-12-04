@@ -28,11 +28,12 @@ const PRESET = {                                      // ?q=telefono | basso | m
   //   passataUnica = tone mapping e gradazione in una sola passata (post.js);
   //   pixelMin = risoluzione automatica: sotto 30 fps scende a gradini fino a 0,75 pixel per punto, poi risale;
   //   attesa = si entra solo a borgo intero, con shader, texture e geometria gia' sulla GPU (niente blocchi dopo);
-  //   nebbia = variante predefinita della nebbia (NEBBIE, scelta con ?nebbia=1|2|3): la citta' e' a riquadri di
+  //   nebbia = variante predefinita della nebbia (NEBBIE; per le prove ?nebbia=1|2|3): la citta' e' a riquadri di
   //   'riquadro' m (citta.js, chiaveRiquadro) e quelli oltre la distanza di vista non si disegnano; nebbia col colore
-  //   del cielo che sta dietro (nebbia.js). Prove: ?riquadro=m, ?vista=m
+  //   del cielo che sta dietro (nebbia.js). Predefinite scelte il 04/12/2026: nebbia 3, riquadri da 100 m (meno draw
+  //   call; la prova sul telefono e' rimandata). Prove: ?nebbia=n, ?riquadro=m (50 o 100), ?vista=m
   telefono: { pixel: 1.0, pixelMin: 0.75, ombra: 2048, cascate: 1, vicinoOmbre: 30, quadratoOmbre: 50, msaa: 0, n8ao: false,
-    tex512: true, alberi: 15, passataUnica: true, attesa: true, nebbia: 1, riquadro: 50 },
+    tex512: true, alberi: 15, passataUnica: true, attesa: true, nebbia: 3, riquadro: 100 },
   basso: { pixel: 1.0, ombra: 1024, msaa: 0, n8ao: false, tex512: true, alberi: 15 },
   medio: { pixel: 1.25, ombra: 2048, msaa: 4, n8ao: false, tex512: false, alberi: 30 },
   alto:  { pixel: 2.0, ombra: 3072, msaa: 4, n8ao: true, tex512: false, alberi: 45 },

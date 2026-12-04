@@ -52,7 +52,7 @@ Comandi: clic per entrare, W A S D o frecce, mouse, Maiusc per correre, Esc per 
 Segnalazioni: P salva posizione (coordinate Blender) + screenshot, L apre l'elenco (note, Vai, Scarica tutto in JSON).
 `?pos=x,y,z,yaw,pitch` fa partire il giocatore in un punto preciso (quello di una segnalazione).
 Sul telefono: levetta a sinistra, trascinare a destra per guardare.
-Parametri nell'indirizzo: `?q=basso|medio|alto` (qualita'; sul telefono di default basso), `?bench` (misura).
+Parametri nell'indirizzo: `?q=telefono|basso|medio|alto` (qualita'; sugli schermi touch di default telefono: nebbia 3, riquadri da 100 m; per le prove `?nebbia=1|2|3`, `?riquadro=50|100`, `?vista=m`), `?bench` (misura).
 
 ## Vento
 Stendardi, banderuole, festoni, teli delle bancarelle, tende delle botteghe, insegna della locanda e foglie degli alberi
