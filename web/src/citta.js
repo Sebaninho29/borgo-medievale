@@ -258,7 +258,7 @@ function acqua(m) {
 // come uno specchio e a incidenza radente diventavano bianchi
 // Il riflesso del cielo lo calcola conAO (VETRO): una parte del cielo dell'ambiente, VETRO.fronte guardando la finestra
 // di fronte e fino a VETRO.sbieco di sbieco; rugosita' bassa perche' il cielo si legga, senza diventare uno specchio
-const VETRO = { fronte: 0.04, sbieco: 0.7, esponente: 3.0 };
+const VETRO = { fronte: 0.08, sbieco: 1.0, esponente: 3.0 };   // raddoppiato; di sbieco al massimo il cielo intero
 function vetri(m) {
   if (!(m.name || '').startsWith('vetro')) return;
   m.color.setRGB(0.012, 0.016, 0.02); Object.assign(m, { roughness: 0.1, metalness: 0, envMapIntensity: 1.0 });

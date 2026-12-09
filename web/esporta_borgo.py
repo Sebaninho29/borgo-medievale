@@ -65,11 +65,15 @@ TINTE_COTTE = {
 }
 # contrasto delle immagini cotte: scarto tipo della luminosita' / luminosita' media (i colori cotti uscivano quasi
 # piatti, +-3-4%: il fieno sembrava una scatola beige). L'immagine si allarga attorno alla media fino a questo valore
-CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.12, 'juta': 0.12, 'terracotta': 0.12,
+CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.08, 'juta': 0.12, 'terracotta': 0.12,
                    'cuoio': 0.12, 'cavolo': 0.12, 'zucca': 0.12, 'pane': 0.12}
 # tono variabile per pezzo (come 'Random Per Island' di variazione() in Blender): valore 1 +- var e tinta +- var * 0,2
 # di giro, scritti nei canali liberi dell'AO dei vertici (G = tinta + 0,5; A = valore / 2) dove non c'e' una tela (B = 0)
 TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio')
+TONO_SENZA_TINTA = ('cuoio',)   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
+# fibre cotte: fattori sulla scala del rumore lungo u (orizzontale) e v; il fieno era 6 volte piu' fitto in altezza
+# (macchie corte e tonde): fibre lunghe e sottili lungo la balla
+FIBRE_COTTE = {'fieno': (0.2, 1.5)}
 # festoni: la normale del tessuto della juta (stessa immagine, gia' nel sito), UV piane in metri sulle bandierine
 NORMALE_FESTONI = 'juta'
 # il selciato delle strade ha sul web uno spostamento di profondita' forte (citta.js) per vincere sul suolo:
@@ -274,7 +278,8 @@ def cuoci_procedurale(m):
     rgb = next(n for n in nodi if n.type == 'RGB').outputs[0].default_value[:3]
     mp = next((n for n in nodi if n.type == 'MAPPING'), None)
     sx, sy, sz = mp.inputs['Scale'].default_value if mp else (1.0, 1.0, 1.0)
-    ru, rv = sx / (2 * math.pi), sz / (2 * math.pi)            # u lungo l'orizzontale, v lungo la verticale
+    fu, fv = FIBRE_COTTE.get(m.name, (1.0, 1.0))
+    ru, rv = sx * fu / (2 * math.pi), sz * fv / (2 * math.pi)            # u lungo l'orizzontale, v lungo la verticale
     sc = bpy.data.scenes.new("_cuoci_" + m.name); sc.render.engine = 'CYCLES'; sc.cycles.samples = 16
     sc.render.bake.margin = 0
     me = bpy.data.meshes.new("_cuoci"); me.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
@@ -1110,11 +1115,12 @@ def tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi):
         c = P[vs].mean(0)
         r = (math.sin(float(c @ np.array([12.9898, 78.233, 37.719]))) * 43758.5453) % 1.0
         for f in facce_i:
-            var = scelti[int(min(mi[f], len(nomi) - 1))]
+            k_ = int(min(mi[f], len(nomi) - 1)); var = scelti[k_]
+            tinta = 0.0 if base[k_].startswith(TONO_SENZA_TINTA) else (-0.2 * var + 0.4 * var * r)
             for l in range(inizio[f], inizio[f] + quanti[f]):
                 if dati[4 * l + 2] > 0.03:   # tela col vento: canali occupati
                     continue
-                dati[4 * l + 1] = 0.5 + (-0.2 * var + 0.4 * var * r)
+                dati[4 * l + 1] = 0.5 + tinta
                 dati[4 * l + 3] = (1.0 - var + 2.0 * var * r) / 2.0
         n += 1
     print("  tono per pezzo:", n, "isole")
