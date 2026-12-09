@@ -42,6 +42,11 @@ CAMPIONI      = 160
 RISOLUZIONE   = (1920, 1080)
 SMUSSO        = True          # bordi leggermente arrotondati
 CONTROLLA_APERTURE = True     # toglie finestre e porte oltre lo spigolo o contro un'altra casa
+CANTONALI_REGOLA = True       # nessuna apertura a meno di CANTONALE_LARG + CANTONALE_MARGINE da uno spigolo con i
+                              # cantonali: in costruzione si sposta verso il centro della facciata o si toglie (False =
+                              # solo conteggio, per confrontare)
+CANTONALE_LARG = 0.42         # concio piu' largo dei cantonali (m)
+CANTONALE_MARGINE = 0.20      # distanza in piu' (m) fra il cantonale e la cornice, il davanzale, la soglia o la tenda
 PERCORSI      = True          # controllo di percorribilita': da ogni punto calpestabile si arriva alla piazza
 SOVRAPPOSIZIONI = True        # nessuna superficie di terreno con un'altra sotto: si taglia quella sotto e si ricontrolla
 PERCORSI_CORREGGI = True      # apre i passaggi chiusi accorciando o togliendo case, rimesse e orti dell'interno
@@ -184,14 +189,25 @@ RONDA_DENTRO  = 5.0           # bordo interno della strada di ronda (m dall'asse
 GIARDINO_MURO = 0.4           # spessore del muro dei giardini: il loro prato comincia qui dentro (m)
 ORTI_PASSO, ORTI_MARGINE = 0.1, 0.1   # orti solo su suolo libero: griglia e distanza minima dagli altri luoghi (m); chi
                                       # sconfina si accorcia sul posto, sotto P_MIN['orto'] si toglie
-# cordoli di pietra sui cambi di materiale del suolo che non stanno sotto un muro, una facciata o uno steccato:
+# cordoli di pietra dove il suolo di pietra (CORDOLI_PIETRA) incontra terra battuta, orti o prati, fuori da muri,
+# facciate e steccati (fra due suoli di pietra il confine non si segna):
 #   larg = larghezza (m), centrata sul confine; strada = (verso la strada, verso l'altro lato) accanto al selciato: il
-#   cordolo sta quasi tutto fuori e copre le irregolarita' del bordo del selciato; quote = base e cima (m); coperto = un
-#   punto del confine a meno di tanto da un muro e' coperto; minimo = tratti scoperti piu' corti si ignorano; unisci =
-#   tratti separati da meno di tanto diventano uno; allunga = ogni tratto entra di tanto sotto il muro; passo = campioni
-#   lungo il confine; griglia = lato delle celle dei muri (m)
-CORDOLI = dict(larg=0.25, strada=(0.05, 0.25), quote=(-0.01, 0.04), coperto=0.2, minimo=0.05, unisci=0.5,
-               allunga=0.1, passo=0.05, griglia=0.05)
+#   cordolo sta quasi tutto fuori e copre le irregolarita' del bordo del selciato; quote = base e cima (m): la cima sta
+#   7-9 cm sopra il suolo; coperto = un punto del confine a meno di tanto da un muro e' coperto; minimo = tratti scoperti
+#   piu' corti si ignorano; unisci = tratti separati da meno di tanto diventano uno; allunga = ogni tratto entra di
+#   tanto sotto il muro; passo = campioni lungo il confine; griglia = lato delle celle dei muri (m);
+#   pietre = lunghezze dei conci (m, a ciclo, riscalate perche' il tratto finisca con un concio intero); giunto = fuga
+#   fra due conci (m); sbalzo = la cima sale o scende di tanto da un concio all'altro (m); smusso = spigoli (m);
+#   tile = lato della texture (m): ogni concio prende l'interno di un blocco della texture (CORDOLI_BLOCCHI)
+CORDOLI = dict(larg=0.25, strada=(0.05, 0.25), quote=(-0.02, 0.09), coperto=0.2, minimo=0.05, unisci=0.5,
+               allunga=0.1, passo=0.05, griglia=0.05, pietre=(0.9, 0.7, 1.0, 0.8, 0.95, 0.75), giunto=0.008,
+               sbalzo=0.004, smusso=0.012, tile=3.5)
+CORDOLI_PIETRA = ('selciato', 'lastricato')   # materiali del suolo di pietra: fra due di questi niente cordolo
+CORDOLI_BLOCCHI = ((0.424, 0.679, 0.617, 0.793), (0.757, 0.993, 0.617, 0.793), (0.233, 0.500, 0.497, 0.603),
+                   (0.561, 0.826, 0.497, 0.603), (0.757, 0.990, 0.311, 0.490), (0.243, 0.507, 0.193, 0.300),
+                   (0.569, 0.840, 0.193, 0.300), (0.421, 0.686, 0.079, 0.183))
+                              # blocchi interi di large_sandstone_blocks (u0, u1, v0, v1 nella texture): niente fughe
+                              # dipinte a meta' di un concio
 SEPARATORI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'legno_travi',
               'mattoni', 'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_cornici', 'legno_grezzo', 'assi')
                               # materiali di muri, facciate e steccati: un confine sotto di loro non vuole cordolo
@@ -636,6 +652,9 @@ def crea_materiali():
     desatura(m, 0.62); sporco_base(m)
     sporco_base(pbr('pietra_muro', 'stone_wall', tile=2.2))
     pbr('pietra_cornici', 'white_plaster_rough_01', tile=3.0, tinta=(0.78, 0.74, 0.66), var=0.05, normale=0.7)
+    pbr('pietra_cordoli', 'large_sandstone_blocks', tile=CORDOLI['tile'], tinta=(2.1, 1.85, 1.45), var=0.06,
+        sporco=0.15, isola=True)   # cordoli: arenaria da taglio, ogni concio un po' diverso; tinta = ~88%
+                                     # del rapporto fra il colore medio del selciato e quello dei blocchi usati (caldo, chiaro)
     m = pbr('mattoni', 'castle_brick_07', tile=1.8, tinta=(0.92, 0.8, 0.7), sporco=0.5)   # bruni, sporchi
     desatura(m, 0.5); invecchia(m, fasce=False)
     invecchia(pbr('pietra_chiesa', 'large_sandstone_blocks', tile=4.0, tinta=(1.45, 1.35, 1.12), var=0.0,
@@ -1028,6 +1047,62 @@ FACCIATE = []   # (matrice, larghezza, stile, bottega) per piazzare oggetti dava
 APERTURE = []   # finestre e porte marcate per il controllo finale: (tipo, verso esterno, tassello, facciata)
 PORTA_EDIFICIO = {}   # nome dell'edificio -> x della porta d'ingresso sulla facciata (sistema dell'edificio)
 INFO_AP = {}    # numero apertura -> (oggetto, centro, verso esterno, z del centro, mezza altezza, mezza larghezza)
+CANTONALI = {}  # nome dell'edificio -> colonne di cantonali (spigolo a terra, verso l'interno lungo la facciata, verso
+                # esterno, z0, z1), in coordinate di mondo
+VICINO_CANTONALE = []   # aperture troppo vicine a un cantonale (conteggio): (origine, tipo, edificio, centro, spostata di m o None se tolta)
+
+def registra_cantonali(nome, M, W, yface, verso, z0, z1):
+    """Le due colonne di cantonali di una facciata (x = 0 e x = W nel sistema dell'edificio), per il controllo."""
+    R = M.to_3x3(); n = (R @ Vector((0, verso, 0))).normalized(); zw = (M @ Vector((0, 0, 0))).z
+    for x, dx in ((0.0, 1.0), (W, -1.0)):
+        CANTONALI.setdefault(nome, []).append((M @ Vector((x, yface, 0.0)), (R @ Vector((dx, 0, 0))).normalized(), n,
+                                               zw + z0, zw + z1))
+
+def ingombro(a, stile, k, verso):
+    """Mezza larghezza di un'apertura di aperture() con quello che sporge ai lati sul muro: cornice e davanzale delle
+    finestre, soglia (facciata) o architrave (retro) delle porte, tenda delle botteghe (vedi apertura())."""
+    tipo, w = a[0], a[2]
+    if tipo == 'finestra':
+        dav = (stile != 'graticcio' or k == 0) and stile != 'legno'
+        return w / 2 + (0.13 if stile == 'intonaco' and k >= 1 else 0.1 if dav else 0.0)
+    return w / 2 + {'porta': 0.2 if verso < 0 else 0.15, 'bottega': 0.25}.get(tipo, 0.0)
+
+def lontano_dai_cantonali(ap, W, stile, k, verso):
+    """Aperture di una facciata coi cantonali a x = 0 e x = W: chi sta a meno di CANTONALE_LARG + CANTONALE_MARGINE
+    da uno spigolo (col suo ingombro) si sposta verso il centro quanto basta; se non ci sta o finirebbe addosso alla
+    vicina (10 cm), la bottega si stringe e le altre si tolgono. Niente numeri casuali: chi chiama costruisce lo stesso
+    le aperture tolte in un bmesh da buttare, cosi' la sequenza resta quella di prima.
+    Restituisce (aperture, indici delle tolte, {indice: spostamento in m}, {indice: distanza dallo spigolo prima})."""
+    lo, hi = CANTONALE_LARG + CANTONALE_MARGINE, W - CANTONALE_LARG - CANTONALE_MARGINE
+    out = [list(a) for a in ap]; via = set(); mosse = {}; dist = {}
+    for i, a in enumerate(out):
+        e = ingombro(a, stile, k, verso)
+        if a[1] - e >= lo - 1e-6 and a[1] + e <= hi + 1e-6:
+            continue
+        dist[i] = min(a[1] - e, W - a[1] - e)
+        if a[0] == 'bottega':   # riempie la sua campata: si stringe dal lato del cantonale
+            xl, xr = max(a[1] - e, lo), min(a[1] + e, hi); w = xr - xl - 2 * (e - a[2] / 2)
+            if w < 1.2:
+                via.add(i)
+            else:
+                mosse[i] = (xl + xr) / 2 - a[1]; a[1], a[2] = (xl + xr) / 2, w
+            continue
+        if 2 * e > hi - lo:
+            if a[0] == 'porta':   # la porta non si toglie mai: al centro della facciata
+                mosse[i] = W / 2 - a[1]; a[1] = W / 2
+            else:
+                via.add(i)
+            continue
+        x = min(max(a[1], lo + e), hi - e); mosse[i] = x - a[1]; a[1] = x
+    vive = sorted((i for i in range(len(out)) if i not in via), key=lambda i: out[i][1])
+    for i, j in zip(vive, vive[1:]):   # spostata addosso alla vicina: si toglie quella spostata (mai la porta)
+        if out[j][1] - ingombro(out[j], stile, k, verso) < out[i][1] + ingombro(out[i], stile, k, verso) + 0.1:
+            c = [x for x in (j, i) if out[x][0] != 'porta']
+            if c:
+                via.add(next((x for x in c if x in mosse), c[0]))
+    for i in via:
+        mosse.pop(i, None)
+    return [tuple(a) for a in out], via, mosse, dist
 
 def segna_apertura(det, n0, tipo, fuori, tassello=None):
     """Le facce create da n0 in poi formano una finestra (o porta): le marca col suo numero per
@@ -1399,6 +1474,7 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
     # porta = posto della porta d'ingresso sulla facciata (0 = il primo); None = a caso
     mt0, ms, mtet, pend = materiali_casa(stile, Z)
     imp = rc(['imposte_verdi', 'imposte_rosse', 'imposte_blu', 'assi'])
+    CANTONALI.pop(nome, None)   # rifatto da capo: valgono i cantonali di quest'ultima costruzione
     j = 0.32 if stile == 'graticcio' else 0.0
     det = nuovo_bm(); parti = []
     pal = bool(Z and Z.get('palazzo')) and stile == 'pietra'   # palazzetto nobile
@@ -1452,8 +1528,25 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
         for (yface, verso) in facce:
             ap = aperture(k, W, nw, porta_i if verso < 0 else (0 if k == 0 else -1), bottega and verso < 0, stile,
                           vp if pal and verso < 0 else None)
+            via = set(); vicine = {}
+            if (stile == 'intonaco') or (k == 0 and stile == 'graticcio'):   # facciata coi cantonali
+                ap2, via_, mosse, dist = lontano_dai_cantonali(ap, W, stile, k, verso)
+                if CANTONALI_REGOLA:
+                    vicine = {i: (f"spostata di {mosse[i]:+.2f} m" if i in mosse else 'tolta') + f" (era a {dist[i]:.2f} m)"
+                              for i in via_ | set(mosse)}
+                    ap, via = ap2, via_
+                    if k == 0 and verso < 0 and porta_i in mosse:
+                        PORTA_EDIFICIO[nome] = ap[porta_i][1]
+                else:
+                    vicine = {i: f"lasciata a {dist[i]:.2f} m" for i in via_ | set(mosse)}
             for ia, a in enumerate(ap):
                 n0 = len(det.faces)
+                centro = M @ Vector((a[1], yface, z0 + (a[3] + a[4]) / 2))
+                if ia in via:   # troppo vicina a un cantonale: costruita a vuoto (stessi numeri casuali) e buttata
+                    bm_ = bmesh.new(); bm_.loops.layers.uv.verify()
+                    apertura(bm_, [], a, z0, yface, verso, k, stile, imp, mcut); bm_.free()
+                    VICINO_CANTONALE.append(('facciata', a[0], nome, centro, vicine[ia], None))
+                    continue
                 if balc == (k, ia) and verso < 0 and a[0] == 'bifora':   # al posto della bifora
                     zp, zb = Z_BALCONE[k == vp['ultimo']]
                     portafinestra(det, tagli, a[1], min(a[2], 1.2), z0 + zp, z0 + zb, yface, verso, mcut)
@@ -1464,6 +1557,9 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
                 if a[0] in ('finestra', 'porta'):
                     pts, _, a1, ax, _, Mt = tagli[-1]
                     segna_apertura(det, n0, a[0], (0, verso, 0), (pts, yface, a1, ax, I[mw], Mt))
+                if ia in vicine:
+                    VICINO_CANTONALE.append(('facciata', a[0], nome, centro, vicine[ia],
+                                             len(APERTURE) if a[0] in ('finestra', 'porta') else None))
             if stile == 'graticcio' and k >= 1:
                 travi(det, W, z0, h, yface, verso, ap)
             Y = lambda d, yface=yface, verso=verso: yface - verso * d
@@ -1476,6 +1572,7 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
                     box(det, (xa, Y(-0.06), z0), (xb, Y(0.0), z0 + h), I['legno_travi'])
                 box(det, (0.0, Y(-0.06), z0 + h - 0.18), (W, Y(0.0), z0 + h), I['legno_travi'])
             if (stile == 'intonaco') or (k == 0 and stile == 'graticcio'):
+                registra_cantonali(nome, M, W, yface, verso, z0, z0 + h)
                 z = z0; alt = 0
                 while z < z0 + h - 0.05:
                     wq = 0.42 if alt % 2 == 0 else 0.26
@@ -3469,17 +3566,46 @@ def _separatori(G):
         m[c] = True
     return m
 
-def _cordolo(bm, Q, wl, wr, z0, z1, mi):
-    """Cordolo lungo la polilinea Q: largo wl a sinistra e wr a destra del verso di percorrenza (giunti a spigolo), dalla
-    quota z0 alla z1; cima, fianchi e testate (il fondo sta sotto il suolo)."""
+def _conci(a, b, k0):
+    """Divide il tratto [a, b] (ascisse lungo il confine) in conci di lunghezza CORDOLI['pietre'] a ciclo da k0,
+    riscalate perche' finisca con un concio intero; fra due conci la fuga CORDOLI['giunto'] (i capi restano dove sono)."""
+    P = CORDOLI['pietre']; n = max(1, round((b - a) / (sum(P) / len(P))))
+    w = [P[(k0 + i) % len(P)] for i in range(n)]; f = (b - a) / sum(w); g = CORDOLI['giunto'] / 2
+    out = []; s = a
+    for i, x in enumerate(w):
+        e = b if i == n - 1 else s + x * f
+        out.append((s + (g if i else 0.0), e - (g if i < n - 1 else 0.0)))
+        s = e
+    return out
+
+def _cordolo(bm, Q, wl, wr, z0, z1, mi, k=0):
+    """Concio di cordolo lungo la polilinea Q: largo wl a sinistra e wr a destra del verso di percorrenza (giunti a
+    spigolo), dalla quota z0 alla z1; cima, fianchi e testate (il fondo sta sotto il suolo). UV in metri dentro il
+    blocco CORDOLI_BLOCCHI scelto da k (lungo il concio sulla u, di traverso e in altezza sulla v): ogni concio sembra
+    una pietra a se'. Niente numeri casuali."""
     L = scosta(Q, wl); R = scosta(Q, -wr)
     lt = [bm.verts.new((x, y, z1)) for x, y in L]; rt = [bm.verts.new((x, y, z1)) for x, y in R]
     lb = [bm.verts.new((x, y, z0)) for x, y in L]; rb = [bm.verts.new((x, y, z0)) for x, y in R]
-    for k in range(len(Q) - 1):
-        for f in ((rt[k], rt[k + 1], lt[k + 1], lt[k]), (lt[k], lt[k + 1], lb[k + 1], lb[k]), (rb[k], rb[k + 1], rt[k + 1], rt[k])):
-            bm.faces.new(f).material_index = mi
-    bm.faces.new((lt[0], lb[0], rb[0], rt[0])).material_index = mi
-    bm.faces.new((rt[-1], rb[-1], lb[-1], lt[-1])).material_index = mi
+    uvl = bm.loops.layers.uv.verify(); T = CORDOLI['tile']; m = 0.015
+    s = [0.0]
+    for q0, q1 in zip(Q, Q[1:]):
+        s.append(s[-1] + math.hypot(q1[0] - q0[0], q1[1] - q0[1]))
+    Lc = s[-1]; W = wl + wr; H = z1 - z0
+    u0, u1, v0, v1 = CORDOLI_BLOCCHI[(k * 3) % len(CORDOLI_BLOCCHI)]
+    su = min(1.0, (u1 - u0 - 2 * m) * T / max(Lc, 1e-6)); sv = min(1.0, (v1 - v0 - 2 * m) * T / max(W, H))
+    if (k // len(CORDOLI_BLOCCHI)) % 2:   # un giro si' e uno no il blocco si legge al rovescio
+        s = [Lc - x for x in s]
+    def faccia(vs, xy, lungo=True):
+        f = bm.faces.new(vs); f.material_index = mi
+        for l, (x, y) in zip(f.loops, xy):
+            l[uvl].uv = ((u0 + m) * T + x * (su if lungo else 1.0), (v0 + m) * T + y * sv)
+    for j in range(len(Q) - 1):
+        a, b = s[j], s[j + 1]
+        faccia((rt[j], rt[j + 1], lt[j + 1], lt[j]), ((a, 0), (b, 0), (b, W), (a, W)))
+        faccia((lt[j], lt[j + 1], lb[j + 1], lb[j]), ((a, 0), (b, 0), (b, H), (a, H)))
+        faccia((rb[j], rb[j + 1], rt[j + 1], rt[j]), ((a, H), (b, H), (b, 0), (a, 0)))
+    faccia((lt[0], lb[0], rb[0], rt[0]), ((W, 0), (W, H), (0, H), (0, 0)), False)
+    faccia((rt[-1], rb[-1], lb[-1], lt[-1]), ((0, 0), (0, H), (W, H), (W, 0)), False)
 
 def suolo_dei_luoghi(coll, *interni):
     """La carta dei luoghi e il suolo che ne viene, a scena costruita (muri e steccati sono gia' oggetti):
@@ -3494,8 +3620,9 @@ def suolo_dei_luoghi(coll, *interni):
        (strade: Selciato; ronda: Strada_di_ronda; giardini: prato e vialetti di giardino()): Vicoli_e_cortili (lastricato),
        Vicoli_terra (terra battuta), Orti_fondo, e Selciato_bordi dove il corridoio della strada non e' coperto dal
        selciato (il suo bordo e' irregolare);
-    4) cordoli: ogni confine fra due materiali diversi che non sta sotto un muro, una facciata o uno steccato
-       (_separatori) prende un cordolo di pietra (CORDOLI).
+    4) cordoli: ogni confine fra un suolo di pietra (CORDOLI_PIETRA) e terra battuta, orti o prati che non sta sotto
+       un muro, una facciata o uno steccato (_separatori) prende un cordolo di conci di pietra (CORDOLI); fra due
+       suoli di pietra (selciato e lastricato) niente cordolo.
     Nessun numero casuale. Restituisce le aree per luogo e per materiale e la lunghezza dei cordoli."""
     t0 = time.time(); TIPI = SUOLO_PRIORITA
     MC = mura_orarie()
@@ -3589,8 +3716,9 @@ def suolo_dei_luoghi(coll, *interni):
     Gs = _GrigliaLeggera(margine=8.0, passo=CORDOLI['griglia'])
     sep = _dilata(_separatori(Gs).reshape(Gs.ny, Gs.nx), CORDOLI['coperto'] / Gs.passo).ravel()
     t3 = time.time()
-    bm = nuovo_bm(); lung = {}; confine = {}; pezzi = 0; z0, z1 = CORDOLI['quote']
+    bm = nuovo_bm(); lung = {}; confine = {}; pezzi = 0; nconci = 0; z0, z1 = CORDOLI['quote']
     for (ms, md), lati in sorted(catene.items()):
+        segna = (ms in CORDOLI_PIETRA) != (md in CORDOLI_PIETRA)   # pietra contro terra, orto o prato
         succ = {}; entra = {}
         for u, v in lati:
             succ.setdefault(u, []).append(v); entra[v] = entra.get(v, 0) + 1
@@ -3626,6 +3754,8 @@ def suolo_dei_luoghi(coll, *interni):
             x = np.interp(s, sc, P[:, 0]); y = np.interp(s, sc, P[:, 1])
             c, ok = Gs.celle(x, y); cop = np.ones(n, bool); cop[ok] = sep[c]
             confine[(ms, md)] = confine.get((ms, md), 0.0) + Lt
+            if not segna:
+                continue
             scop = np.flatnonzero(np.diff(np.r_[0, (~cop).astype(np.int8), 0]))
             tratti = [[s[a], s[b - 1]] for a, b in zip(scop[::2], scop[1::2])]
             uniti = []
@@ -3638,17 +3768,20 @@ def suolo_dei_luoghi(coll, *interni):
                 if b - a < CORDOLI['minimo']:
                     continue
                 a = max(0.0, a - CORDOLI['allunga']); b = min(Lt, b + CORDOLI['allunga'])
-                dentro_ = (sc > a + 1e-4) & (sc < b - 1e-4)
-                Q = [(float(np.interp(a, sc, P[:, 0])), float(np.interp(a, sc, P[:, 1])))]
-                Q += [tuple(q) for q in P[dentro_]]
-                Q.append((float(np.interp(b, sc, P[:, 0])), float(np.interp(b, sc, P[:, 1]))))
-                Q = [q for k, q in enumerate(Q) if k == 0 or math.hypot(q[0] - Q[k - 1][0], q[1] - Q[k - 1][1]) > 1e-4]
-                if len(Q) < 2:
-                    continue
-                _cordolo(bm, Q, wl, wr, z0, z1, 0); pezzi += 1
+                for ca, cb in _conci(a, b, nconci):
+                    dentro_ = (sc > ca + 1e-4) & (sc < cb - 1e-4)
+                    Q = [(float(np.interp(ca, sc, P[:, 0])), float(np.interp(ca, sc, P[:, 1])))]
+                    Q += [tuple(q) for q in P[dentro_]]
+                    Q.append((float(np.interp(cb, sc, P[:, 0])), float(np.interp(cb, sc, P[:, 1]))))
+                    Q = [q for k, q in enumerate(Q) if k == 0 or math.hypot(q[0] - Q[k - 1][0], q[1] - Q[k - 1][1]) > 1e-4]
+                    if len(Q) < 2:
+                        continue
+                    _cordolo(bm, Q, wl, wr, z0, z1 + CORDOLI['sbalzo'] * ((nconci * 5) % 3 - 1), 0, nconci)
+                    nconci += 1
+                pezzi += 1
                 lung[(ms, md)] = lung.get((ms, md), 0.0) + (b - a)
     if len(bm.faces):
-        ob = oggetto("Cordoli", bm, ['pietra_cornici'], coll, ricalcola=False); uv_finale(ob); smussa(ob, 0.01)
+        ob = oggetto("Cordoli", bm, ['pietra_cordoli'], coll, ricalcola=False); smussa(ob, CORDOLI['smusso'])   # UV da _cordolo
     else:
         bm.free()
     # riassunto
@@ -3662,7 +3795,7 @@ def suolo_dei_luoghi(coll, *interni):
     print("   aree per materiale (m2):", {k: round(v) for k, v in sorted(aree_m.items())},
           f"- bordi del selciato rifatti: {A[bordi].sum():.1f} m2")
     print(f"   confini fra materiali: {sum(confine.values()):.0f} m, di cui scoperti con cordolo {sum(lung.values()):.0f} m "
-          f"in {pezzi} pezzi:", {f"{a}/{b}": f"{lung.get((a, b), 0):.0f} su {confine[(a, b)]:.0f} m" for (a, b) in sorted(confine)})
+          f"in {pezzi} pezzi ({nconci} conci; fra due suoli di pietra niente cordolo):", {f"{a}/{b}": f"{lung.get((a, b), 0):.0f} su {confine[(a, b)]:.0f} m" for (a, b) in sorted(confine)})
     return dict(luoghi=aree_l, materiali=aree_m, confini=confine, cordoli=lung, pezzi=pezzi)
 
 def percorsi(inn, correggi=True, cartella=None):
@@ -3748,6 +3881,7 @@ def _muri_oggetto(o):
             'VE': np.array([n == 'vetro' for n in nomi], bool)[mi],
             'AN': np.array([n in ('assi', 'tavole') or n.startswith('imposte') for n in nomi], bool)[mi]
                   & (np.abs(nz[2::3]) < 0.3),
+            'TE': np.array([n in ('pietra_cornici', 'legno_travi') for n in nomi], bool)[mi],   # cornice e telaio
             'conta': (nv, npo, len(me.loops))}
 
 def _poligoni(LV, LS, LT, sel):
@@ -3788,13 +3922,27 @@ def _scena_muri(memoria=None):
     LT = np.concatenate([d['lt'] for d in dati])
     A = np.concatenate([d['A'] for d in dati]); CH = np.concatenate([d['CH'] for d in dati])
     VE = np.concatenate([d['VE'] for d in dati]); AN = np.concatenate([d['AN'] for d in dati])
+    TE = np.concatenate([d['TE'] for d in dati])
     OB = np.concatenate([np.full(len(d['A']), oi) for oi, d in enumerate(dati)])
     inizio = np.cumsum([0] + [len(d['A']) for d in dati])
     # i raggi vedono solo muri e tetti (niente aperture: il davanzale ha il retro sul piano del muro)
     bvh = BVHTree.FromPolygons(V.tolist(), _poligoni(LV, LS, LT, np.nonzero(CH & (A == 0))[0]),
                                all_triangles=False, epsilon=0.0)
 
-    return obs, V, (LV, LS, LT), A, CH, VE, AN, OB, inizio, bvh
+    return obs, V, (LV, LS, LT), A, CH, VE, AN, TE, OB, inizio, bvh
+
+def vicino_cantonale(nome, p, n, e, zA, zB):
+    """Un'apertura con il centro in p (mondo), larga 2e col suo ingombro, alta da zA a zB, sulla facciata che guarda
+    verso n, sta a meno di CANTONALE_LARG + CANTONALE_MARGINE da una colonna di cantonali dell'edificio 'nome'?
+    Restituisce la distanza (m) fra l'ingombro e lo spigolo piu' vicino, o None se e' abbastanza lontana."""
+    vicina = None
+    for (c0, tq, nq, za, zb) in CANTONALI.get(nome, ()):
+        if n.dot(nq) < 0.9 or abs((p - c0).dot(nq)) > 0.6 or zB < za or zA > zb:
+            continue
+        d = (p - c0).dot(tq) - e
+        if d < CANTONALE_LARG + CANTONALE_MARGINE - 0.01 and (vicina is None or d < vicina):
+            vicina = d
+    return vicina
 
 BVH_MURI = [None]   # BVH dei muri dell'ultimo controllo, se dopo non e' cambiato nulla (lo riusa riapri_facciate)
 
@@ -3805,7 +3953,7 @@ def controlla_aperture(togli=True, davanti=0.6, memoria=None):
     era scavata col booleano il foro si richiude con un tassello di muro. Restituisce l'elenco delle sbagliate:
     (tipo, motivo, oggetto, centro, verso esterno, distanza dell'ostacolo, numero dell'apertura).
     'memoria': vedi _scena_muri (gli oggetti corretti qui ne escono)."""
-    obs, V, (LV, LS, LT), A, CH, VE, AN, OB, inizio, bvh = _scena_muri(memoria)
+    obs, V, (LV, LS, LT), A, CH, VE, AN, TE, OB, inizio, bvh = _scena_muri(memoria)
 
     def primo(o, d, dist, mia):
         """Distanza del primo muro o tetto lungo il raggio, o None."""
@@ -3850,6 +3998,14 @@ def controlla_aperture(togli=True, davanti=0.6, memoria=None):
                 dist = primo(punto(vs + fs * vhs, vz + fz * vhz, vd.max() + 0.003), n, davanti, k)
                 if dist is not None:
                     motivo = 'contro un muro'; break
+        # 3) lontano dai cantonali (CANTONALI_REGOLA): conta l'ingombro di cornice, davanzale, soglia e telaio, non le
+        #    imposte aperte ne' la lanterna. In costruzione le aperture si spostano gia' (lontano_dai_cantonali): qui
+        #    restano solo i casi sfuggiti, che si tolgono
+        if motivo is None and CANTONALI_REGOLA and o.name in CANTONALI:
+            ff = [i for i in idx if TE[i]] or idx
+            ts, tz, ths, thz, td = sagoma(ff)
+            if vicino_cantonale(o.name, punto(ts, tz, float(td.mean())), n, ths, tz - thz, tz + thz) is not None:
+                motivo = 'vicino a un cantonale'
         if motivo:
             sbagliate.append((tipo, motivo, o.name, punto(cs, cz, fronte), n, dist if motivo == 'contro un muro' else None, k))
             per_oggetto.setdefault(oi, []).append((k, [i - inizio[oi] for i in idx], tassello))
@@ -3918,6 +4074,8 @@ def riapri_facciate(tolte, passo=0.2, interasse=1.8):
                     if h is None:
                         return None
                     d = h.dot(n)
+                    if CANTONALI_REGOLA and vicino_cantonale(nome, P(s0, (zA + zB) / 2, d), n, w / 2 + 0.16, zA, zB) is not None:
+                        return None   # mazzette e davanzale di finestra_finta: 0,16 m oltre il vano per lato
                     for (fs, z_) in ((-1, zA - 0.08), (1, zA - 0.08), (-1, zB + 0.13), (1, zB + 0.13)):
                         h = bvh.ray_cast(P(s0 + fs * (w / 2 + 0.11), z_, d + 0.3), -n, 0.45)
                         if h[0] is None or abs(h[0].dot(n) - d) > 0.06:
@@ -3933,9 +4091,13 @@ def riapri_facciate(tolte, passo=0.2, interasse=1.8):
                     if all(abs(c2.dot(t) - s0) > w / 2 + hs2 + 0.4 or abs(c2.z - (zA + zB) / 2) > 1.2
                            for (c2, hs2) in rimaste):
                         return d
+                fatte = set()   # due piani col centro sotto i 3 m davano la stessa fila due volte (finestre doppie)
                 for cz in sorted({round(i[3], 1) for i in info}):
                     zA, zB = (1.1, 2.0) if cz < 3.0 else (cz - 0.55, cz + 0.6)
                     w = 0.7 if cz < 3.0 else 0.75
+                    if (round(zA, 2), round(zB, 2)) in fatte:
+                        continue
+                    fatte.add((round(zA, 2), round(zB, 2)))
                     s0 = min(ss) - 1.5; riga = []
                     while s0 <= max(ss) + 1.5:
                         if all(abs(s0 - q[0]) >= interasse for q in riga):
@@ -3944,6 +4106,11 @@ def riapri_facciate(tolte, passo=0.2, interasse=1.8):
                                 riga.append((s0, d))
                         s0 += passo
                     posti += [(q, zA, zB, w, d) for (q, d) in riga]
+                for (q, zA, zB, w, d) in posti:   # conteggio (con la regola non ce ne sono)
+                    pc_ = P(q, (zA + zB) / 2, d)
+                    dv = vicino_cantonale(nome, pc_, n, w / 2 + 0.16, zA, zB)
+                    if dv is not None:
+                        VICINO_CANTONALE.append(('riaperta', 'finestra', nome, pc_, f"lasciata a {dv:.2f} m", None))
                 if posti:
                     bm = nuove.setdefault(nome, nuovo_bm())
                     try:
@@ -5497,29 +5664,32 @@ def curva(nome, tratti, raggio, mat, coll, tappi=False):
 # getti della fontana: (velocita' d'uscita m/s, alzo in gradi sopra l'orizzontale). Gli impatti (stampati nel log)
 # vanno copiati in web/src/fontana.js (ALTO.r, BASSO.r): increspature e schizzi partono da li'
 GETTI_FONTANA = {'alti': (1.15, 10.0), 'bassi_a': (1.35, 10.0), 'bassi_b': (1.15, 8.0)}
-ROTTURA_GETTO = 0.72   # frazione del tempo di volo oltre la quale il getto continuo si spezza in gocce
-GOCCE_GETTO = ((0.77, 0.82), (0.86, 0.895), (0.925, 0.95), (0.962, 0.982))   # gocce: (inizio, fine) nel tempo di volo
+FINE_GETTO = 0.04      # il getto resta continuo fino a tanti m sopra il pelo dell'acqua
+GOCCIA_GETTO = (0.018, 0.012, 0.6)   # goccia sotto il getto (un getto su tre): quota del centro sopra il pelo (m),
+                                     # altezza della goccia (m), raggio relativo a quello del getto li'
 GRAVITA = 9.81
 
-def getto(p0, ang, v, alzo, z_acqua, k=0, n=16):
+def getto(p0, ang, v, alzo, z_acqua, k=0, n=20):
     """Getto balistico da p0 (x, y, z) in direzione orizzontale ang (rad), velocita' v (m/s), alzo in gradi, fino al
     pelo dell'acqua z_acqua. Punti a tempi uguali; raggio relativo sqrt(v / velocita' nel punto): la portata e'
-    costante, l'acqua accelera cadendo e il getto si assottiglia. Oltre ROTTURA_GETTO si spezza in gocce allungate
-    (la coda sottile in alto, la testa piu' grossa in basso), sfasate da getto a getto con k (niente RNG).
-    Restituisce (tratti, distanza orizzontale dell'impatto sul pelo dell'acqua)."""
+    costante, l'acqua accelera cadendo e il getto si assottiglia. Continuo fino a FINE_GETTO sopra il pelo, con la
+    punta arrotondata; sotto, un getto su tre (scelto con k, niente RNG) ha una goccia piccola sulla stessa
+    traiettoria (GOCCIA_GETTO). Restituisce (tratti, distanza orizzontale dell'impatto sul pelo dell'acqua)."""
     vx, vz = v * math.cos(math.radians(alzo)), v * math.sin(math.radians(alzo))
     def volo(z1):
         return (vz + math.sqrt(vz * vz + 2 * GRAVITA * (p0[2] - z1))) / GRAVITA
-    T = volo(z_acqua - 0.02)              # la goccia finale entra di poco nell'acqua
     c, s = math.cos(ang), math.sin(ang)
     def punto(t, kr=1.0):
         d = vx * t; vel = math.hypot(vx, vz - GRAVITA * t)
         return (p0[0] + c * d, p0[1] + s * d, p0[2] + vz * t - GRAVITA * t * t / 2, kr * math.sqrt(v / vel))
-    continuo = [punto(ROTTURA_GETTO * T * i / n) for i in range(n)] + [punto(ROTTURA_GETTO * T, 0.6)]
-    sp = 0.012 * ((k * 7) % 3 - 1)
-    gocce = [[punto((a + sp) * T, 0.3), punto((a + sp + (b - a) * 0.6) * T, 1.0), punto((b + sp) * T, 0.55)]
-             for a, b in GOCCE_GETTO]
-    return [continuo] + gocce, vx * volo(z_acqua)
+    tf = volo(z_acqua + FINE_GETTO)
+    continuo = [punto(tf * i / n) for i in range(n)] + [punto(tf, 0.6)]
+    tratti = [continuo]
+    if k % 3 == 0:
+        h, lg, kr = GOCCIA_GETTO
+        t1, t2 = volo(z_acqua + h + lg / 2), volo(z_acqua + h - lg / 2)
+        tratti.append([punto(t1, 0.35 * kr), punto((t1 + t2) / 2, kr), punto(t2, 0.5 * kr)])
+    return tratti, vx * volo(z_acqua)
 
 def fontana(coll):
     mats = ['pietra_cornici', 'pietra_blocchi', 'acqua', 'ferro']
@@ -6001,6 +6171,14 @@ def main():
             if luogo != 'altro':
                 print("   ", luogo, nome, "centro", tuple(round(v, 1) for v in c), "verso", tuple(round(v, 2) for v in n),
                       "finestre rimesse:", np_)
+        tolte = {s_[6] for s_ in sb}
+        vive = [v for v in VICINO_CANTONALE if v[5] is None or v[5] not in tolte]   # le tolte dal controllo non ci sono piu'
+        print(f"Aperture a meno di {CANTONALE_LARG + CANTONALE_MARGINE:.2f} m da un cantonale "
+              f"({'regola attiva: spostate o tolte' if CANTONALI_REGOLA else 'solo conteggio: lasciate'}): {len(vive)}",
+              {k_: sum(1 for v in vive if (v[0], v[1], v[4].split(' ')[0]) == k_)
+               for k_ in sorted({(v[0], v[1], v[4].split(' ')[0]) for v in vive})})
+        for (orig, tipo, nome, c, esito, kap) in vive:
+            print(f"    {orig} {tipo} {nome} ({c.x:.2f}; {c.y:.2f}; {c.z:.2f}) {esito}")
     print("Balconi con porta-finestra:", len(BALCONI))
     for (c, n) in BALCONI:
         print("    balcone", tuple(round(v, 1) for v in c), "verso", tuple(round(v, 2) for v in n))

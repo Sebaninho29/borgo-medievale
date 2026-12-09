@@ -5,7 +5,7 @@
 //   un'ondulazione lieve di tutta la superficie; si piega la normale, quindi si muovono i riflessi del cielo
 // - schizzi: poche particelle (232) nei punti d'impatto, solo nei preset medio e alto
 // Geometria da genera_quartiere.py, fontana(): centro nell'origine, getti a parabola (GETTI_FONTANA) che si
-// assottigliano e finiscono in gocce. 4 getti alti cadono a r = 0,78 m nella vasca alta (pelo dell'acqua a z = 2,29),
+// assottigliano e restano continui fino a 4 cm dal pelo dell'acqua (FINE_GETTO; un getto su tre con una goccia sotto). 4 getti alti cadono a r = 0,78 m nella vasca alta (pelo dell'acqua a z = 2,29),
 // 16 getti bassi a r = 1,97 / 1,84 m (alternati ogni 22,5 gradi) nella vasca bassa (z = 0,66). Gli impatti sono
 // stampati nel log del generatore ("Fontana: impatti dei getti"): se cambiano i getti, aggiornare ALTO.r e BASSO.r.
 // I punti sono simmetrici, quindi valgono uguali nelle coordinate di three (x, z = -y di Blender).

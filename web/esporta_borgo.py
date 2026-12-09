@@ -35,7 +35,8 @@ CAMPAGNA_VICINA = 400.0     # m: il prato con tutti i vertici entro questa dista
                             # (la campagna lontana, fino a 2,5 km, quantizzata in un pezzo solo ha ~8 cm di precisione)
 SEMPLIFICA_INTERNI = False  # True = case interne con finestre dipinte (meno triangoli, brutte da vicino)
 LATO_TEX_SUOLO = 2048       # suolo vicino al giocatore: texture piu' fini
-SUOLO = {'selciato', 'terra', 'terra_erbosa'}   # 2k: strade e cortili; fossato e campagna restano a 1k
+SUOLO = {'selciato', 'terra', 'terra_erbosa', 'pietra_cordoli'}   # 2k: strade, cortili e cordoli (visti da
+                            # vicino); fossato e campagna restano a 1k
 CONTRASTO_TERRA = 0.6       # la terra battuta, schiarita, diventava troppo contrastata
 TETTI_WEB = {'coppi_web', 'ardesia_web', 'paglia_web', 'coppi_vecchi_web'}
 A_RIGHE = ('telo_', 'tenda', 'stendardo', 'festone')   # tessuti a righe: le UV hanno un verso, non riproiettarle

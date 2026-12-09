@@ -45,6 +45,12 @@ prove.push(['steccato dell\'orto (lato sud)', [P(82.6, -36.6), P(82.6, -32.4)], 
 prove.push(['steccato dell\'orto (lato nord)', [P(84.6, -28.2), P(84.6, -32.4)], 0, 'ferma', 0.25]);
 prove.push(['steccato dell\'orto (lato ovest)', [P(79.4, -31.6), P(84.0, -31.6)], 0, 'ferma', 0.25]);
 for (const x of [66.05, 66.85, 67.65]) prove.push([`cassa singola (${x}; 16,25)`, [P(x, 13.7), P(x, 17.5)], 0, 'ferma', 0.25]);
+// cordoli (cima 7-9 cm sopra il suolo) da scavalcare camminando: confine Mercanti / Borgo popolare, lastricato a nord,
+// terra battuta a sud
+for (const x of [78.0, 80.0]) {
+  prove.push([`cordolo (${x}; -24) verso la terra`, [P(x, -21.5), P(x, -27.0)], 0, 'sale', 0.02]);
+  prove.push([`cordolo (${x}; -24) verso il lastricato`, [P(x, -27.0), P(x, -21.5)], 0, 'sale', 0.02]);
+}
 // scale gia' percorribili: torre dei nobili (alzate 0,20 m) fino alla porta
 prove.push(['scala della torre (0,20 m)', [P(-42.13, 5.0), P(-42.13, 2.6), P(-42.13, 0.45), P(-44.6, 0.45), P(-45.25, 0.45), P(-45.25, 0.2)], 0, 'sale', 3.2]);
 
