@@ -196,6 +196,7 @@ SUOLO_QUOTA   = 0.015         # quota (m) di lastricato, terra battuta e fondo d
 SUOLO_LATO    = 4.0           # lato massimo dei triangoli del suolo dei luoghi (m)
 RONDA_DENTRO  = 5.0           # bordo interno della strada di ronda (m dall'asse delle mura): linea dritta, parallela
 GIARDINO_MURO = 0.4           # spessore del muro dei giardini: il loro prato comincia qui dentro (m)
+ARGANO_CASSA = (0.7, 0.5, 0.5, 4.55, 5.4, 0.12)   # cassa appesa all'argano della Casa del mercante: largh., prof., alt., quota fondo, quota anello, rotazione (rad)
 SOGLIE_GIARDINI = True        # varchi dei giardini: soglia di cordolo centrata nel varco e nello spessore del muro,
                               # da pilastro a pilastro (False: il cordolo automatico sul bordo del prato)
 CANCELLETTO = 0.65            # mezza luce del cancelletto degli orti (m): un palo per lato, le traverse finiscono sui pali
@@ -4683,6 +4684,36 @@ def cassa(det, M, w=0.7, d=0.5, h=0.5):
     for z in (0.04, h - 0.08):   # assi di rinforzo
         _bx(det, M, (-0.015, -0.015, z), (w + 0.015, d + 0.015, z + 0.06), 'legno_travi')
 
+def fune(det, M, p, q, r=0.012, mat='juta'):
+    """Tratto di fune dritto da p a q (cilindro a 6 lati)."""
+    p, q = Vector(p), Vector(q); d = q - p
+    R = d.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+    lathe(det, [(r, 0.0), (r, d.length)], 6, I[mat], M @ Matrix.Translation(p) @ R)
+
+def cassa_appesa(det, M, x, y, dim, zfune):
+    """Cassa issata dall'argano: due funi la cingono (sopra, sotto e ai lati), quattro bracci salgono dagli
+    spigoli delle legature a un anello di ferro, e la fune dell'argano sale dall'anello alla carrucola (zfune)."""
+    w, d, h, z0, zanello, rot = dim
+    Mc = M @ T(x, y, z0) @ RZ(rot)
+    cassa(det, Mc @ T(-w / 2, -d / 2, 0), w, d, h)
+    e, lb = 0.022, 0.04   # spessore e larghezza delle legature
+    for bx in (-w * 0.3, w * 0.3):   # due legature attorno alla cassa, in piani perpendicolari al lato lungo
+        x0, x1 = bx - lb / 2, bx + lb / 2
+        _bx(det, Mc, (x0, -d / 2 - 0.016 - e, h + 0.015), (x1, d / 2 + 0.016 + e, h + 0.015 + e), 'juta')   # sopra
+        _bx(det, Mc, (x0, -d / 2 - 0.016 - e, -e), (x1, d / 2 + 0.016 + e, 0.0), 'juta')                    # sotto
+        for sy in (-1, 1):   # ai lati, fuori dalle assi di rinforzo
+            y0, y1 = sorted((sy * (d / 2 + 0.016), sy * (d / 2 + 0.016 + e)))
+            _bx(det, Mc, (x0, y0, -e), (x1, y1, h + 0.015 + e), 'juta')
+    anello = Vector((0.0, 0.0, zanello - z0))
+    for bx in (-w * 0.3, w * 0.3):   # bracci: dagli spigoli superiori delle legature all'anello
+        for sy in (-1, 1):
+            fune(det, Mc, (bx, sy * (d / 2 + 0.02), h + 0.03), anello, 0.011)
+    lathe(det, [(0.05, -0.012), (0.062, 0.0), (0.05, 0.012), (0.038, 0.0)], 12, I['ferro'],
+          Mc @ T(0, 0, zanello - z0 + 0.05) @ RX(math.pi / 2), chiuso=True)
+    fune(det, M, (x, y, zanello + 0.1), (x, y, zfune), 0.012)
+    for _ in range(113):   # il sacco che c'era prima usava 113 numeri di RNG: la sequenza (e il borgo) non cambia
+        rr(0.0, 1.0)
+
 def carretto(det, M):
     """Carretto a due ruote con stanghe."""
     _bx(det, M, (-1.1, -0.6, 0.62), (1.1, 0.6, 0.7), 'assi')
@@ -5143,16 +5174,14 @@ def casa_mercante(coll, pav):
             xa = xc + sx * 0.7
             x0, x1 = sorted((xa, xa + sx * 0.06))
             _bx(det, Mb, (x0, -0.72, z0 + 0.15), (x1, -0.02, z0 + 2.3), 'assi')
-    # argano: trave sporgente sotto il colmo, carrucola, fune e sacco appeso
+    # argano: trave sporgente sotto il colmo, carrucola, fune e cassa legata appesa
     za = zt + 1.65
     _bx(det, Mb, (xc - 0.12, -1.7, za), (xc + 0.12, 0.6, za + 0.22), 'legno_travi')
     prism(det, [(-1.0, za + 0.22), (-0.2, za + 0.2), (-0.2, za + 0.32)], xc - 0.06, xc + 0.06, I['legno_travi'], 'x', Mb)
     for sx in (-1, 1):
         _bx(det, Mb, (xc + sx * 0.25 - 0.2, -1.8, za + 0.42), (xc + sx * 0.25 + 0.2, 0.1, za + 0.5), 'coppi')
     lathe(det, [(0.2, -0.03), (0.2, 0.03)], 16, I['legno_grezzo'], Mb @ T(xc, -1.5, za - 0.12) @ RY(math.pi / 2))
-    _bx(det, Mb, (xc + 0.19, -1.52, 5.2), (xc + 0.21, -1.48, za - 0.12), 'juta')
-    sacco(det, xc + 0.2, -1.5, I['juta'], Mb @ T(0, 0, 4.6), 0.4)
-    _bx(det, Mb, (xc + 0.17, -1.53, 5.05), (xc + 0.23, -1.47, 5.2), 'juta')
+    cassa_appesa(det, Mb, xc + 0.2, -1.5, ARGANO_CASSA, za - 0.12)
     # merci: casse, sacchi e botti davanti e di lato
     for i in range(4):
         cassa(det, M @ T(0.4 + i * 0.8, -0.1, 0) @ RZ(rr(-0.08, 0.08)))
