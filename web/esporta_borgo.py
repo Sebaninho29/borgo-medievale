@@ -1170,8 +1170,11 @@ def main():
         verticali = np.repeat(np.abs(nz) < 0.3, quanti)
         t = np.clip(zv[vi] / 3.0, 0.0, 1.0); t = t * t * (3 - 2 * t)
         ao[verticali] = (0.55 + 0.45 * t)[verticali]
-        xv, yv = co[0::3][vi], co[1::3][vi]   # fontana: vasca e getti dentro l'acqua, la cottura li annerisce
-        fontana = (np.hypot(xv, yv) < 4.0) & (zv[vi] < 3.8)
+        # fontana: vasca e getti dentro l'acqua, la cottura li annerisce. Solo dentro il bordo della vasca bassa
+        # (faccia interna a 2,42 m dal centro, esterna da 2,75): fino a 4 m schiariva anche i due gradini della base
+        # (3,25 e 3,6 m), alzate e pedate diventavano uguali e il gradino sembrava interrompersi negli angoli
+        xv, yv = co[0::3][vi], co[1::3][vi]
+        fontana = (np.hypot(xv, yv) < 2.6) & (zv[vi] < 3.8)
         ao[fontana] = np.maximum(ao[fontana], 0.9)
         # vetri (anche delle bifore, incassati 20 cm): l'AO cotta spegneva il riflesso del cielo, nero pieno
         mi = np.empty(len(me.polygons), np.int64); me.polygons.foreach_get('material_index', mi)
