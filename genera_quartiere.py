@@ -26,7 +26,15 @@ MARGINE_MURA  = 4.5           # distanza minima (m) delle case dall'asse delle m
 RIEMPI_ISOLATI = True         # case sul retro, cortili, rimesse e vicoli dentro gli isolati
 FILE_INTERNE  = 3             # file di case sul retro, parallele a ogni strada
 MURA_ALTEZZA  = 7.4           # quota del camminamento (con parapetto e merli le mura arrivano a ~9 m)
-FOSSATO       = True          # fossato asciutto fuori dalle mura, con ponti di legno davanti alle porte
+FOSSATO       = True          # fossato fuori dalle mura, con ponti di legno davanti alle porte
+FOSSATO_ACQUA = -0.9          # quota del pelo dell'acqua nel fossato (fondo a -1,4: 50 cm, si cammina) - None = asciutto
+# sponde a tre fasce (erba in alto, terra, fango sopra l'acqua) e ciglio irregolare: quote delle fasce (m), ampiezza
+# delle ondulazioni dei confini (m) e lunghezze d'onda (m) lungo il fossato; generatore casuale a parte (SEED + 41)
+SPONDE = dict(erba=-0.36, erba_var=0.2, fango=0.3, fango_var=0.08, ciglio=0.32, ciglio_var=0.18,
+              ciglio_z=-0.08, ciglio_z_var=0.04, onde=(31.0, 13.0, 5.5, 3.1), passo=1.5, stacco=0.12)
+# canne lungo il bordo dell'acqua: ciuffi irregolari, piu' radi vicino ai ponti; generatore a parte (SEED + 43)
+CANNE = dict(passo=(6.0, 15.0), steli=(10, 18), altezza=(1.2, 2.0), raggio=(0.3, 0.7), fuori=0.45,
+             larghezza=(0.035, 0.05), libero_ponte=6.0, pieno_ponte=35.0, rado=0.3, spighe=0.12)
 N_BANCARELLE  = 10
 FESTONI       = True          # bandierine sopra il mercato
 # insegna della Locanda del Cinghiale: scritta pirografata (primo carattere che esiste; se nessuno, quello di Blender)
@@ -489,6 +497,16 @@ def acqua_getto():
     lw = _n(nt, 'ShaderNodeLayerWeight', 500, -400); lw.inputs['Blend'].default_value = 0.35
     nt.links.new(_intervallo(nt, lw.outputs['Facing'], 0.0, 1.0, 0.2, 0.95, 800, -400), b.inputs['Alpha'])
 
+def acqua_fossato():
+    """Acqua ferma del fossato: opaca, verde-bruna, lucida, appena increspata."""
+    m, nt, b, out = nuovo_mat('acqua_fossato')
+    b.inputs['Base Color'].default_value = (0.03, 0.042, 0.022, 1)
+    b.inputs['Roughness'].default_value = 0.06
+    b.inputs['IOR'].default_value = 1.33
+    no = _n(nt, 'ShaderNodeTexNoise', 500, -300); _in(no, 'Scale').default_value = 0.8; _in(no, 'Detail').default_value = 4
+    bu = _n(nt, 'ShaderNodeBump', 800, -300); bu.inputs['Strength'].default_value = 0.05
+    nt.links.new(no.outputs['Fac'], bu.inputs['Height']); nt.links.new(bu.outputs['Normal'], b.inputs['Normal'])
+
 def con_erba(m, quota=0.48):
     """Aggiunge chiazze d'erba (tinta verde sulla stessa texture) a un materiale fatto con pbr()."""
     nt = m.node_tree; L = nt.links
@@ -724,7 +742,11 @@ def crea_materiali():
     semplice('zucca', (0.7, 0.28, 0.03), 0.55)
     semplice('uva', (0.12, 0.02, 0.1), 0.3)
     semplice('bronzo', (0.4, 0.24, 0.1), 0.35, False, 0.0, metallo=1.0)
-    vetro(); acqua(); acqua_getto()
+    vetro(); acqua(); acqua_getto(); acqua_fossato()
+    # fango delle sponde del fossato: la terra del fossato bagnata (sul web la stessa immagine, scurita: citta.js)
+    pbr('fango', 'stony_dirt_path', tile=3.0, tinta=(1.7, 1.6, 1.4), var=0.0, sporco=0.0, rilievo=0.3)
+    semplice('canne', (0.3, 0.34, 0.12), 0.6, True, 0.22)          # canne del fossato (tono per stelo)
+    semplice('canne_spighe', (0.22, 0.12, 0.05), 0.85, True, 0.12)  # spighe a sigaro (tifa)
     m, nt, b, out = nuovo_mat('brace')   # brace della forgia e del forno: luce propria
     b.inputs['Base Color'].default_value = (0.9, 0.25, 0.03, 1)
     try:
@@ -5777,16 +5799,10 @@ def terreno(coll, porte):
         p0 = g['punto'] + n * (14.0 if FOSSATO else est)
         nastro(bm, [tuple(p0), tuple(p0 + g['dir'] * 60.0)], 2.4, 0.012, rng)
     in_su(bm); uv_finale(oggetto("Strada_di_ronda", bm, ['terra'], coll, ricalcola=False))
-    # fossato asciutto e campagna
-    bm = nuovo_bm()
+    # fossato (con l'acqua, le sponde a fasce e le canne) e campagna
     anelli = [(est, 0.0)] + ([(6.0, -1.4), (11.0, -1.4), (13.5, 0.0)] if FOSSATO else [])
-    for (d0, z0), (d1, z1) in zip(anelli, anelli[1:]):
-        anello(bm, scosta_chiusa(MC, d0), scosta_chiusa(MC, d1), z0, z1)
-    in_su(bm)
-    if len(bm.faces):
-        uv_finale(oggetto("Fossato", bm, ['terra_fossato'], coll, ricalcola=False))
-    else:
-        bm.free()
+    if FOSSATO:
+        fossato(coll, MC, porte, est)
     bm = nuovo_bm()
     bordo = scosta_chiusa(MC, anelli[-1][0])
     c = sum(bordo, Vector((0, 0))) / len(bordo)
@@ -5795,6 +5811,129 @@ def terreno(coll, porte):
     anello(bm, vicina, [c + (p - c).normalized() * 2500.0 for p in vicina], 0.0, 0.0)
     in_su(bm); uv_finale(oggetto("Campagna", bm, ['prato'], coll, ricalcola=False))
     return ob
+
+def fossato(coll, MC, porte, est):
+    """Fossato fuori dalle mura: profilo a trapezio (da est a 6 m scende a -1,4, fondo fino a 11 m, risale a 13,5 m),
+    sponde a fasce (erba in alto con il ciglio irregolare, terra, fango negli ultimi SPONDE['fango'] m sopra
+    l'acqua e sott'acqua), acqua ferma a FOSSATO_ACQUA (anello piatto, i bordi restano sotto le sponde) e ciuffi di
+    canne lungo il bordo dell'acqua. Numeri casuali da generatori propri: la sequenza del borgo non cambia."""
+    rng = random.Random(SEED + 41)
+    # punti lungo il fossato: per ogni campione j, punto = Q[j] + E[j] * d (d = distanza dall'asse delle mura;
+    # scosta_chiusa e' lineare in d, cosi' tutti gli anelli hanno gli stessi campioni)
+    P0, P1 = scosta_chiusa(MC, 0.0), scosta_chiusa(MC, 1.0); n = len(P0)
+    D = [b - a for a, b in zip(P0, P1)]; base = scosta_chiusa(MC, 8.5)
+    Q, E, S, s = [], [], [], 0.0
+    for k in range(n):
+        lk = (base[(k + 1) % n] - base[k]).length; m = max(1, round(lk / SPONDE['passo']))
+        for i in range(m):
+            t = i / m
+            Q.append(P0[k].lerp(P0[(k + 1) % n], t)); E.append(D[k].lerp(D[(k + 1) % n], t)); S.append(s + lk * t)
+        s += lk
+    L = s; nc = len(Q)
+    def onda():   # rumore liscio e chiuso sul giro (onde con un numero intero di periodi), in [-1, 1]
+        ondes = [(L / max(1, round(L / w)), rng.uniform(0, 2 * math.pi), a)
+                 for w, a in zip(SPONDE['onde'], (1.0, 0.7, 0.45, 0.3))]
+        tot = sum(a for _, _, a in ondes)
+        return [sum(a * math.sin(2 * math.pi * sj / w + f) for w, f, a in ondes) / tot for sj in S]
+    liv = FOSSATO_ACQUA if FOSSATO_ACQUA is not None else -1.4
+    dentro = lambda z: est + (6.0 - est) * (-z) / 1.4      # sponda interna: d alla quota z
+    fuori = lambda z: 11.0 + 2.5 * (z + 1.4) / 1.4          # sponda esterna
+    E_, F_ = SPONDE['erba'], SPONDE['fango']
+    profili = []   # per campione: [(d, z)] dagli anelli interni a quelli esterni
+    o = [onda() for _ in range(8)]
+    for j in range(nc):
+        ze_i = E_ + SPONDE['erba_var'] * o[0][j]; ze_o = E_ + SPONDE['erba_var'] * o[1][j]
+        zf_i = liv + F_ + SPONDE['fango_var'] * o[2][j]; zf_o = liv + F_ + SPONDE['fango_var'] * o[3][j]
+        ci = (est + SPONDE['ciglio'] + SPONDE['ciglio_var'] * o[4][j], SPONDE['ciglio_z'] + SPONDE['ciglio_z_var'] * o[5][j])
+        co = (13.5 - SPONDE['ciglio'] - SPONDE['ciglio_var'] * o[6][j], SPONDE['ciglio_z'] + SPONDE['ciglio_z_var'] * o[7][j])
+        # anelli in ordine lungo il profilo, almeno 'stacco' m l'uno dall'altro (con le ondulazioni grandi un confine
+        # poteva passare oltre il successivo e la sponda si ripiegava)
+        st = SPONDE['stacco']
+        de = max(dentro(ze_i), ci[0] + st); df = max(dentro(zf_i), de + st)
+        ge = min(fuori(ze_o), co[0] - st); gf = min(fuori(zf_o), ge - st)
+        z_d = lambda d: -(d - est) / (6.0 - est) * 1.4; z_f = lambda d: (d - 11.0) / 2.5 * 1.4 - 1.4
+        profili.append([(est, 0.0), ci, (de, z_d(de)), (df, z_d(df)), (6.0, -1.4),
+                        (11.0, -1.4), (gf, z_f(gf)), (ge, z_f(ge)), co, (13.5, 0.0)])
+    fasce = [1, 1, 0, 2, 2, 2, 0, 1, 1]   # materiale fra un anello e il successivo: 0 terra, 1 erba (prato), 2 fango
+    bm = nuovo_bm()
+    V = [[bm.verts.new((*(Q[j] + E[j] * d), z)) for (d, z) in profili[j]] for j in range(nc)]
+    for j in range(nc):
+        a, b = V[j], V[(j + 1) % nc]
+        for r, mi in enumerate(fasce):
+            f = bm.faces.new((a[r], b[r], b[r + 1], a[r + 1])); f.material_index = mi
+    in_su(bm)
+    uv_finale(oggetto("Fossato", bm, ['terra_fossato', 'prato', 'fango'], coll, ricalcola=False))
+    if FOSSATO_ACQUA is None:
+        return
+    # acqua: anello piatto un po' piu' largo del pelo (i bordi finiscono sotto le sponde)
+    bm = nuovo_bm(); d0, d1 = dentro(liv) - 0.15, fuori(liv) + 0.15
+    A = [(bm.verts.new((*(Q[j] + E[j] * d0), liv)), bm.verts.new((*(Q[j] + E[j] * d1), liv))) for j in range(nc)]
+    for j in range(nc):
+        a, b = A[j], A[(j + 1) % nc]; bm.faces.new((a[0], b[0], b[1], a[1]))
+    in_su(bm)
+    uv_finale(oggetto("Fossato_acqua", bm, ['acqua_fossato'], coll, ricalcola=False))
+    canne(coll, porte, Q, E, S, L, liv, dentro, fuori)
+
+def canne(coll, porte, Q, E, S, L, liv, dentro, fuori):
+    """Ciuffi di canne sul bordo dell'acqua delle due sponde: passi irregolari lungo il fossato, piu' radi vicino ai
+    ponti (nessuno entro CANNE['libero_ponte'] m dall'asse del ponte, densita' piena oltre CANNE['pieno_ponte'] m).
+    Ogni stelo e' una foglia piatta e curva (tre tratti che si assottigliano); un quarto ha la spiga a sigaro."""
+    rng = random.Random(SEED + 43); C = CANNE
+    ponti = []
+    for g in porte:
+        nv = Vector((-math.sin(g['ang']), math.cos(g['ang'])))
+        ponti.append((Vector(g['punto']), Vector(g['punto']) + nv * 14.2))
+    def dist_ponte(p):
+        best = 1e9
+        for a, b in ponti:
+            ab = b - a; t = max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared)); best = min(best, (p - a - ab * t).length)
+        return best
+    def punto(sj, d):   # punto alla distanza d dalle mura, all'ascissa sj lungo il fossato
+        j = max(0, min(len(S) - 2, next((i for i in range(len(S) - 1) if S[i + 1] > sj), len(S) - 2)))
+        t = (sj - S[j]) / max(1e-6, S[j + 1] - S[j])
+        return Q[j].lerp(Q[j + 1], t) + E[j].lerp(E[j + 1], t) * d
+    sponda_z = lambda d: -(d - dentro(0.0)) / (dentro(-1.4) - dentro(0.0)) * 1.4 if d < 8.5 else (d - fuori(0.0)) / (fuori(0.0) - fuori(-1.4)) * 1.4
+    bm = nuovo_bm(); ciuffi = steli = 0
+    for lato, dw in (('dentro', dentro(liv)), ('fuori', fuori(liv))):
+        sj = rng.uniform(0, C['passo'][1])
+        while sj < L:
+            c0 = punto(sj, dw); dp = dist_ponte(c0)
+            dens = 0.0 if dp < C['libero_ponte'] else C['rado'] + (1 - C['rado']) * min(1.0, (dp - C['libero_ponte']) / (C['pieno_ponte'] - C['libero_ponte']))
+            prova = rng.random()
+            if prova < dens:
+                verso = 1.0 if lato == 'dentro' else -1.0   # verso il centro del fossato
+                dc = dw + verso * rng.uniform(-C['fuori'], C['fuori'])
+                R = rng.uniform(*C['raggio']); ns = rng.randint(*C['steli']); ciuffi += 1
+                c = punto(sj, dc)
+                for _ in range(ns):
+                    a = rng.uniform(0, 2 * math.pi); r = R * math.sqrt(rng.random())
+                    p = c + Vector((math.cos(a), math.sin(a))) * r
+                    dpp = dw + (p - c0).dot((punto(sj, dw + 1.0) - c0).normalized())
+                    z0 = max(liv, sponda_z(dpp)) - 0.05
+                    h = rng.uniform(*C['altezza']) * (1.0 - 0.35 * r / max(R, 1e-3))   # al bordo del ciuffo piu' bassi
+                    yaw = rng.uniform(0, math.pi); tilt = rng.uniform(0.03, 0.22); az = rng.uniform(0, 2 * math.pi)
+                    larg = rng.uniform(*C['larghezza']); spiga = rng.random() < C['spighe']
+                    w = Vector((math.cos(yaw), math.sin(yaw), 0.0)) * (larg / 2)
+                    lean = Vector((math.cos(az), math.sin(az), 0.0))
+                    pts = []
+                    for k, (fz, fw) in enumerate(((0.0, 1.0), (0.55, 0.7), (1.0, 0.0))):   # due tratti e la punta
+                        off = lean * (h * math.sin(tilt * (1 + 1.6 * fz)) * fz)
+                        pts.append((Vector((p.x, p.y, z0)) + off + Vector((0, 0, h * fz)), fw))
+                    vs = [(bm.verts.new(c_ - w * fw), bm.verts.new(c_ + w * fw)) for c_, fw in pts[:-1]]
+                    cima = bm.verts.new(pts[-1][0])
+                    for (a0, a1), (b0, b1) in zip(vs, vs[1:]):
+                        f = bm.faces.new((a0, a1, b1, b0)); f.material_index = 0; f.smooth = True
+                    f = bm.faces.new((vs[-1][0], vs[-1][1], cima)); f.material_index = 0; f.smooth = True
+                    if spiga:   # spiga a sigaro poco sotto la cima
+                        cs = pts[1][0].lerp(pts[2][0], 0.45); asse = (pts[2][0] - pts[1][0]).normalized()
+                        Ms = Matrix.Translation(cs) @ asse.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+                        for f in lathe(bm, [(0.004, -0.1), (0.022, -0.06), (0.022, 0.05), (0.004, 0.09)], 4, 1, Ms,
+                                       cap0=False, cap1=False):   # 16 vertici: le punte quasi chiuse non si vedono aperte
+                            f.smooth = True
+                    steli += 1
+            sj += rng.uniform(*C['passo'])
+    print("Canne del fossato: %d ciuffi, %d steli" % (ciuffi, steli))
+    uv_finale(oggetto("Fossato_canne", bm, ['canne', 'canne_spighe'], coll, ricalcola=False))
 
 def curva(nome, tratti, raggio, mat, coll, tappi=False):
     """Tubi lungo polilinee. Un punto (x, y, z, k) ha raggio raggio * k; tappi: estremita' chiuse (gocce)."""

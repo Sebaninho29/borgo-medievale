@@ -7,6 +7,9 @@ const VELOCITA = 3.2, CORSA = 6.5, GRAVITA = -20, RAGGIO = 0.32;
 // salita del gradino: a terra e fermato, il giocatore sale su una pedata alta al piu' GRADINO (le scale delle mura hanno
 // alzate di 0,296 m) se subito davanti al piede (a RAGGIO + DAVANTI) c'e' una superficie orizzontale a quella quota
 const GRADINO = 0.30, DAVANTI = 0.05;
+// acqua del fossato (genera_quartiere.py, FOSSATO_ACQUA): con i piedi sotto il pelo si cammina piu' piano, fino a
+// 'lento' della velocita' quando l'acqua arriva a 'pieno' m (il fondo e' 50 cm sotto il pelo)
+export const ACQUA_FOSSATO = { quota: -0.9, lento: 0.5, pieno: 0.4 };
 
 export class Giocatore {
   constructor(camera, elemento, altezza, partenza) {
@@ -69,7 +72,9 @@ export class Giocatore {
     const intensita = Math.min(1, Math.hypot(avanti, lato));
     const mossa = this._mossa.set(0, 0, 0);
     if (intensita > 0.05) {
-      const v = (t.ShiftLeft || t.ShiftRight || this.levetta.length() > 0.95) ? CORSA : VELOCITA;
+      let v = (t.ShiftLeft || t.ShiftRight || this.levetta.length() > 0.95) ? CORSA : VELOCITA;
+      const immerso = THREE.MathUtils.clamp((ACQUA_FOSSATO.quota - (this.pos.y - this.altezza)) / ACQUA_FOSSATO.pieno, 0, 1);
+      v *= 1 - (1 - ACQUA_FOSSATO.lento) * immerso;
       this.camera.getWorldDirection(_v); _v.y = 0; _v.normalize();
       _v2.crossVectors(_v, this.camera.up).normalize();
       mossa.copy(_v.multiplyScalar(avanti).addScaledVector(_v2, lato).normalize().multiplyScalar(v * intensita));

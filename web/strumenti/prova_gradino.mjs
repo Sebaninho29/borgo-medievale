@@ -51,13 +51,27 @@ for (const x of [78.0, 80.0]) {
   prove.push([`cordolo (${x}; -24) verso la terra`, [P(x, -21.5), P(x, -27.0)], 0, 'sale', 0.02]);
   prove.push([`cordolo (${x}; -24) verso il lastricato`, [P(x, -27.0), P(x, -21.5)], 0, 'sale', 0.02]);
 }
+// fossato con l'acqua (fondo a -1,4 m, pelo a -0,9: ci si cammina, acqua e canne non fermano): dalla campagna si
+// scende sul fondo e si risale sulla fascia fra mura e fossato, e viceversa, a meta' di tre tratti di mura (lontano
+// da torri e ponti). Punti a d m dall'asse delle mura, verso l'esterno
+const TRATTI_FOSSATO = [['sud-est', [101.0, -45.4], [70.7, -72.6]], ['nord', [-10.1, 87.0], [40.4, 82.9]], ['ovest', [-88.7, -10.1], [-85.8, 60.6]]];
+for (const [n, a, b] of TRATTI_FOSSATO) {
+  const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], t = [b[0] - a[0], b[1] - a[1]], L = Math.hypot(...t);
+  let o = [-t[1] / L, t[0] / L]; if (o[0] * m[0] + o[1] * m[1] < 0) o = [-o[0], -o[1]];
+  const Pd = (d) => P(m[0] + o[0] * d, m[1] + o[1] * d);
+  prove.push([`fossato ${n}: dalla campagna nell'acqua`, [Pd(17), Pd(8.5)], 0, 'sale', -1.4]);
+  prove.push([`fossato ${n}: attraversa verso le mura`, [Pd(17), Pd(8.5), Pd(3.0)], 0, 'sale', 0.0]);
+  prove.push([`fossato ${n}: attraversa verso la campagna`, [Pd(3.0), Pd(8.5), Pd(17)], 0, 'sale', 0.0]);
+}
 // scale gia' percorribili: torre dei nobili (alzate 0,20 m) fino alla porta
 prove.push(['scala della torre (0,20 m)', [P(-42.13, 5.0), P(-42.13, 2.6), P(-42.13, 0.45), P(-44.6, 0.45), P(-45.25, 0.45), P(-45.25, 0.2)], 0, 'sale', 3.2]);
 
 await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
 const centri = prove.flatMap(([, p]) => p);
-const vicino = (x, y) => centri.some(([cx, cy]) => Math.abs(x - cx) < 6 && Math.abs(y - cy) < 6);
+// triangolo vicino a un punto di prova se il suo ingombro (x, y di Blender) arriva entro 6 m: con il solo controllo dei
+// vertici i triangoli grandi della campagna (lati di decine di metri) restavano fuori e il giocatore cadeva nel vuoto
+const vicino = (x0, x1, y0, y1) => centri.some(([cx, cy]) => x1 > cx - 6 && x0 < cx + 6 && y1 > cy - 6 && y0 < cy + 6);
 const tri = [];
 const dati = JSON.parse(fs.readFileSync('public/citta/citta.json', 'utf8'));
 for (const z of dati.zone) {
@@ -66,16 +80,16 @@ for (const z of dati.zone) {
     const mesh = nodo.getMesh(); if (!mesh) continue;
     const M = new THREE.Matrix4().fromArray(nodo.getWorldMatrix());
     for (const p of mesh.listPrimitives()) {
+      if (/^(acqua_fossato|canne)/.test(p.getMaterial()?.getName() || '')) continue;   // come NON_SOLIDI in citta.js
       const pos = p.getAttribute('POSITION'); const ind = p.getIndices();
       const n = ind ? ind.getCount() : pos.getCount();
       const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], e = [0, 0, 0];
       for (let i = 0; i < n; i += 3) {
-        let dentro = false;
         for (let k = 0; k < 3; k++) {
           const q = ind ? ind.getScalar(i + k) : i + k; pos.getElement(q, e); v[k].fromArray(e).applyMatrix4(M);
-          if (vicino(v[k].x, -v[k].z)) dentro = true;
         }
-        if (dentro) for (const w of v) tri.push(w.x, w.y, w.z);
+        const xs = v.map((w) => w.x), ys = v.map((w) => -w.z);
+        if (vicino(Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys))) for (const w of v) tri.push(w.x, w.y, w.z);
       }
     }
   }

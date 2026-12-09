@@ -69,7 +69,7 @@ CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.08, 'juta': 0.12, 'terracotta': 0.
                    'cuoio': 0.12, 'cavolo': 0.12, 'zucca': 0.12, 'pane': 0.12}
 # tono variabile per pezzo (come 'Random Per Island' di variazione() in Blender): valore 1 +- var e tinta +- var * 0,2
 # di giro, scritti nei canali liberi dell'AO dei vertici (G = tinta + 0,5; A = valore / 2) dove non c'e' una tela (B = 0)
-TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio')
+TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne')
 TONO_SENZA_TINTA = ('cuoio',)   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
 # fibre cotte: fattori sulla scala del rumore lungo u (orizzontale) e v; il fieno era 6 volte piu' fitto in altezza
 # (macchie corte e tonde): fibre lunghe e sottili lungo la balla
@@ -439,6 +439,10 @@ def materiale_web(m):
         d = dict(d, diff=dt['diff'], nor=None, tinta=tuple(c * 0.75 for c in dt['tinta'] or (0.8, 0.6, 0.42)),
                  sat=dt['sat'], scala=dt['scala'])
         b.inputs['Roughness'].default_value = 0.9
+    if m.name == 'fango' and 'terra_fossato' in bpy.data.materials:
+        # fango delle sponde: la stessa immagine della terra del fossato (nessun file in piu'); citta.js la scurisce
+        d = dict(leggi_materiale(bpy.data.materials['terra_fossato']), rugo=d['rugo'])
+        contrasto = CONTRASTO_TERRA
     if m.name == 'brace' and d['emissione']:
         d['emissione'] = (d['emissione'][0], min(d['emissione'][1], EMISSIONE_BRACE))
     if m.name in CUOCI:   # procedurale senza immagine: colore e rilievo cotti in immagini che si ripetono ogni metro

@@ -82,6 +82,17 @@ export const VASCA_FRAGMENT = `
   }
 `;
 
+// acqua ferma del fossato (materiale acqua_fossato, citta.js): la stessa ondulazione lieve delle vasche, con onde piu'
+// lunghe che scorrono piano nel verso del vento (uVentoDir, come per le tele); niente impatti ne' schiuma
+export const FOSSATO_FRAGMENT = `
+  { vec2 P = vPosMondo.xz, Q = P - uVentoDir * uTempo * 0.35;
+    vec2 g = 0.035 * vec2(cos(Q.x * 1.7 + Q.y * 0.6), cos(Q.y * 1.5 - Q.x * 0.4))
+           + 0.02 * vec2(cos(Q.x * 4.1 - Q.y * 2.7 + uTempo * 0.8), cos(Q.y * 4.6 + Q.x * 1.9 - uTempo * 0.7))
+           + 0.012 * vec2(cos(P.x * 9.0 + P.y * 6.0 + uTempo * 1.6), cos(P.y * 10.0 - P.x * 7.0 - uTempo * 1.3));
+    g *= 0.4 + 0.6 * uAcqua;
+    normal = normalize((viewMatrix * vec4(normalize(vec3(-g.x, 1.0, -g.y)), 0.0)).xyz); }
+`;
+
 // schizzi: ogni particella rinasce nel suo punto d'impatto, sale e ricade in meno di un secondo (seme: fase, durata,
 // direzione, forza). Con uAcqua < 1 una parte delle particelle resta spenta
 export function creaSchizzi(uniformiVento) {

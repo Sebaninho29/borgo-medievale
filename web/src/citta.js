@@ -6,7 +6,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
-import { uniformiAcqua, FONTANA_GLSL, GETTO_VERTEX, GETTO_FRAGMENT, VASCA_FRAGMENT } from './fontana.js';
+import { uniformiAcqua, FONTANA_GLSL, GETTO_VERTEX, GETTO_FRAGMENT, VASCA_FRAGMENT, FOSSATO_FRAGMENT } from './fontana.js';
 
 THREE.Cache.enabled = true;   // la stessa immagine scaricata e decodificata una volta sola
 
@@ -165,7 +165,8 @@ function conAO(mat) {
   const pietra = /^pietra_(muro|blocchi)/.test(mat.name || '');   // muri di pietra delle case: solo lo sporco alla base
   const vento = VENTO_MAT.test(mat.name || '') || mat.name === 'tinta_unita';
   mat.userData.vento = vento;
-  const getto = (mat.name || '').startsWith('acqua_getto'), vasca = !getto && (mat.name || '').startsWith('acqua');   // fontana.js
+  const getto = (mat.name || '').startsWith('acqua_getto'), fossato = (mat.name || '').startsWith('acqua_fossato');
+  const vasca = !getto && !fossato && (mat.name || '').startsWith('acqua');   // fontana.js
   const vetro = (mat.name || '').startsWith('vetro');
   // tele sottili: visibili e in ombra da entrambi i lati (a una faccia, nella mappa delle ombre three disegna solo il
   // retro e un telo con il dritto verso il sole non faceva ombra; alcune bancarelle sono specchiate)
@@ -178,6 +179,20 @@ function conAO(mat) {
         .replace('#include <common>', '#include <common>\n' + VENTO_GLSL)
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 spostVento = vento((modelMatrix * vec4(position, 1.0)).xyz, objectNormal, ao, objectNormal);')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += spostVento;');
+    }
+    if (fossato) {   // increspature che scorrono col vento e cielo riflesso, piu' forte di sbieco (come i vetri)
+      Object.assign(sh.uniforms, uniformiAcqua, { uTempo: uniformiVento.uTempo, uVentoDir: uniformiVento.uVentoDir,
+        uCieloFronte: { value: ACQUA_FOSSATO.fronte }, uCieloSbieco: { value: ACQUA_FOSSATO.sbieco } });
+      const dich = '\nvarying vec3 vPosMondo;\nuniform float uTempo;\nuniform float uAcqua;\nuniform vec2 uVentoDir;\nuniform float uCieloFronte;\nuniform float uCieloSbieco;\n';
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>' + dich)
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + dich)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + FOSSATO_FRAGMENT)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #ifdef USE_ENVMAP
+        { float nv = saturate(dot(normal, geometryViewDir));
+          reflectedLight.indirectSpecular = radiance * vec3(${ACQUA_FOSSATO.cielo.map((c) => c.toFixed(2)).join(', ')}) * mix(uCieloFronte, uCieloSbieco, pow(1.0 - nv, ${ACQUA_FOSSATO.esponente.toFixed(1)})); }
+        #endif`);
     }
     if (getto || vasca) {
       Object.assign(sh.uniforms, uniformiAcqua, { uTempo: uniformiVento.uTempo });
@@ -231,7 +246,7 @@ function conAO(mat) {
           reflectedLight.indirectDiffuse += diffuseColor.rgb * uLuceMinima; }   // niente nero pieno in ombra`);
   };
   mat.customProgramCacheKey = () => (vetro ? 'conAO_vetro' : intonaco ? 'conAO_intonaco' : pietra ? 'conAO_pietra' : vento ? 'conAO_vento'
-    : getto ? 'conAO_getto' : vasca ? 'conAO_vasca' : 'conAO');
+    : getto ? 'conAO_getto' : vasca ? 'conAO_vasca' : fossato ? 'conAO_fossato' : 'conAO');
   // strati di suolo a pochi cm l'uno dall'altro: il selciato delle strade vince sulla terra, la terra sul suolo
   // erboso. Il lastricato di passaggi e cortili (materiale 'lastricato', esporta_borgo.py) non ha spostamento: con
   // lo spostamento del selciato bucava il prato e i vialetti dei giardini che gli stanno sopra di pochi cm
@@ -247,6 +262,10 @@ function acqua(m) {
   const n = m.name || '';
   if (!n.startsWith('acqua')) return;
   if ('transmission' in m) m.transmission = 0;
+  if (n.startsWith('acqua_fossato')) {   // acqua ferma del fossato: opaca, verde-bruna; increspature e cielo in conAO
+    m.color.set(ACQUA_FOSSATO.colore); Object.assign(m, { transparent: false, opacity: 1, roughness: 0.1, metalness: 0, side: THREE.FrontSide });
+    return;
+  }
   if (n.startsWith('acqua_getto')) {
     m.color.set(0xdbeef5); Object.assign(m, { transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.05 });
   } else {
@@ -258,7 +277,10 @@ function acqua(m) {
 // come uno specchio e a incidenza radente diventavano bianchi
 // Il riflesso del cielo lo calcola conAO (VETRO): una parte del cielo dell'ambiente, VETRO.fronte guardando la finestra
 // di fronte e fino a VETRO.sbieco di sbieco; rugosita' bassa perche' il cielo si legga, senza diventare uno specchio
-const VETRO = { fronte: 0.08, sbieco: 1.0, esponente: 3.0 };   // raddoppiato; di sbieco al massimo il cielo intero
+const VETRO = { fronte: 0.08, sbieco: 1.0, esponente: 3.0 };
+// acqua del fossato: colore (sRGB), cielo riflesso di fronte / di sbieco; fango: moltiplicatore della terra del fossato
+const ACQUA_FOSSATO = { colore: 0x2e3220, fronte: 0.04, sbieco: 0.45, esponente: 4.0, cielo: [0.78, 0.86, 0.66],
+  fango: [0.45, 0.4, 0.34], fangoRuvido: 0.5 };   // cielo: tinta del riflesso (verde-bruno: l'acqua non diventa azzurra)   // raddoppiato; di sbieco al massimo il cielo intero
 function vetri(m) {
   if (!(m.name || '').startsWith('vetro')) return;
   m.color.setRGB(0.012, 0.016, 0.02); Object.assign(m, { roughness: 0.1, metalness: 0, envMapIntensity: 1.0 });
@@ -268,7 +290,10 @@ function vetri(m) {
 // diventano neri. Il colore del materiale moltiplica la texture: li porto verso 0.09-0.1, come legno vecchio
 const SCHIARISCI = { tavole_web: 2.4, legno_travi_web: 1.9, assi_web: 1.7, vimini_web: 1.4, imposte_blu_web: 1.6,
   imposte_rosse_web: 1.6, imposte_verdi_web: 1.6 };
-function schiarisci(m) { const k = SCHIARISCI[m.name]; if (k) m.color.multiplyScalar(k); }
+function schiarisci(m) {
+  const k = SCHIARISCI[m.name]; if (k) m.color.multiplyScalar(k);
+  if (m.name.startsWith('fango')) { m.color.setRGB(...ACQUA_FOSSATO.fango); m.roughness = ACQUA_FOSSATO.fangoRuvido; }   // terra bagnata
+}
 
 // fondo delle aperture (botteghe, rimesse): tavole scure con un filo di luce propria, leggibili anche in ombra;
 // bocca del forno: bagliore del fuoco
@@ -314,10 +339,13 @@ function condividiTexture(mat) {
 }
 
 // geometria in metri per le collisioni (le posizioni meshopt sono quantizzate: si applica matrixWorld)
+// acqua del fossato e canne: si vedono ma non fermano il giocatore (nel fossato si cammina sul fondo, rallentati:
+// giocatore.js, ACQUA_FOSSATO); restano fuori dalla tinta unita per tenere il nome del materiale
+export const NON_SOLIDI = /^(acqua_fossato|canne)/;
 async function geometriaCollisione(radice) {
   const parti = [], mesh = [];
   radice.updateMatrixWorld(true);
-  radice.traverse((o) => { if (o.isMesh) mesh.push(o); });
+  radice.traverse((o) => { if (o.isMesh && !NON_SOLIDI.test(o.material?.name || '')) mesh.push(o); });
   for (const o of mesh) {
     await pausa();
     const pos = o.geometry.attributes.position, arr = new Float32Array(pos.count * 3);
@@ -394,7 +422,7 @@ function materialeTintaUnita() {
   return tintaUnita;
 }
 const aTintaUnita = (m) => !m.map && !m.normalMap && !m.transparent && !m.emissiveMap && m.emissive.getHex() === 0 &&
-  !(m.name || '').startsWith('vetro') && m.color;
+  !(m.name || '').startsWith('vetro') && !NON_SOLIDI.test(m.name || '') && m.color;
 
 // Ombre "a tessere": le mesh della citta' sono riunite per materiale e quadrante (poche draw call), ma cosi' ogni cascata
 // delle ombre del sole (src/ombre.js) disegnava quasi tutto il borgo anche quando copre 30 m. I materiali fermi e opachi
