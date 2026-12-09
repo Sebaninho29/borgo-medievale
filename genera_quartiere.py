@@ -196,6 +196,7 @@ SUOLO_QUOTA   = 0.015         # quota (m) di lastricato, terra battuta e fondo d
 SUOLO_LATO    = 4.0           # lato massimo dei triangoli del suolo dei luoghi (m)
 RONDA_DENTRO  = 5.0           # bordo interno della strada di ronda (m dall'asse delle mura): linea dritta, parallela
 GIARDINO_MURO = 0.4           # spessore del muro dei giardini: il loro prato comincia qui dentro (m)
+CESTA_AFFONDO = 0.005         # m: la frutta piu' bassa delle ceste affonda di tanto nel fondo interno
 ARGANO_CASSA = (0.7, 0.5, 0.5, 4.55, 5.4, 0.12)   # cassa appesa all'argano della Casa del mercante: largh., prof., alt., quota fondo, quota anello, rotazione (rad)
 SOGLIE_GIARDINI = True        # varchi dei giardini: soglia di cordolo centrata nel varco e nello spessore del muro,
                               # da pilastro a pilastro (False: il cordolo automatico sul bordo del prato)
@@ -5909,10 +5910,25 @@ def riempi(bm, w, d, prod, mi, M):
                 else:
                     sfera(bm, (x, y, z), r, mi, M, sc=(1, 1, rr(0.88, 1.0)))
 
+CESTA_PROFILO = [(0.16, 0.0), (0.21, 0.12), (0.24, 0.22), (0.25, 0.24)]   # (raggio, quota) della parete di vimini
+
+def _raggio_profilo(prof, z):
+    """Raggio di un profilo da tornio (r, z con z crescente) alla quota z."""
+    for (r0, z0), (r1, z1) in zip(prof, prof[1:]):
+        if z <= z1:
+            return r0 + (r1 - r0) * (z - z0) / (z1 - z0)
+    return prof[-1][0]
+
 def cesta(bm, x, y, prod, Il, M=None):
+    """Cesta di vimini con la frutta. Il fondo interno sta sotto la frutta piu' bassa (centri a 0,17-0,22 m): prima
+    l'unico fondo era il tappo a quota 0, sotto il selciato o nel piano del tavolo, e la frutta sembrava sospesa."""
     Mb = T(x, y, 0) if M is None else M @ T(x, y, 0)
-    lathe(bm, [(0.16, 0.0), (0.21, 0.12), (0.24, 0.22), (0.25, 0.24)], 18, Il['vimini'], Mb, cap1=False)
+    lathe(bm, CESTA_PROFILO, 18, Il['vimini'], Mb, cap0=False, cap1=False)
     r = RAGGI.get(prod, 0.045)
+    zf = 0.17 - r + CESTA_AFFONDO   # la frutta piu' bassa ci appoggia (affonda di qualche mm: nessuna fessura di luce)
+    rf = _raggio_profilo(CESTA_PROFILO, zf - 0.01) - 0.002
+    # fondo spesso 1 cm, solido chiuso: oggetto() ricalcola le normali e un disco aperto finiva a caso rivolto in giu'
+    lathe(bm, [(rf, zf - 0.01), (rf, zf)], 18, Il['vimini'], Mb)
     for _ in range(int(0.1 / (r * r)) // 3 + 4):
         a = rr(0, 2 * math.pi); d = rr(0, 0.2 - r)
         sfera(bm, (d * math.cos(a), d * math.sin(a), 0.17 + rr(0, 0.05)), r, Il[prod], Mb)
