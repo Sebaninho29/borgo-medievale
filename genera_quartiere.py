@@ -33,8 +33,11 @@ FOSSATO_ACQUA = -0.9          # quota del pelo dell'acqua nel fossato (fondo a -
 SPONDE = dict(erba=-0.36, erba_var=0.2, fango=0.3, fango_var=0.08, ciglio=0.32, ciglio_var=0.18,
               ciglio_z=-0.08, ciglio_z_var=0.04, onde=(31.0, 13.0, 5.5, 3.1), passo=1.5, stacco=0.12)
 # canne lungo il bordo dell'acqua: ciuffi irregolari, piu' radi vicino ai ponti; generatore a parte (SEED + 43)
-CANNE = dict(passo=(6.0, 15.0), steli=(10, 18), altezza=(1.2, 2.0), raggio=(0.3, 0.7), fuori=0.45,
-             larghezza=(0.035, 0.05), libero_ponte=6.0, pieno_ponte=35.0, rado=0.3, spighe=0.12)
+# canne del fossato: steli_totali divisi fra le sponde (esterna: quota_fuori, la si vede dalla campagna), raccolti in
+# canneti di 'ciuffi' ciuffi a 'passo' m l'uno dall'altro lungo l'acqua, con tratti vuoti fra un canneto e l'altro
+CANNE = dict(steli_totali=1560, quota_fuori=0.68, ciuffi=(5, 10), passo=(0.8, 2.0), steli=(10, 18),
+             altezza=(1.2, 2.0), raggio=(0.3, 0.7), fuori=0.45, larghezza=(0.035, 0.05),
+             libero_ponte=6.0, pieno_ponte=35.0, rado=0.3, spighe=0.12)
 N_BANCARELLE  = 10
 FESTONI       = True          # bandierine sopra il mercato
 # insegna della Locanda del Cinghiale: scritta pirografata (primo carattere che esiste; se nessuno, quello di Blender)
@@ -5875,9 +5878,12 @@ def fossato(coll, MC, porte, est):
     canne(coll, porte, Q, E, S, L, liv, dentro, fuori)
 
 def canne(coll, porte, Q, E, S, L, liv, dentro, fuori):
-    """Ciuffi di canne sul bordo dell'acqua delle due sponde: passi irregolari lungo il fossato, piu' radi vicino ai
-    ponti (nessuno entro CANNE['libero_ponte'] m dall'asse del ponte, densita' piena oltre CANNE['pieno_ponte'] m).
-    Ogni stelo e' una foglia piatta e curva (tre tratti che si assottigliano); un quarto ha la spiga a sigaro."""
+    """Canneti sul bordo dell'acqua delle due sponde: CANNE['steli_totali'] steli, per quota_fuori sulla sponda esterna.
+    Ogni sponda ha un numero di canneti calcolato dagli steli medi; i centri cadono uno per tratto uguale del giro, in un
+    punto a caso del tratto (cosi' i vuoti fra i canneti sono irregolari), scartando con probabilita' 1 - densita' i
+    punti vicini ai ponti (densita' 0 entro CANNE['libero_ponte'] m dall'asse del ponte, piena oltre pieno_ponte).
+    Un canneto e' una fila di 5-10 ciuffi lungo l'acqua, piu' grandi verso il centro; i ciuffi entro libero_ponte dal
+    ponte si saltano. Ogni stelo e' una foglia piatta e curva (due tratti e la punta); alcuni hanno la spiga a sigaro."""
     rng = random.Random(SEED + 43); C = CANNE
     ponti = []
     for g in porte:
@@ -5893,17 +5899,39 @@ def canne(coll, porte, Q, E, S, L, liv, dentro, fuori):
         t = (sj - S[j]) / max(1e-6, S[j + 1] - S[j])
         return Q[j].lerp(Q[j + 1], t) + E[j].lerp(E[j + 1], t) * d
     sponda_z = lambda d: -(d - dentro(0.0)) / (dentro(-1.4) - dentro(0.0)) * 1.4 if d < 8.5 else (d - fuori(0.0)) / (fuori(0.0) - fuori(-1.4)) * 1.4
-    bm = nuovo_bm(); ciuffi = steli = 0
-    for lato, dw in (('dentro', dentro(liv)), ('fuori', fuori(liv))):
-        sj = rng.uniform(0, C['passo'][1])
-        while sj < L:
-            c0 = punto(sj, dw); dp = dist_ponte(c0)
-            dens = 0.0 if dp < C['libero_ponte'] else C['rado'] + (1 - C['rado']) * min(1.0, (dp - C['libero_ponte']) / (C['pieno_ponte'] - C['libero_ponte']))
-            prova = rng.random()
-            if prova < dens:
+    densita = lambda dp: 0.0 if dp < C['libero_ponte'] else C['rado'] + (1 - C['rado']) * min(1.0, (dp - C['libero_ponte']) / (C['pieno_ponte'] - C['libero_ponte']))
+    # steli medi di un canneto: ciuffi medi x steli medi x 0,925 (i ciuffi ai capi hanno meno steli: fattore medio
+    # di 0,75 + 0,35 x centro, con centro medio 0,5)
+    medi = (C['ciuffi'][0] + C['ciuffi'][1]) / 2 * (C['steli'][0] + C['steli'][1]) / 2 * 0.925
+    bm = nuovo_bm(); ciuffi = steli = canneti = 0
+    for lato, dw, quota in (('fuori', fuori(liv), C['quota_fuori']), ('dentro', dentro(liv), 1 - C['quota_fuori'])):
+        resto = round(C['steli_totali'] * quota) if lato == 'fuori' else C['steli_totali'] - steli
+        n = max(1, round(resto / medi)); tratto = L / n; s0 = rng.uniform(0, tratto); fila = []
+        for i in range(n):   # centri dei canneti: uno per tratto, lontano dai ponti
+            for _ in range(12):
+                sc = (s0 + tratto * (i + rng.uniform(0.1, 0.9))) % L
+                if rng.random() < densita(dist_ponte(punto(sc, dw))):
+                    break
+            fila.append(sc)
+        for k, sc in enumerate(fila):
+            nc = rng.randint(*C['ciuffi']); passi = [rng.uniform(*C['passo']) for _ in range(nc - 1)]
+            pos = [0.0]
+            for d_ in passi:
+                pos.append(pos[-1] + d_)
+            pos = [sc + q - pos[-1] / 2 for q in pos]   # canneto centrato su sc
+            canneti += 1
+            for ic, sj in enumerate(pos):
+                if steli >= C['steli_totali'] * (quota if lato == 'fuori' else 1.0) and k == len(fila) - 1:
+                    break   # ultimo canneto della sponda: si ferma al totale
+                sj %= L
+                c0 = punto(sj, dw)
+                if dist_ponte(c0) < C['libero_ponte']:
+                    continue
                 verso = 1.0 if lato == 'dentro' else -1.0   # verso il centro del fossato
                 dc = dw + verso * rng.uniform(-C['fuori'], C['fuori'])
-                R = rng.uniform(*C['raggio']); ns = rng.randint(*C['steli']); ciuffi += 1
+                centro = 1.0 - abs(ic - (nc - 1) / 2) / max(1.0, (nc - 1) / 2)   # 1 al centro del canneto, 0 ai capi
+                R = rng.uniform(*C['raggio']) * (0.7 + 0.3 * centro)
+                ns = max(C['steli'][0] - 3, round(rng.randint(*C['steli']) * (0.75 + 0.35 * centro))); ciuffi += 1
                 c = punto(sj, dc)
                 for _ in range(ns):
                     a = rng.uniform(0, 2 * math.pi); r = R * math.sqrt(rng.random())
@@ -5931,8 +5959,8 @@ def canne(coll, porte, Q, E, S, L, liv, dentro, fuori):
                                        cap0=False, cap1=False):   # 16 vertici: le punte quasi chiuse non si vedono aperte
                             f.smooth = True
                     steli += 1
-            sj += rng.uniform(*C['passo'])
-    print("Canne del fossato: %d ciuffi, %d steli" % (ciuffi, steli))
+        print("  canne, sponda %s: %d canneti" % (lato, len(fila)))
+    print("Canne del fossato: %d canneti, %d ciuffi, %d steli" % (canneti, ciuffi, steli))
     uv_finale(oggetto("Fossato_canne", bm, ['canne', 'canne_spighe'], coll, ricalcola=False))
 
 def curva(nome, tratti, raggio, mat, coll, tappi=False):

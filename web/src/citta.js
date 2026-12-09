@@ -279,7 +279,7 @@ function acqua(m) {
 // di fronte e fino a VETRO.sbieco di sbieco; rugosita' bassa perche' il cielo si legga, senza diventare uno specchio
 const VETRO = { fronte: 0.08, sbieco: 1.0, esponente: 3.0 };
 // acqua del fossato: colore (sRGB), cielo riflesso di fronte / di sbieco; fango: moltiplicatore della terra del fossato
-const ACQUA_FOSSATO = { colore: 0x2e3220, fronte: 0.04, sbieco: 0.45, esponente: 4.0, cielo: [0.78, 0.86, 0.66],
+const ACQUA_FOSSATO = { colore: 0x2e3220, fronte: 0.04, sbieco: 0.6, esponente: 4.0, cielo: [0.78, 0.86, 0.66],
   fango: [0.45, 0.4, 0.34], fangoRuvido: 0.5 };   // cielo: tinta del riflesso (verde-bruno: l'acqua non diventa azzurra)   // raddoppiato; di sbieco al massimo il cielo intero
 function vetri(m) {
   if (!(m.name || '').startsWith('vetro')) return;
