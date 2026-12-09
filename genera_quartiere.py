@@ -52,6 +52,10 @@ PORTA_MIN = 0.9               # porta d'ingresso troppo vicina ai cantonali anch
 PORTA_BOTTEGA = 1.0           # porta d'ingresso accanto a una bottega che non starebbe fra cantonale e porta: si stringe
                               # a questa larghezza (dal lato della bottega) e la bottega si allarga fino a 10 cm dalla porta
 BOTTEGA_MIN = 1.2             # bottega piu' stretta di cosi' (fra cantonale e vicina): si toglie
+DAVANTI_REGOLA = True         # botti, casse, sacchi, vasi e altri oggetti fuori dallo spazio davanti a porte e botteghe:
+                              # spostati di lato o tolti alla fine (False = solo conteggio)
+DAVANTI_LIBERO = 1.0          # spazio libero (m) davanti a porte e banchi di bottega, largo quanto il vano
+OGGETTI_MAX = 2.5             # oggetti piu' lunghi o alti di cosi' (tettoie, recinti, bancarelle): solo segnalati
 PERCORSI      = True          # controllo di percorribilita': da ogni punto calpestabile si arriva alla piazza
 SOVRAPPOSIZIONI = True        # nessuna superficie di terreno con un'altra sotto: si taglia quella sotto e si ricontrolla
 PERCORSI_CORREGGI = True      # apre i passaggi chiusi accorciando o togliendo case, rimesse e orti dell'interno
@@ -1055,6 +1059,8 @@ INFO_AP = {}    # numero apertura -> (oggetto, centro, verso esterno, z del cent
 CANTONALI = {}  # nome dell'edificio -> colonne di cantonali (spigolo a terra, verso l'interno lungo la facciata, verso
                 # esterno, z0, z1), in coordinate di mondo
 VICINO_CANTONALE = []   # aperture troppo vicine a un cantonale (conteggio): (origine, tipo, edificio, centro, spostata di m o None se tolta)
+ZONE_LIBERE = []        # davanti a porte e botteghe: (edificio, tipo, numero apertura o None, centro a terra sul filo del
+                        # muro, verso lungo la facciata, verso esterno, mezza larghezza), in coordinate di mondo
 INGRESSI = set()        # numeri (segna_apertura) delle porte d'ingresso: il controllo finale le segnala, non le toglie
 INGRESSI_VICINI = {}    # numero -> (edificio, centro, distanza): porte d'ingresso che il controllo trova vicine a un cantonale
 
@@ -1618,6 +1624,11 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
                     segna_apertura(det, n0, a[0], (0, verso, 0), (pts, yface, a1, ax, I[mw], Mt))
                     if ia == ingresso:
                         INGRESSI.add(len(APERTURE))
+                if k == 0 and a[0] in ('porta', 'bottega'):   # spazio da lasciare libero davanti (liberi_davanti)
+                    R3 = M.to_3x3()
+                    ZONE_LIBERE.append((nome, a[0], len(APERTURE) if a[0] == 'porta' else None, M @ Vector((a[1], yface, 0.0)),
+                                        (R3 @ Vector((1, 0, 0))).normalized(), (R3 @ Vector((0, verso, 0))).normalized(),
+                                        a[2] / 2 + (0.1 if a[0] == 'porta' else 0.0)))
                 if ia in vicine:
                     VICINO_CANTONALE.append(('facciata', 'ingresso' if ia == ingresso else a[0], nome, centro, vicine[ia],
                                              len(APERTURE) if a[0] in ('finestra', 'porta') else None))
@@ -5963,6 +5974,173 @@ def vaso(bm, x, y, Il, M):
         mi = fiore if (h > 0.1 * s and RNG.random() < 0.4) else Il['foglie']
         sfera(bm, (r * math.cos(a), r * math.sin(a), zc + h), rr(0.06, 0.11) * s, mi, Mv, sub=1)
 
+# ----------------------------------------------------------------------
+#  SPAZIO LIBERO DAVANTI A PORTE E BOTTEGHE
+# ----------------------------------------------------------------------
+OGGETTI_SPARSI = ('Oggetti_scena', 'Accessori', 'Bancarella')   # piu' gli oggetti *_dettagli degli edifici con un ruolo
+
+def _pezzi(me):
+    """Pezzi staccati di una mesh (vertici collegati da spigoli): array con il numero del pezzo di ogni vertice."""
+    nv = len(me.vertices); e = np.empty(len(me.edges) * 2, np.int64); me.edges.foreach_get('vertices', e)
+    e = e.reshape(-1, 2); pad = np.arange(nv)
+    def radice(i):
+        while pad[i] != i:
+            pad[i] = pad[pad[i]]; i = pad[i]
+        return i
+    for a, b in e.tolist():
+        ra, rb = radice(a), radice(b)
+        if ra != rb:
+            pad[max(ra, rb)] = min(ra, rb)
+    return np.array([radice(i) for i in range(nv)], np.int64)
+
+def liberi_davanti(tolte):
+    """Davanti a ogni porta rimasta e a ogni banco di bottega (ZONE_LIBERE, solo piano terra) lascia DAVANTI_LIBERO m
+    liberi, larghi quanto il vano. Gli oggetti sparsi (botti, casse, sacchi, vasi, tavoli, cataste: gruppi di pezzi
+    che si toccano negli oggetti OGGETTI_SPARSI e *_dettagli) che entrano in quello spazio si spostano lungo la
+    facciata quanto basta (fino a 3 m, su suolo alla stessa quota, fuori dai muri, lontani dagli altri oggetti e dagli
+    altri spazi liberi) o si tolgono; quelli piu' grandi di OGGETTI_MAX si segnalano soltanto. Si fa alla fine e
+    muove geometria gia' costruita: nessun numero casuale, la sequenza resta quella di prima."""
+    zone = [z for z in ZONE_LIBERE if z[2] is None or z[2] not in tolte]
+    sc = bpy.context.scene
+    sparsi = [o for o in sc.objects if o.type == 'MESH' and len(o.data.vertices)
+              and (o.name.startswith(OGGETTI_SPARSI) or o.name.endswith('_dettagli'))]
+    # muri e tetti delle costruzioni (gli oggetti sparsi no) e suolo: per non spostare un oggetto dentro un muro o su
+    # un gradino
+    pol_m, V_m, pol_s, V_s = [], [], [], []
+    suolo = [o for o in collezione("Piazza").objects if o.type == 'MESH' and o.name != 'Fontana']
+    for o in sc.objects:
+        if o.type != 'MESH' or o in sparsi or o.hide_render:
+            continue
+        if o in suolo:
+            me = o.data; Mw = o.matrix_world; b = len(V_s)
+            V_s += [Mw @ v.co for v in me.vertices]; pol_s += [[b + i for i in p.vertices] for p in me.polygons]
+            continue
+        d = _muri_oggetto(o)
+        if d is None:
+            continue
+        sel = np.nonzero(d['CH'])[0]
+        if not len(sel):
+            continue
+        b = len(V_m); V_m += d['V'].tolist()
+        pol_m += [[b + i for i in p] for p in _poligoni(d['lv'], d['ls'], d['lt'], sel)]
+    bvh_m = BVHTree.FromPolygons(V_m, pol_m, all_triangles=False, epsilon=0.0)
+    bvh_s = BVHTree.FromPolygons([tuple(v) for v in V_s], pol_s, all_triangles=False, epsilon=0.0)
+    # gruppi = un oggetto: pezzi che si compenetrano in pianta (5 mm) e si toccano in altezza (1 cm): botte coi cerchi,
+    # pila di casse, vaso con le foglie; due botti affiancate restano due oggetti
+    gruppi = []   # (oggetto, indici dei vertici, vertici in coordinate di mondo)
+    for o in sparsi:
+        me = o.data; co = np.empty(len(me.vertices) * 3); me.vertices.foreach_get('co', co)
+        Mw = np.array(o.matrix_world); W_ = co.reshape(-1, 3) @ Mw[:3, :3].T + Mw[:3, 3]
+        pz = _pezzi(me); ids, inv = np.unique(pz, return_inverse=True)
+        lo = np.full((len(ids), 3), np.inf); hi = np.full((len(ids), 3), -np.inf)
+        np.minimum.at(lo, inv, W_); np.maximum.at(hi, inv, W_)
+        pad = list(range(len(ids))); cella = {}
+        def rad(i):
+            while pad[i] != i:
+                pad[i] = pad[pad[i]]; i = pad[i]
+            return i
+        for i in range(len(ids)):
+            for cx in range(int(math.floor(lo[i, 0] - 0.01)), int(math.floor(hi[i, 0] + 0.01)) + 1):
+                for cy in range(int(math.floor(lo[i, 1] - 0.01)), int(math.floor(hi[i, 1] + 0.01)) + 1):
+                    for j in cella.get((cx, cy), ()):
+                        if ((lo[i, :2] + 0.005 < hi[j, :2]).all() and (lo[j, :2] + 0.005 < hi[i, :2]).all()
+                                and lo[i, 2] - 0.01 <= hi[j, 2] and lo[j, 2] - 0.01 <= hi[i, 2]):
+                            ri, rj = rad(i), rad(j)
+                            if ri != rj:
+                                pad[max(ri, rj)] = min(ri, rj)
+                    cella.setdefault((cx, cy), []).append(i)
+        g = np.array([rad(i) for i in range(len(ids))])[inv]
+        for r in np.unique(g).tolist():
+            iv = np.nonzero(g == r)[0]
+            gruppi.append([o, iv, W_[iv]])
+    scatole = [(G[2].min(0), G[2].max(0)) for G in gruppi]
+    def dentro(W_, z):
+        """Il gruppo (vertici W_) entra nello spazio libero z?"""
+        _, _, _, P0, t, n, hw = z
+        R = W_[W_[:, 2] < P0.z + 1.8] - np.array(P0)
+        if not len(R):
+            return False
+        s_, d_ = R @ np.array(t), R @ np.array(n)
+        return s_.max() > -hw and s_.min() < hw and d_.max() > 0.02 and d_.min() < DAVANTI_LIBERO
+    def vicine(W_):
+        c = W_.mean(0)
+        return [z for z in zone if (z[3].x - c[0]) ** 2 + (z[3].y - c[1]) ** 2 < 49]
+    def posto_buono(gi, W2, poligoni):
+        lo2, hi2 = W2.min(0), W2.max(0)
+        if any(dentro(W2, z) for z in vicine(W2)):
+            return False
+        bvh2 = BVHTree.FromPolygons(W2.tolist(), poligoni, all_triangles=False, epsilon=0.0)
+        if bvh_m.overlap(bvh2):
+            return False
+        for j, (a, b) in enumerate(scatole):   # altri oggetti: prima le scatole, poi la geometria vera
+            if j != gi and (lo2[:2] < b[:2] + 0.03).all() and (a[:2] < hi2[:2] + 0.03).all() and lo2[2] < b[2] and a[2] < hi2[2]:
+                if bvh_gruppo(j).overlap(bvh2):
+                    return False
+        for (x, y) in ((lo2[0], lo2[1]), (lo2[0], hi2[1]), (hi2[0], lo2[1]), (hi2[0], hi2[1]), ((lo2[0] + hi2[0]) / 2, (lo2[1] + hi2[1]) / 2)):
+            h = bvh_s.ray_cast(Vector((x, y, lo2[2] + 0.5)), Vector((0, 0, -1)), 1.0)
+            if h[0] is None or abs(h[0].z - lo2[2]) > 0.06:
+                return False
+        return True
+    poli_g = {}
+    def poligoni_gruppo(j):
+        if j not in poli_g:
+            o_, iv_, _ = gruppi[j]; sel_ = set(iv_.tolist()); loc_ = {v: i for i, v in enumerate(iv_.tolist())}
+            poli_g[j] = [[loc_[v] for v in p_.vertices] for p_ in o_.data.polygons if p_.vertices[0] in sel_]
+        return poli_g[j]
+    def bvh_gruppo(j):
+        return BVHTree.FromPolygons(gruppi[j][2].tolist(), poligoni_gruppo(j), all_triangles=False, epsilon=0.0)
+    casi = []; via = {}; sposta = {}
+    for gi, (o, iv, W_) in enumerate(gruppi):
+        zz = [z for z in vicine(W_) if dentro(W_, z)]
+        if not zz:
+            continue
+        z = zz[0]; lo_, hi_ = scatole[gi]; c = W_.mean(0)
+        dim = f"{hi_[0] - lo_[0]:.1f} x {hi_[1] - lo_[1]:.1f} x {hi_[2] - lo_[2]:.1f} m"
+        if max(hi_[0] - lo_[0], hi_[1] - lo_[1], hi_[2] - lo_[2]) > OGGETTI_MAX:
+            casi.append((o.name, z, c, f'troppo grande: lasciato ({dim})')); continue
+        if not DAVANTI_REGOLA:
+            casi.append((o.name, z, c, 'lasciato (solo conteggio)')); continue
+        _, _, _, P0, t, n, hw = z
+        s_ = (W_ - np.array(P0)) @ np.array(t)
+        a, b = -hw - s_.max() - 0.05, hw - s_.min() + 0.05
+        prove = sorted([a - 0.25 * q for q in range(13)] + [b + 0.25 * q for q in range(13)], key=abs)
+        poligoni = poligoni_gruppo(gi)
+        esito = None
+        for dlt in prove:
+            if abs(dlt) > 3.0:
+                continue
+            W2 = W_ + dlt * np.array(t)
+            if posto_buono(gi, W2, poligoni):
+                esito = dlt; break
+        if esito is None:
+            via.setdefault(o.name, []).append(iv); scatole[gi] = (np.full(3, 1e9), np.full(3, 1e9))
+            casi.append((o.name, z, c, 'tolto'))
+        else:
+            W2 = W_ + esito * np.array(t); gruppi[gi][2] = W2; scatole[gi] = (W2.min(0), W2.max(0))
+            sposta.setdefault(o.name, []).append((iv, esito * np.array(t)))
+            casi.append((o.name, z, c, f"spostato di {esito:+.2f} m"))
+    for o in sparsi:   # applica: spostamenti (in coordinate dell'oggetto) e pezzi tolti
+        if o.name not in sposta and o.name not in via:
+            continue
+        me = o.data; Rinv = np.array(o.matrix_world.inverted().to_3x3())
+        co = np.empty(len(me.vertices) * 3); me.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
+        for iv, dv in sposta.get(o.name, ()):
+            co[iv] += Rinv @ dv
+        me.vertices.foreach_set('co', co.ravel()); me.update()
+        if o.name in via:
+            bm = bmesh.new(); bm.from_mesh(me); bm.verts.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[bm.verts[i] for iv in via[o.name] for i in iv.tolist()], context='VERTS')
+            bm.to_mesh(me); bm.free()
+    conta = {}
+    for (on, z, c, e) in casi:
+        k_ = (z[1], e.split(' ')[0])
+        conta[k_] = conta.get(k_, 0) + 1
+    print(f"Oggetti a meno di {DAVANTI_LIBERO:.1f} m davanti a porte e botteghe ({len(zone)} spazi): {len(casi)}",
+          dict(sorted(conta.items())))
+    for (on, z, c, e) in casi:
+        print(f"    {on} ({c[0]:.2f}; {c[1]:.2f}) davanti a {z[1]} di {z[0]}: {e}")
+    return casi
+
 def oggetti_scena(coll, facciate):
     mats = ['legno_grezzo', 'ferro', 'juta', 'vimini', 'assi', 'legno_travi', 'mela', 'cavolo', 'arancia', 'pane',
             'terracotta', 'foglie', 'fiori_rossi', 'fiori_viola']
@@ -6156,7 +6334,7 @@ def main():
     t0 = time.time()
     FACCIATE.clear(); OSTACOLI.clear(); GRIGLIA.clear(); APERTURE.clear(); RIMESSE.clear()
     INFO_AP.clear(); DET_ID.clear(); PALAZZI.clear(); SCALE.clear(); LUOGHI.clear()
-    CANTONALI.clear(); VICINO_CANTONALE.clear(); INGRESSI.clear(); INGRESSI_VICINI.clear()
+    CANTONALI.clear(); VICINO_CANTONALE.clear(); INGRESSI.clear(); INGRESSI_VICINI.clear(); ZONE_LIBERE.clear()
     svuota_scena()
     crea_materiali()
     COLL_PIANTE[0] = collezione("Piante"); carica_piante()
@@ -6216,6 +6394,7 @@ def main():
         porte_vicoli(inn)
         inn.chiudi()
         print("Interno degli isolati chiuso", round(time.time() - t0, 1))
+    tolte_ap = set()
     if CONTROLLA_APERTURE:
         sb = []; memoria = {}   # memoria: fra un giro e l'altro si rileggono solo le case corrette
         for _ in range(3):   # togliere un'apertura puo' cambiare di poco il muro accanto: si ricontrolla
@@ -6243,7 +6422,7 @@ def main():
             if luogo != 'altro':
                 print("   ", luogo, nome, "centro", tuple(round(v, 1) for v in c), "verso", tuple(round(v, 2) for v in n),
                       "finestre rimesse:", np_)
-        tolte = {s_[6] for s_ in sb}
+        tolte = {s_[6] for s_ in sb}; tolte_ap = tolte
         esito_breve = lambda e: ('tolta' if e.startswith('tolta') else 'cantonali tolti' if 'cantonali tolti' in e else
                                  'ristretta' if 'larga' in e else e.split(' ')[0])
         vive = [v for v in VICINO_CANTONALE if v[5] is None or v[5] not in tolte]   # le tolte dal controllo non ci sono piu'
@@ -6260,6 +6439,8 @@ def main():
     print("Suolo dei luoghi pronto", round(time.time() - t0, 1))
     vegetazione(collezione("Campagna"), porte)   # per ultima: non altera la sequenza casuale del resto
     print("Vegetazione pronta", round(time.time() - t0, 1))
+    liberi_davanti(tolte_ap)   # dopo tutto: sposta o toglie geometria gia' fatta, nessun numero casuale
+    print("Spazio davanti a porte e botteghe controllato", round(time.time() - t0, 1))
     if SOVRAPPOSIZIONI:
         print("Sovrapposizioni a terra (superfici di terreno con un'altra sopra):")
         prima, nt = sovrapposizioni_terreno(taglia=True)
