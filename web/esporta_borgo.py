@@ -55,6 +55,23 @@ SCALA_MACCHIE = (6.0, 1.5)         # rumore delle macchie e del tono, per metro:
                                    # devono stare sul singolo vaso o sacco
 SPORCO_MACCHIE = {'terracotta': 0.35}   # sporco massimo cotto (in Blender 0,22): sui vasi piccoli non si vedeva
 LATO_NOR_MACCHIE = 512             # normale del tessuto dei sacchi: basta 512 px (a 1k pesava quasi tutto il punto)
+# tinte unite di semplice() cotte come le macchie (colore di base, tono e macchie a rumore, si ripete ogni metro):
+# macchie = colore delle macchie, intervallo del rumore (da, a, forza minima, forza massima), scala (macchie, tono) per metro
+TINTE_COTTE = {
+    'cuoio':  dict(macchie=(0.13, 0.065, 0.03), intervallo=(0.45, 0.75, 0.0, 0.55), scala=(5.0, 1.2)),    # pelli: chiazze scure
+    'cavolo': dict(macchie=(0.06, 0.16, 0.03), intervallo=(0.4, 0.7, 0.0, 0.6), scala=(14.0, 4.0)),      # foglie a venature
+    'zucca':  dict(macchie=(0.45, 0.17, 0.02), intervallo=(0.4, 0.7, 0.0, 0.6), scala=(9.0, 2.5)),       # buccia a chiazze
+    'pane':   dict(macchie=(0.78, 0.7, 0.55), intervallo=(0.55, 0.75, 0.0, 0.5), scala=(12.0, 3.0)),     # crosta con farina
+}
+# contrasto delle immagini cotte: scarto tipo della luminosita' / luminosita' media (i colori cotti uscivano quasi
+# piatti, +-3-4%: il fieno sembrava una scatola beige). L'immagine si allarga attorno alla media fino a questo valore
+CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.12, 'juta': 0.12, 'terracotta': 0.12,
+                   'cuoio': 0.12, 'cavolo': 0.12, 'zucca': 0.12, 'pane': 0.12}
+# tono variabile per pezzo (come 'Random Per Island' di variazione() in Blender): valore 1 +- var e tinta +- var * 0,2
+# di giro, scritti nei canali liberi dell'AO dei vertici (G = tinta + 0,5; A = valore / 2) dove non c'e' una tela (B = 0)
+TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio')
+# festoni: la normale del tessuto della juta (stessa immagine, gia' nel sito), UV piane in metri sulle bandierine
+NORMALE_FESTONI = 'juta'
 # il selciato delle strade ha sul web uno spostamento di profondita' forte (citta.js) per vincere sul suolo:
 # gli altri oggetti con lo stesso materiale (lastricato dei passaggi e dei cortili) usano una copia senza
 LASTRICATO_SPOSTATO = ('Selciato',)
@@ -92,6 +109,21 @@ def b2t(v):   # Blender (x, y, z) -> three (x, z, -y)
 # ----------------------------------------------------------------------
 def srgb_lin(c): return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 def lin_srgb(c): return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(np.maximum(c, 0), 1 / 2.4) - 0.055)
+
+def allarga_contrasto(img, obiettivo):
+    """Allarga i colori dell'immagine attorno alla media finche' lo scarto tipo della luminosita' (pesi 0,299 / 0,587
+    / 0,114, sui valori sRGB come nel sito) diventa 'obiettivo' volte la luminosita' media. Restituisce (prima, dopo)."""
+    if not obiettivo:
+        return None
+    n = img.size[0] * img.size[1]; px = np.empty(n * 4, np.float32); img.pixels.foreach_get(px); px = px.reshape(n, 4)
+    lum = px[:, :3] @ np.array([0.299, 0.587, 0.114], np.float32)
+    prima = float(lum.std() / max(lum.mean(), 1e-6))
+    k = obiettivo / max(prima, 1e-6)
+    media = px[:, :3].mean(0)
+    px[:, :3] = np.clip(media + (px[:, :3] - media) * k, 0.0, 1.0)
+    lum = px[:, :3] @ np.array([0.299, 0.587, 0.114], np.float32)
+    img.pixels.foreach_set(px.ravel()); img.update()
+    return round(prima, 3), round(float(lum.std() / max(lum.mean(), 1e-6)), 3)
 
 def salva(img, nome, formato='JPEG'):
     img.name = nome
@@ -301,6 +333,8 @@ def cuoci_procedurale(m):
                                        selected_objects=[ob], selected_editable_objects=[ob]):
             ob.select_set(True, view_layer=sc.view_layers[0]); sc.view_layers[0].objects.active = ob
             bpy.ops.object.bake(type=tipo, normal_space='TANGENT', use_clear=True, margin=0)
+        if tipo == 'EMIT':
+            print("  contrasto", m.name, allarga_contrasto(img, CONTRASTO_COTTO.get(m.name)))
         immagini[tipo] = salva(img, nome, 'PNG' if dati else 'JPEG')
         if dati:
             img.colorspace_settings.name = 'Non-Color'
@@ -316,12 +350,17 @@ def cuoci_macchie(m):
     materiale), a scala SCALA_MACCHIE. La scena non cambia: tutto avviene in una scena temporanea che poi si cancella."""
     nodi = m.node_tree.nodes; L0 = m.node_tree.links
     rgb = next(n for n in nodi if n.type == 'RGB').outputs[0].default_value[:3]
-    no = next(n for n in nodi if n.type == 'TEX_NOISE' and _collegato_da(n.inputs['Vector'], 'TEX_COORD'))
-    mr0 = next(l.to_node for l in L0 if l.from_node == no and l.to_node.type == 'MAP_RANGE')
-    mix0 = next(l.to_node for l in L0 if l.from_node == mr0 and l.to_node.type == 'MIX')
-    sporco = next(x for x in mix0.inputs if x.name == 'B' and x.type == 'RGBA').default_value[:3]
-    intervallo = [mr0.inputs[k].default_value for k in ('From Min', 'From Max', 'To Min', 'To Max')]
-    intervallo[3] = SPORCO_MACCHIE.get(m.name, intervallo[3])
+    if m.name in TINTE_COTTE:   # semplice(): nessun rumore nel materiale, macchie e scala dalla tabella
+        t_ = TINTE_COTTE[m.name]; sporco = t_['macchie']; intervallo = list(t_['intervallo']); scala_m = t_['scala']
+        dettaglio = 4.0
+    else:
+        no = next(n for n in nodi if n.type == 'TEX_NOISE' and _collegato_da(n.inputs['Vector'], 'TEX_COORD'))
+        mr0 = next(l.to_node for l in L0 if l.from_node == no and l.to_node.type == 'MAP_RANGE')
+        mix0 = next(l.to_node for l in L0 if l.from_node == mr0 and l.to_node.type == 'MIX')
+        sporco = next(x for x in mix0.inputs if x.name == 'B' and x.type == 'RGBA').default_value[:3]
+        intervallo = [mr0.inputs[k].default_value for k in ('From Min', 'From Max', 'To Min', 'To Max')]
+        intervallo[3] = SPORCO_MACCHIE.get(m.name, intervallo[3])
+        scala_m = SCALA_MACCHIE; dettaglio = no.inputs['Detail'].default_value
     hs = next(n for n in nodi if n.type == 'HUE_SAT' and n.inputs['Value'].is_linked)   # variazione()
     var = hs.inputs['Value'].links[0].from_node.inputs['To Max'].default_value - 1.0
     sc = bpy.data.scenes.new("_cuoci_" + m.name); sc.render.engine = 'CYCLES'; sc.cycles.samples = 4
@@ -343,7 +382,7 @@ def cuoci_macchie(m):
     L.new(trig('COSINE', se.outputs['Y']), cx.inputs['Z']); w4 = trig('SINE', se.outputs['Y'])
     def rumore(scala):
         n = nt.nodes.new('ShaderNodeTexNoise'); n.noise_dimensions = '4D'
-        n.inputs['Scale'].default_value = scala; n.inputs['Detail'].default_value = no.inputs['Detail'].default_value
+        n.inputs['Scale'].default_value = scala; n.inputs['Detail'].default_value = dettaglio
         L.new(cx.outputs[0], n.inputs['Vector']); L.new(w4, n.inputs['W'])
         return n.outputs['Fac']
     def intervallo_(v, a, b_, c, d):
@@ -352,9 +391,9 @@ def cuoci_macchie(m):
             n.inputs[k].default_value = x
         L.new(v, n.inputs['Value']); return n.outputs[0]
     tono = nt.nodes.new('ShaderNodeVectorMath'); tono.operation = 'SCALE'; tono.inputs[0].default_value = rgb
-    L.new(intervallo_(rumore(SCALA_MACCHIE[1]), 0.3, 0.7, 1 - var, 1 + var), tono.inputs['Scale'])
+    L.new(intervallo_(rumore(scala_m[1]), 0.3, 0.7, 1 - var, 1 + var), tono.inputs['Scale'])
     mx = nt.nodes.new('ShaderNodeMix'); mx.data_type = 'RGBA'
-    L.new(intervallo_(rumore(SCALA_MACCHIE[0]), *intervallo), mx.inputs['Factor'])
+    L.new(intervallo_(rumore(scala_m[0]), *intervallo), mx.inputs['Factor'])
     L.new(tono.outputs[0], mx.inputs['A']); mx.inputs['B'].default_value = (*sporco, 1.0)
     em = nt.nodes.new('ShaderNodeEmission'); L.new(mx.outputs['Result'], em.inputs['Color'])
     L.new(em.outputs[0], out.inputs['Surface']); me.materials.append(w)
@@ -365,6 +404,7 @@ def cuoci_macchie(m):
                                    selected_objects=[ob], selected_editable_objects=[ob]):
         ob.select_set(True, view_layer=sc.view_layers[0]); sc.view_layers[0].objects.active = ob
         bpy.ops.object.bake(type='EMIT', use_clear=True, margin=0)
+    print("  contrasto", m.name, allarga_contrasto(img, CONTRASTO_COTTO.get(m.name)))
     img = salva(img, nome, 'JPEG')
     bpy.data.objects.remove(ob); bpy.data.meshes.remove(me); bpy.data.materials.remove(w); bpy.data.scenes.remove(sc)
     print("Cotto", m.name, f"(macchie: colore {tuple(round(v, 2) for v in rgb)}, tono +-{var:.2f}, sporco "
@@ -400,7 +440,7 @@ def materiale_web(m):
         col, nor = cuoci_procedurale(m)
         _immagine_su(nt, b, col, (1.0, 1.0))
         _immagine_su(nt, b, nor, (1.0, 1.0), 'Normal').inputs['Strength'].default_value = 1.0
-    elif m.name in MACCHIE:   # tinta unita con macchie e variazione di tono: colore cotto, ripetuto ogni metro
+    elif m.name in MACCHIE or m.name in TINTE_COTTE:   # tinta unita con macchie e tono: colore cotto, ogni metro
         _immagine_su(nt, b, cuoci_macchie(m), (1.0, 1.0))
     elif m.name == 'paglia' and d['diff'] is not None:
         _immagine_su(nt, b, tetto_leggibile(immagine_web(d['diff'], d['tinta'], d['sat'], lato=lato), 'paglia_corsi',
@@ -419,6 +459,11 @@ def materiale_web(m):
         lato_n = LATO_NOR_MACCHIE if m.name in MACCHIE else min(lato, LATO_TEX)
         nm = _immagine_su(nt, b, immagine_web(d['nor'], dati=True, lato=lato_n), (d['scala'], d['scala']), 'Normal')
         nm.inputs['Strength'].default_value = d['forza_nor']
+    if m.name.startswith('festone') and NORMALE_FESTONI in bpy.data.materials:   # la trama della juta (stessa immagine)
+        dj = leggi_materiale(bpy.data.materials[NORMALE_FESTONI])
+        if dj['nor'] is not None:
+            nm = _immagine_su(nt, b, immagine_web(dj['nor'], dati=True, lato=LATO_NOR_MACCHIE), (dj['scala'], dj['scala']), 'Normal')
+            nm.inputs['Strength'].default_value = dj['forza_nor']
     if d['emissione']:
         b.inputs['Emission Color'].default_value = (*d['emissione'][0], 1.0)
         b.inputs['Emission Strength'].default_value = d['emissione'][1]
@@ -798,8 +843,18 @@ def correggi_festoni(oggetti):
             if v.co.x < -6 and abs(v.co.y) < 13.2:
                 t = min(1.0, max(0.0, (v.co.y + 12.0) / 24.0))
                 v.co.x -= 5.0 * t; k += 1
+        # bandierine: UV piane in metri (lungo la corda e in altezza) per la normale del tessuto (NORMALE_FESTONI);
+        # il generatore non dava UV ai festoni
+        mats = [sl.material.name if sl.material else '' for sl in ob.material_slots]; uvl = bm.loops.layers.uv.verify(); nu = 0
+        for f in bm.faces:
+            if f.material_index < len(mats) and mats[f.material_index].startswith('festone'):
+                d_ = f.verts[1].co - f.verts[0].co; e1 = Vector((d_.x, d_.y, 0.0))
+                e1 = e1.normalized() if e1.length > 1e-6 else Vector((1.0, 0.0, 0.0))
+                for l in f.loops:
+                    l[uvl].uv = (l.vert.co.dot(e1), l.vert.co.z)
+                nu += 1
         _salva_bm(ob, bm)
-        print("  festoni:", ob.name, k, "vertici spostati")
+        print("  festoni:", ob.name, k, "vertici spostati,", nu, "bandierine con UV in metri")
 
 def _isole_di(facce):
     """Gruppi di facce collegate fra loro (per i vertici) dentro l'elenco dato."""
@@ -1007,6 +1062,64 @@ def suddividi(ob, lato):
     bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
     bm.to_mesh(me); bm.free()
 
+def _var_materiale(nome):
+    """Ampiezza della variazione per isola di variazione() nel materiale di Blender (0 se non c'e')."""
+    m = bpy.data.materials.get(nome)
+    if not m or not m.use_nodes:
+        return 0.0
+    hs = next((n for n in m.node_tree.nodes if n.type == 'HUE_SAT' and n.inputs['Value'].is_linked), None)
+    if hs is None:
+        return 0.0
+    mr = hs.inputs['Value'].links[0].from_node
+    try:
+        return float(mr.inputs['To Max'].default_value) - 1.0
+    except (KeyError, TypeError):
+        return 0.0
+
+def tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi):
+    """Tono variabile per pezzo (isola di facce collegate) sui materiali TONO_PEZZI, come 'Random Per Island' in
+    Blender: valore 1 +- var, tinta +- var * 0,2 di giro, dallo stesso numero. Il numero viene dal centro dell'isola
+    (stesso pezzo, stesso tono a ogni esportazione). Va nei canali G (tinta + 0,5) e A (valore / 2) dell'AO, liberi
+    dove il canale B non porta una tela (citta.js li legge solo li')."""
+    base = [n.split('.')[0].removesuffix('_web') for n in nomi]
+    scelti = {i: _var_materiale(b) for i, b in enumerate(base) if b.startswith(TONO_PEZZI)}
+    scelti = {i: v for i, v in scelti.items() if v > 0}
+    if not scelti:
+        return 0
+    facce = np.nonzero(np.isin(np.minimum(mi, len(nomi) - 1), list(scelti)))[0]
+    if not len(facce):
+        return 0
+    # isole: unione dei vertici delle facce scelte
+    padre = {}
+    def radice(a):
+        while padre.get(a, a) != a:
+            padre[a] = padre.get(padre[a], padre[a]); a = padre[a]
+        return a
+    for f in facce:
+        vs = vi[inizio[f]:inizio[f] + quanti[f]]; r0 = radice(int(vs[0]))
+        for v in vs[1:]:
+            r = radice(int(v))
+            if r != r0:
+                padre[r] = r0
+    P = co.reshape(-1, 3); isola = {}
+    for f in facce:
+        isola.setdefault(radice(int(vi[inizio[f]])), []).append(f)
+    n = 0
+    for facce_i in isola.values():
+        vs = np.unique(np.concatenate([vi[inizio[f]:inizio[f] + quanti[f]] for f in facce_i]))
+        c = P[vs].mean(0)
+        r = (math.sin(float(c @ np.array([12.9898, 78.233, 37.719]))) * 43758.5453) % 1.0
+        for f in facce_i:
+            var = scelti[int(min(mi[f], len(nomi) - 1))]
+            for l in range(inizio[f], inizio[f] + quanti[f]):
+                if dati[4 * l + 2] > 0.03:   # tela col vento: canali occupati
+                    continue
+                dati[4 * l + 1] = 0.5 + (-0.2 * var + 0.4 * var * r)
+                dati[4 * l + 3] = (1.0 - var + 2.0 * var * r) / 2.0
+        n += 1
+    print("  tono per pezzo:", n, "isole")
+    return n
+
 def main():
     t0 = time.time(); sc = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
@@ -1190,6 +1303,7 @@ def main():
                 dati[k::4] = 0.0; continue
             val = np.empty(len(me.vertices), np.float32); a.data.foreach_get('value', val)
             dati[k::4] = val[vi] * scala
+        tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi)
         col.data.foreach_set('color', dati)
         print("  AO", z, "angoli corretti:", corretti)
     # esportazione: una .gltf per zona, divisa in riquadri, texture esterne condivise

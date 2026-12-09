@@ -16,6 +16,17 @@ export const uniformiAO = { forza: { value: 1.0 }, sulDiretta: { value: 0.3 }, m
 
 // intonaco vissuto, in coordinate di mondo come in Cycles (genera_quartiere.py, intonaco_vecchio): tono a grandi
 // macchie, sporco alla base con il bordo irregolare, qualche crepa sottile
+// tono per pezzo, come la variazione per isola di Blender: tinta ruotata di t.y giri attorno al grigio (la rotazione
+// della tinta di HSV, senza passare per HSV: con la conversione HSV la GPU dava pelli e fiori viola) e valore per t.x
+const TONO_GLSL = `
+vec3 tonoPezzo(vec3 c, vec2 t) {
+  if (abs(t.x - 1.0) < 0.002 && abs(t.y) < 0.002) return c;
+  float a = t.y * 6.2831853, ca = cos(a), sa = sin(a);
+  vec3 k = vec3(0.57735027);
+  c = c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
+  return max(c, 0.0) * t.x;
+}
+`;
 const INTONACO_GLSL = `
 varying vec3 vPosMondo;
 float h3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -129,7 +140,7 @@ vec3 vento(vec3 p, vec3 n, vec4 d, inout vec3 nv) {
 // materiali con il vento nel vertex shader (+ tinta_unita: festoni e pirografia dell'insegna); juta = corde dei festoni;
 // ferro = catene e bandelle dell'insegna (in compressione insegna_ferro, identico, viene unito al ferro del borgo:
 // si muovono solo i vertici marcati come insegna, il resto del ferro esce subito dalla funzione)
-const VENTO_MAT = /^(stendardo|tenda|telo_|juta|insegna|ferro)/;
+const VENTO_MAT = /^(stendardo|tenda|telo_|juta|insegna|ferro|festone)/;   // festoni: con la normale non sono piu' tinta unita
 
 // ombre delle tele: stesso spostamento nel materiale di profondita' della luce del sole
 let profonditaVento = null;
@@ -155,6 +166,7 @@ function conAO(mat) {
   const vento = VENTO_MAT.test(mat.name || '') || mat.name === 'tinta_unita';
   mat.userData.vento = vento;
   const getto = (mat.name || '').startsWith('acqua_getto'), vasca = !getto && (mat.name || '').startsWith('acqua');   // fontana.js
+  const vetro = (mat.name || '').startsWith('vetro');
   // tele sottili: visibili e in ombra da entrambi i lati (a una faccia, nella mappa delle ombre three disegna solo il
   // retro e un telo con il dritto verso il sole non faceva ombra; alcune bancarelle sono specchiate)
   if (/^(stendardo|tenda|telo_)/.test(mat.name || '')) { mat.side = THREE.DoubleSide; mat.shadowSide = THREE.DoubleSide; }
@@ -183,8 +195,23 @@ function conAO(mat) {
     sh.uniforms.uMostraAO = uniformiAO.mostra;   // diagnosi: mostra solo l'occlusione
     sh.uniforms.uLuceMinima = uniformiAO.minima;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 ao;\nvarying float vAO;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAO = ao.r;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 ao;\nvarying float vAO;\nvarying vec2 vTono;')
+      // tono per pezzo (esporta_borgo.py, tono_per_pezzo): A = valore / 2, G = tinta + 0,5, solo dove B non porta una tela
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAO = ao.r;\nvTono = (ao.b < 0.03 && ao.a > 0.01) ? vec2(ao.a * 2.0, ao.g - 0.5) : vec2(1.0, 0.0);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vTono;\n' + TONO_GLSL)
+      // dopo il colore dei vertici: nella tinta unita il colore vero arriva da li' (la tinta di un bianco non cambia)
+      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = tonoPezzo(diffuseColor.rgb, vTono);');
+    if (vetro) {   // riflesso del cielo: leggero di fronte, piu' forte di sbieco, mai bianco (Fresnel con un tetto)
+      sh.uniforms.uVetroFronte = { value: VETRO.fronte }; sh.uniforms.uVetroSbieco = { value: VETRO.sbieco };
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uVetroFronte;\nuniform float uVetroSbieco;')
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #ifdef USE_ENVMAP
+        { float nv = saturate(dot(geometryNormal, geometryViewDir));
+          reflectedLight.indirectSpecular = radiance * mix(uVetroFronte, uVetroSbieco, pow(1.0 - nv, ${VETRO.esponente.toFixed(1)})); }
+        #endif`);
+    }
     if (intonaco || pietra) {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;')
@@ -203,7 +230,7 @@ function conAO(mat) {
           reflectedLight.directDiffuse *= mix(1.0, a, uAODiretta);
           reflectedLight.indirectDiffuse += diffuseColor.rgb * uLuceMinima; }   // niente nero pieno in ombra`);
   };
-  mat.customProgramCacheKey = () => (intonaco ? 'conAO_intonaco' : pietra ? 'conAO_pietra' : vento ? 'conAO_vento'
+  mat.customProgramCacheKey = () => (vetro ? 'conAO_vetro' : intonaco ? 'conAO_intonaco' : pietra ? 'conAO_pietra' : vento ? 'conAO_vento'
     : getto ? 'conAO_getto' : vasca ? 'conAO_vasca' : 'conAO');
   // strati di suolo a pochi cm l'uno dall'altro: il selciato delle strade vince sulla terra, la terra sul suolo
   // erboso. Il lastricato di passaggi e cortili (materiale 'lastricato', esporta_borgo.py) non ha spostamento: con
@@ -229,9 +256,12 @@ function acqua(m) {
 
 // vetri: scuri, con un riflesso leggero e sfumato. Lisci (rugosita' 0.1 del Principled) riflettevano il cielo
 // come uno specchio e a incidenza radente diventavano bianchi
+// Il riflesso del cielo lo calcola conAO (VETRO): una parte del cielo dell'ambiente, VETRO.fronte guardando la finestra
+// di fronte e fino a VETRO.sbieco di sbieco; rugosita' bassa perche' il cielo si legga, senza diventare uno specchio
+const VETRO = { fronte: 0.04, sbieco: 0.7, esponente: 3.0 };
 function vetri(m) {
   if (!(m.name || '').startsWith('vetro')) return;
-  m.color.setRGB(0.012, 0.016, 0.02); Object.assign(m, { roughness: 0.32, metalness: 0, envMapIntensity: 0.4 });
+  m.color.setRGB(0.012, 0.016, 0.02); Object.assign(m, { roughness: 0.1, metalness: 0, envMapIntensity: 1.0 });
 }
 
 // legni molto scuri (albedo media 0.04-0.06 contro 0.3 della pietra): senza la luce rimbalzata di Cycles in ombra
@@ -363,7 +393,7 @@ function materialeTintaUnita() {
   }
   return tintaUnita;
 }
-const aTintaUnita = (m) => !m.map && !m.transparent && !m.emissiveMap && m.emissive.getHex() === 0 &&
+const aTintaUnita = (m) => !m.map && !m.normalMap && !m.transparent && !m.emissiveMap && m.emissive.getHex() === 0 &&
   !(m.name || '').startsWith('vetro') && m.color;
 
 // Ombre "a tessere": le mesh della citta' sono riunite per materiale e quadrante (poche draw call), ma cosi' ogni cascata

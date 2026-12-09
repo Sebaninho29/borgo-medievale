@@ -196,6 +196,9 @@ SUOLO_QUOTA   = 0.015         # quota (m) di lastricato, terra battuta e fondo d
 SUOLO_LATO    = 4.0           # lato massimo dei triangoli del suolo dei luoghi (m)
 RONDA_DENTRO  = 5.0           # bordo interno della strada di ronda (m dall'asse delle mura): linea dritta, parallela
 GIARDINO_MURO = 0.4           # spessore del muro dei giardini: il loro prato comincia qui dentro (m)
+SOGLIE_GIARDINI = True        # varchi dei giardini: soglia di cordolo centrata nel varco e nello spessore del muro,
+                              # da pilastro a pilastro (False: il cordolo automatico sul bordo del prato)
+CANCELLETTO = 0.65            # mezza luce del cancelletto degli orti (m): un palo per lato, le traverse finiscono sui pali
 ORTI_PASSO, ORTI_MARGINE = 0.1, 0.1   # orti solo su suolo libero: griglia e distanza minima dagli altri luoghi (m); chi
                                       # sconfina si accorcia sul posto, sotto P_MIN['orto'] si toglie
 # cordoli di pietra dove il suolo di pietra (CORDOLI_PIETRA) incontra terra battuta, orti o prati, fuori da muri,
@@ -2126,13 +2129,16 @@ def orto(det, W, D, M):
         Lp = math.hypot(bx - ax, by - ay); n = max(1, int(Lp / 1.5))
         for i in range(n + 1):
             t = i / n
-            if k == 0 and abs(t * Lp - W / 2) < 0.7:   # cancelletto
+            if k == 0 and abs(t * Lp - W / 2) < CANCELLETTO + 0.55:   # cancelletto e suoi pali (niente pali doppi)
                 continue
             x, y = ax + (bx - ax) * t, ay + (by - ay) * t
             box(det, (x - 0.05, y - 0.05, 0.0), (x + 0.05, y + 0.05, 1.05), lg, M)
+        if k == 0:   # un palo per lato del cancelletto: la luce fra i pali resta 2 x CANCELLETTO (niente numeri casuali)
+            for x in (W / 2 - CANCELLETTO - 0.05, W / 2 + CANCELLETTO + 0.05):
+                box(det, (x - 0.05, -0.05, 0.0), (x + 0.05, 0.05, 1.05), lg, M)
         for z in (0.45, 0.9):
-            if k == 0:
-                for (xa, xb) in ((0.0, W / 2 - 0.65), (W / 2 + 0.65, W)):
+            if k == 0:   # le traverse arrivano al centro dei pali del cancelletto
+                for (xa, xb) in ((0.0, W / 2 - CANCELLETTO - 0.05), (W / 2 + CANCELLETTO + 0.05, W)):
                     box(det, (xa, -0.02, z), (xb, 0.02, z + 0.08), ass, M)
             else:
                 box(det, (min(ax, bx) - 0.02, min(ay, by) - 0.02, z), (max(ax, bx) + 0.02, max(ay, by) + 0.02, z + 0.08),
@@ -2148,6 +2154,17 @@ def orto(det, W, D, M):
                   sc=(1, 1, 0.8), sub=1)
             x += rr(0.42, 0.55)
         y += 1.15
+
+def varchi_giardini():
+    """Varchi aperti da giardino() nei muri dei GIARDINI: (centro sul filo esterno del muro, verso lungo il muro,
+    verso l'interno del giardino), in coordinate di mondo. Mezza luce LARGHEZZA_VICOLI / 2, muro spesso GIARDINO_MURO."""
+    if not PERCORSI_CORREGGI:
+        return []
+    out = []
+    for (x0, y0, x1, y1) in GIARDINI:
+        xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
+        out += [((xm, y0), (1, 0), (0, 1)), ((xm, y1), (1, 0), (0, -1)), ((x0, ym), (0, 1), (1, 0)), ((x1, ym), (0, 1), (-1, 0))]
+    return out
 
 def giardino(det, W, D, M):
     """Giardino nobile: muro basso con copertina, prato, vialetti a croce con siepi, alberi nei quadranti,
@@ -3832,6 +3849,10 @@ def suolo_dei_luoghi(coll, *interni):
             n = max(2, int(math.ceil(Lt / CORDOLI['passo'])) + 1); s = np.linspace(0.0, Lt, n)
             x = np.interp(s, sc, P[:, 0]); y = np.interp(s, sc, P[:, 1])
             c, ok = Gs.celle(x, y); cop = np.ones(n, bool); cop[ok] = sep[c]
+            if SOGLIE_GIARDINI:   # nei varchi dei giardini la soglia si fa a parte (sotto), centrata nel varco
+                for (vc, vt, vn) in varchi_giardini():
+                    sv = (x - vc[0]) * vt[0] + (y - vc[1]) * vt[1]; dv = (x - vc[0]) * vn[0] + (y - vc[1]) * vn[1]
+                    cop |= (np.abs(sv) < LARGHEZZA_VICOLI / 2 + 0.6) & (dv > -0.6) & (dv < GIARDINO_MURO + 0.6)
             confine[(ms, md)] = confine.get((ms, md), 0.0) + Lt
             if not segna:
                 continue
@@ -3859,6 +3880,16 @@ def suolo_dei_luoghi(coll, *interni):
                     nconci += 1
                 pezzi += 1
                 lung[(ms, md)] = lung.get((ms, md), 0.0) + (b - a)
+    if SOGLIE_GIARDINI:   # soglie dei varchi dei giardini: larghe quanto il muro, da pilastro a pilastro, in conci
+        g, dm = LARGHEZZA_VICOLI / 2, GIARDINO_MURO / 2
+        for (vc, vt, vn) in varchi_giardini():
+            a0 = (vc[0] + vn[0] * dm - vt[0] * g, vc[1] + vn[1] * dm - vt[1] * g)
+            for ca, cb in _conci(0.0, 2 * g, nconci):
+                Q = [(a0[0] + vt[0] * ca, a0[1] + vt[1] * ca), (a0[0] + vt[0] * cb, a0[1] + vt[1] * cb)]
+                _cordolo(bm, Q, dm, dm, z0, z1 + CORDOLI['sbalzo'] * ((nconci * 5) % 3 - 1), 0, nconci)
+                nconci += 1
+            pezzi += 1
+            lung[('soglia', 'giardino')] = lung.get(('soglia', 'giardino'), 0.0) + 2 * g
     if len(bm.faces):
         ob = oggetto("Cordoli", bm, ['pietra_cordoli'], coll, ricalcola=False); smussa(ob, CORDOLI['smusso'])   # UV da _cordolo
     else:
@@ -3874,7 +3905,8 @@ def suolo_dei_luoghi(coll, *interni):
     print("   aree per materiale (m2):", {k: round(v) for k, v in sorted(aree_m.items())},
           f"- bordi del selciato rifatti: {A[bordi].sum():.1f} m2")
     print(f"   confini fra materiali: {sum(confine.values()):.0f} m, di cui scoperti con cordolo {sum(lung.values()):.0f} m "
-          f"in {pezzi} pezzi ({nconci} conci; fra due suoli di pietra niente cordolo):", {f"{a}/{b}": f"{lung.get((a, b), 0):.0f} su {confine[(a, b)]:.0f} m" for (a, b) in sorted(confine)})
+          f"in {pezzi} pezzi ({nconci} conci; fra due suoli di pietra niente cordolo):", {f"{a}/{b}": f"{lung.get((a, b), 0):.0f} su {confine[(a, b)]:.0f} m" for (a, b) in sorted(confine)},
+          f"- soglie dei varchi dei giardini {lung.get(('soglia', 'giardino'), 0.0):.1f} m")
     return dict(luoghi=aree_l, materiali=aree_m, confini=confine, cordoli=lung, pezzi=pezzi)
 
 def percorsi(inn, correggi=True, cartella=None):
