@@ -47,6 +47,11 @@ CANTONALI_REGOLA = True       # nessuna apertura a meno di CANTONALE_LARG + CANT
                               # solo conteggio, per confrontare)
 CANTONALE_LARG = 0.42         # concio piu' largo dei cantonali (m)
 CANTONALE_MARGINE = 0.20      # distanza in piu' (m) fra il cantonale e la cornice, il davanzale, la soglia o la tenda
+PORTA_MIN = 0.9               # porta d'ingresso troppo vicina ai cantonali anche al centro: si stringe fino a qui, poi
+                              # si tolgono i cantonali dello spigolo piu' vicino
+PORTA_BOTTEGA = 1.0           # porta d'ingresso accanto a una bottega che non starebbe fra cantonale e porta: si stringe
+                              # a questa larghezza (dal lato della bottega) e la bottega si allarga fino a 10 cm dalla porta
+BOTTEGA_MIN = 1.2             # bottega piu' stretta di cosi' (fra cantonale e vicina): si toglie
 PERCORSI      = True          # controllo di percorribilita': da ogni punto calpestabile si arriva alla piazza
 SOVRAPPOSIZIONI = True        # nessuna superficie di terreno con un'altra sotto: si taglia quella sotto e si ricontrolla
 PERCORSI_CORREGGI = True      # apre i passaggi chiusi accorciando o togliendo case, rimesse e orti dell'interno
@@ -1050,11 +1055,14 @@ INFO_AP = {}    # numero apertura -> (oggetto, centro, verso esterno, z del cent
 CANTONALI = {}  # nome dell'edificio -> colonne di cantonali (spigolo a terra, verso l'interno lungo la facciata, verso
                 # esterno, z0, z1), in coordinate di mondo
 VICINO_CANTONALE = []   # aperture troppo vicine a un cantonale (conteggio): (origine, tipo, edificio, centro, spostata di m o None se tolta)
+INGRESSI = set()        # numeri (segna_apertura) delle porte d'ingresso: il controllo finale le segnala, non le toglie
+INGRESSI_VICINI = {}    # numero -> (edificio, centro, distanza): porte d'ingresso che il controllo trova vicine a un cantonale
 
-def registra_cantonali(nome, M, W, yface, verso, z0, z1):
-    """Le due colonne di cantonali di una facciata (x = 0 e x = W nel sistema dell'edificio), per il controllo."""
+def registra_cantonali(nome, M, W, yface, verso, z0, z1, senza=()):
+    """Le colonne di cantonali di una facciata (x = 0 e x = W nel sistema dell'edificio), per il controllo; 'senza' =
+    spigoli senza cantonali ('sx' = x 0, 'dx' = x W)."""
     R = M.to_3x3(); n = (R @ Vector((0, verso, 0))).normalized(); zw = (M @ Vector((0, 0, 0))).z
-    for x, dx in ((0.0, 1.0), (W, -1.0)):
+    for x, dx in [c for c, lato in (((0.0, 1.0), 'sx'), ((W, -1.0), 'dx')) if lato not in senza]:
         CANTONALI.setdefault(nome, []).append((M @ Vector((x, yface, 0.0)), (R @ Vector((dx, 0, 0))).normalized(), n,
                                                zw + z0, zw + z1))
 
@@ -1067,33 +1075,71 @@ def ingombro(a, stile, k, verso):
         return w / 2 + (0.13 if stile == 'intonaco' and k >= 1 else 0.1 if dav else 0.0)
     return w / 2 + {'porta': 0.2 if verso < 0 else 0.15, 'bottega': 0.25}.get(tipo, 0.0)
 
-def lontano_dai_cantonali(ap, W, stile, k, verso):
+def lontano_dai_cantonali(ap, W, stile, k, verso, ingresso=None, senza=()):
     """Aperture di una facciata coi cantonali a x = 0 e x = W: chi sta a meno di CANTONALE_LARG + CANTONALE_MARGINE
     da uno spigolo (col suo ingombro) si sposta verso il centro quanto basta; se non ci sta o finirebbe addosso alla
-    vicina (10 cm), la bottega si stringe e le altre si tolgono. Niente numeri casuali: chi chiama costruisce lo stesso
-    le aperture tolte in un bmesh da buttare, cosi' la sequenza resta quella di prima.
-    Restituisce (aperture, indici delle tolte, {indice: spostamento in m}, {indice: distanza dallo spigolo prima})."""
-    lo, hi = CANTONALE_LARG + CANTONALE_MARGINE, W - CANTONALE_LARG - CANTONALE_MARGINE
-    out = [list(a) for a in ap]; via = set(); mosse = {}; dist = {}
+    vicina (10 cm), la bottega si stringe e le altre si tolgono. La porta d'ingresso (indice 'ingresso') non si toglie
+    mai: se non ci sta nemmeno al centro si stringe fino a PORTA_MIN, e se non basta ancora si tolgono i cantonali dello
+    spigolo piu' vicino. Una bottega che non starebbe fra il cantonale e la porta d'ingresso accanto si allarga verso la
+    porta, che si stringe a PORTA_BOTTEGA. 'senza' = spigoli gia' senza cantonali (piani sotto): li' nessun limite.
+    Niente numeri casuali: chi chiama costruisce lo stesso le aperture tolte in un bmesh da buttare, cosi' la sequenza
+    resta quella di prima (porte e botteghe non estraggono numeri che dipendono dalla larghezza).
+    Restituisce (aperture, indici delle tolte, {indice: spostamento in m}, {indice: distanza dallo spigolo prima},
+    {indice: (larghezza prima, dopo)}, spigoli da lasciare senza cantonali)."""
+    LIM = CANTONALE_LARG + CANTONALE_MARGINE
+    lo = 0.05 if 'sx' in senza else LIM   # spigolo senza cantonali: basta non uscire dal muro
+    hi = W - (0.05 if 'dx' in senza else LIM)
+    out = [list(a) for a in ap]; via = set(); mosse = {}; dist = {}; strette = {}; togli_cant = set()
+    x_prima = [a[1] for a in out]; strette_b = set()
+    sporge = lambda a: ingombro(a, stile, k, verso) - a[2] / 2   # cornice, soglia o tenda oltre il vano
     for i, a in enumerate(out):
         e = ingombro(a, stile, k, verso)
         if a[1] - e >= lo - 1e-6 and a[1] + e <= hi + 1e-6:
             continue
-        dist[i] = min(a[1] - e, W - a[1] - e)
+        dist[i] = min(a[1] - e if 'sx' not in senza else 9.0, W - a[1] - e if 'dx' not in senza else 9.0)
         if a[0] == 'bottega':   # riempie la sua campata: si stringe dal lato del cantonale
-            xl, xr = max(a[1] - e, lo), min(a[1] + e, hi); w = xr - xl - 2 * (e - a[2] / 2)
-            if w < 1.2:
-                via.add(i)
+            xl, xr = max(a[1] - e, lo), min(a[1] + e, hi); w = xr - xl - 2 * sporge(a)
+            if w < BOTTEGA_MIN:
+                via.add(i); strette_b.add(i)
             else:
-                mosse[i] = (xl + xr) / 2 - a[1]; a[1], a[2] = (xl + xr) / 2, w
+                a[1], a[2] = (xl + xr) / 2, w
             continue
         if 2 * e > hi - lo:
-            if a[0] == 'porta':   # la porta non si toglie mai: al centro della facciata
-                mosse[i] = W / 2 - a[1]; a[1] = W / 2
+            if i == ingresso:   # la porta d'ingresso non si toglie: si stringe, poi si tolgono i cantonali
+                w0 = a[2]; w = max(PORTA_MIN, hi - lo - 2 * sporge(a)); a[2] = w; e = ingombro(a, stile, k, verso)
+                if 2 * e <= hi - lo + 1e-6:
+                    a[1] = W / 2
+                else:   # lontana dallo spigolo opposto a quello piu' vicino; senza cantonali su quello vicino
+                    vicino = 'sx' if a[1] < W / 2 else 'dx'
+                    togli_cant.add(vicino)
+                    a[1] = min(max(hi - e if vicino == 'sx' else lo + e, e + 0.05), W - e - 0.05)
+                    if a[1] - e < LIM - 1e-6 and vicino == 'dx' or a[1] + e > W - LIM + 1e-6 and vicino == 'sx':
+                        togli_cant.add('dx' if vicino == 'sx' else 'sx')   # facciata troppo stretta: tutti e due
+                strette[i] = (w0, w)
+            elif a[0] == 'porta':   # porta sul retro: al centro, come prima
+                a[1] = W / 2
             else:
                 via.add(i)
             continue
-        x = min(max(a[1], lo + e), hi - e); mosse[i] = x - a[1]; a[1] = x
+        a[1] = min(max(a[1], lo + e), hi - e)
+    # bottega tolta perche' stretta e porta d'ingresso accanto: la porta cede spazio (PORTA_BOTTEGA) e la bottega
+    # va dal cantonale fino a 10 cm dalla porta
+    if ingresso is not None and out[ingresso][0] == 'porta' and out[ingresso][2] > PORTA_BOTTEGA:
+        for i in sorted(strette_b):
+            a, d_ = out[i], out[ingresso]
+            sx = a[1] < d_[1]   # bottega a sinistra della porta
+            ed = ingombro(d_, stile, k, verso); lontano = d_[1] + ed if sx else d_[1] - ed   # bordo della porta che resta
+            dn = [d_[0], 0.0, PORTA_BOTTEGA] + list(d_[3:]); en = ingombro(dn, stile, k, verso)
+            dn[1] = lontano - en if sx else lontano + en
+            xl, xr = (lo, dn[1] - en - 0.11) if sx else (dn[1] + en + 0.11, hi)
+            w = xr - xl - 2 * sporge(a)
+            if w >= BOTTEGA_MIN:
+                via.discard(i); a[1], a[2] = (xl + xr) / 2, w
+                strette[ingresso] = (d_[2], PORTA_BOTTEGA); d_[1], d_[2] = dn[1], PORTA_BOTTEGA
+                strette[i] = (ap[i][2], w)
+    for i, a in enumerate(out):
+        if abs(a[1] - x_prima[i]) > 1e-6:
+            mosse[i] = a[1] - x_prima[i]
     vive = sorted((i for i in range(len(out)) if i not in via), key=lambda i: out[i][1])
     for i, j in zip(vive, vive[1:]):   # spostata addosso alla vicina: si toglie quella spostata (mai la porta)
         if out[j][1] - ingombro(out[j], stile, k, verso) < out[i][1] + ingombro(out[i], stile, k, verso) + 0.1:
@@ -1101,8 +1147,8 @@ def lontano_dai_cantonali(ap, W, stile, k, verso):
             if c:
                 via.add(next((x for x in c if x in mosse), c[0]))
     for i in via:
-        mosse.pop(i, None)
-    return [tuple(a) for a in out], via, mosse, dist
+        mosse.pop(i, None); strette.pop(i, None)
+    return [tuple(a) for a in out], via, mosse, dist, strette, togli_cant
 
 def segna_apertura(det, n0, tipo, fuori, tassello=None):
     """Le facce create da n0 in poi formano una finestra (o porta): le marca col suo numero per
@@ -1520,6 +1566,7 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
             if ib != porta_i and (1, ib) != vp['stemma']:
                 balc = (1, ib)
     PORTA_EDIFICIO[nome] = W * (porta_i + 0.5) / nw   # come in aperture(): per allinearci cortili e accessori
+    senza_cant = {}   # verso della facciata -> spigoli senza cantonali (deciso al piano terra, vale per i piani sopra)
     for (k, z0, h, yf) in piani:
         mw = mt0 if k == 0 else ms
         mcut = pc if mw.startswith('intonaco') else I[mw]
@@ -1529,23 +1576,35 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
             ap = aperture(k, W, nw, porta_i if verso < 0 else (0 if k == 0 else -1), bottega and verso < 0, stile,
                           vp if pal and verso < 0 else None)
             via = set(); vicine = {}
+            ingresso = next((i for i, a in enumerate(ap) if a[0] == 'porta'), None) if k == 0 and verso < 0 else None
             if (stile == 'intonaco') or (k == 0 and stile == 'graticcio'):   # facciata coi cantonali
-                ap2, via_, mosse, dist = lontano_dai_cantonali(ap, W, stile, k, verso)
+                ap2, via_, mosse, dist, strette, togli_c = lontano_dai_cantonali(ap, W, stile, k, verso, ingresso,
+                                                                               senza_cant.get(verso, set()))
+                tocche = via_ | set(mosse) | set(strette)
                 if CANTONALI_REGOLA:
-                    vicine = {i: (f"spostata di {mosse[i]:+.2f} m" if i in mosse else 'tolta') + f" (era a {dist[i]:.2f} m)"
-                              for i in via_ | set(mosse)}
+                    def esito(i):
+                        t = [f"spostata di {mosse[i]:+.2f} m"] if i in mosse else []
+                        if i in strette:
+                            t.append(f"larga {strette[i][0]:.2f} -> {strette[i][1]:.2f} m")
+                        if i == ingresso and togli_c:
+                            t.append("cantonali tolti a " + " e ".join(sorted(togli_c)))
+                        return (", ".join(t) if i not in via_ else 'tolta') + (f" (era a {dist[i]:.2f} m)" if i in dist else
+                                                                               " (fa posto alla bottega)")
+                    vicine = {i: esito(i) for i in tocche}
                     ap, via = ap2, via_
-                    if k == 0 and verso < 0 and porta_i in mosse:
-                        PORTA_EDIFICIO[nome] = ap[porta_i][1]
+                    if togli_c:
+                        senza_cant.setdefault(verso, set()).update(togli_c)
+                    if ingresso is not None:
+                        PORTA_EDIFICIO[nome] = ap[ingresso][1]
                 else:
-                    vicine = {i: f"lasciata a {dist[i]:.2f} m" for i in via_ | set(mosse)}
+                    vicine = {i: f"lasciata a {dist[i]:.2f} m" for i in tocche if i in dist}
             for ia, a in enumerate(ap):
                 n0 = len(det.faces)
                 centro = M @ Vector((a[1], yface, z0 + (a[3] + a[4]) / 2))
                 if ia in via:   # troppo vicina a un cantonale: costruita a vuoto (stessi numeri casuali) e buttata
                     bm_ = bmesh.new(); bm_.loops.layers.uv.verify()
                     apertura(bm_, [], a, z0, yface, verso, k, stile, imp, mcut); bm_.free()
-                    VICINO_CANTONALE.append(('facciata', a[0], nome, centro, vicine[ia], None))
+                    VICINO_CANTONALE.append(('facciata', 'ingresso' if ia == ingresso else a[0], nome, centro, vicine[ia], None))
                     continue
                 if balc == (k, ia) and verso < 0 and a[0] == 'bifora':   # al posto della bifora
                     zp, zb = Z_BALCONE[k == vp['ultimo']]
@@ -1557,8 +1616,10 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
                 if a[0] in ('finestra', 'porta'):
                     pts, _, a1, ax, _, Mt = tagli[-1]
                     segna_apertura(det, n0, a[0], (0, verso, 0), (pts, yface, a1, ax, I[mw], Mt))
+                    if ia == ingresso:
+                        INGRESSI.add(len(APERTURE))
                 if ia in vicine:
-                    VICINO_CANTONALE.append(('facciata', a[0], nome, centro, vicine[ia],
+                    VICINO_CANTONALE.append(('facciata', 'ingresso' if ia == ingresso else a[0], nome, centro, vicine[ia],
                                              len(APERTURE) if a[0] in ('finestra', 'porta') else None))
             if stile == 'graticcio' and k >= 1:
                 travi(det, W, z0, h, yface, verso, ap)
@@ -1572,13 +1633,16 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
                     box(det, (xa, Y(-0.06), z0), (xb, Y(0.0), z0 + h), I['legno_travi'])
                 box(det, (0.0, Y(-0.06), z0 + h - 0.18), (W, Y(0.0), z0 + h), I['legno_travi'])
             if (stile == 'intonaco') or (k == 0 and stile == 'graticcio'):
-                registra_cantonali(nome, M, W, yface, verso, z0, z0 + h)
+                sz = senza_cant.get(verso, set()) if CANTONALI_REGOLA else set()
+                registra_cantonali(nome, M, W, yface, verso, z0, z0 + h, sz)
                 z = z0; alt = 0
                 while z < z0 + h - 0.05:
                     wq = 0.42 if alt % 2 == 0 else 0.26
                     zz = min(z + 0.3, z0 + h)
-                    box(det, (0, Y(-0.035), z), (wq, Y(0.0), zz), pc)
-                    box(det, (W - wq, Y(-0.035), z), (W, Y(0.0), zz), pc)
+                    if 'sx' not in sz:
+                        box(det, (0, Y(-0.035), z), (wq, Y(0.0), zz), pc)
+                    if 'dx' not in sz:
+                        box(det, (W - wq, Y(-0.035), z), (W, Y(0.0), zz), pc)
                     z += 0.32; alt += 1
         # facciate laterali esposte (case d'angolo o accanto a un vicolo)
         for li, lato in enumerate(('sx', 'dx')):
@@ -4004,7 +4068,10 @@ def controlla_aperture(togli=True, davanti=0.6, memoria=None):
         if motivo is None and CANTONALI_REGOLA and o.name in CANTONALI:
             ff = [i for i in idx if TE[i]] or idx
             ts, tz, ths, thz, td = sagoma(ff)
-            if vicino_cantonale(o.name, punto(ts, tz, float(td.mean())), n, ths, tz - thz, tz + thz) is not None:
+            dv = vicino_cantonale(o.name, punto(ts, tz, float(td.mean())), n, ths, tz - thz, tz + thz)
+            if dv is not None and k in INGRESSI:   # la porta d'ingresso non si toglie: si segnala
+                INGRESSI_VICINI[k] = (o.name, punto(cs, cz, fronte), dv)
+            elif dv is not None:
                 motivo = 'vicino a un cantonale'
         if motivo:
             sbagliate.append((tipo, motivo, o.name, punto(cs, cz, fronte), n, dist if motivo == 'contro un muro' else None, k))
@@ -6089,6 +6156,7 @@ def main():
     t0 = time.time()
     FACCIATE.clear(); OSTACOLI.clear(); GRIGLIA.clear(); APERTURE.clear(); RIMESSE.clear()
     INFO_AP.clear(); DET_ID.clear(); PALAZZI.clear(); SCALE.clear(); LUOGHI.clear()
+    CANTONALI.clear(); VICINO_CANTONALE.clear(); INGRESSI.clear(); INGRESSI_VICINI.clear()
     svuota_scena()
     crea_materiali()
     COLL_PIANTE[0] = collezione("Piante"); carica_piante()
@@ -6161,6 +6229,10 @@ def main():
             chi = 'case interne' if nome.startswith('Interno') else 'case sulle vie'
             conta[(tipo, motivo, chi)] = conta.get((tipo, motivo, chi), 0) + 1
         print("Aperture tolte:", len(sb), "su", len(APERTURE), dict(sorted(conta.items())), round(time.time() - t0, 1))
+        print(f"Porte d'ingresso vicine a un cantonale nel controllo finale (segnalate, non tolte): {len(INGRESSI_VICINI)}"
+              f" su {len(INGRESSI)}")
+        for kap, (nome, c, dv) in sorted(INGRESSI_VICINI.items()):
+            print(f"    ingresso {nome} ({c.x:.2f}; {c.y:.2f}; {c.z:.2f}) a {dv:.2f} m dal cantonale")
         cieche, aggiunte = riapri_facciate({s_[6] for s_ in sb})
         per_luogo = {}
         for (_, luogo, _, _, np_) in cieche:
@@ -6172,11 +6244,13 @@ def main():
                 print("   ", luogo, nome, "centro", tuple(round(v, 1) for v in c), "verso", tuple(round(v, 2) for v in n),
                       "finestre rimesse:", np_)
         tolte = {s_[6] for s_ in sb}
+        esito_breve = lambda e: ('tolta' if e.startswith('tolta') else 'cantonali tolti' if 'cantonali tolti' in e else
+                                 'ristretta' if 'larga' in e else e.split(' ')[0])
         vive = [v for v in VICINO_CANTONALE if v[5] is None or v[5] not in tolte]   # le tolte dal controllo non ci sono piu'
         print(f"Aperture a meno di {CANTONALE_LARG + CANTONALE_MARGINE:.2f} m da un cantonale "
               f"({'regola attiva: spostate o tolte' if CANTONALI_REGOLA else 'solo conteggio: lasciate'}): {len(vive)}",
-              {k_: sum(1 for v in vive if (v[0], v[1], v[4].split(' ')[0]) == k_)
-               for k_ in sorted({(v[0], v[1], v[4].split(' ')[0]) for v in vive})})
+              {k_: sum(1 for v in vive if (v[0], v[1], esito_breve(v[4])) == k_)
+               for k_ in sorted({(v[0], v[1], esito_breve(v[4])) for v in vive})})
         for (orig, tipo, nome, c, esito, kap) in vive:
             print(f"    {orig} {tipo} {nome} ({c.x:.2f}; {c.y:.2f}; {c.z:.2f}) {esito}")
     print("Balconi con porta-finestra:", len(BALCONI))
