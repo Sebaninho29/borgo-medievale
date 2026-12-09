@@ -3572,6 +3572,10 @@ def accorcia_orti(*interni):
     dentro = np.array([tuple(q) for q in scosta_chiusa(mura_orarie(), -RONDA_DENTRO)])
     ostacoli = [('strada', P) for P in strade_poligoni() + _facce_xy('Selciato')]
     ostacoli += [(l['tipo'], np.asarray(l['pol'], float)) for l in LUOGHI]
+    if DAVANTI_REGOLA:   # DAVANTI_LIBERO m davanti a porte e botteghe (anche di case che il controllo potra' chiudere)
+        for (_, tipo, _, P0, t_, n_, hw) in ZONE_LIBERE:
+            ostacoli.append(('davanti a ' + tipo, np.array([tuple((P0 + t_ * s_ + n_ * d_).xy) for s_, d_ in
+                                                            ((-hw, 0.0), (hw, 0.0), (hw, DAVANTI_LIBERO), (-hw, DAVANTI_LIBERO))])))
     bb = np.array([[P[:, 0].min(), P[:, 1].min(), P[:, 0].max(), P[:, 1].max()] for _, P in ostacoli])
     esiti = []
     for inn in interni:
@@ -5230,8 +5234,10 @@ def forno(coll, pav):
     edificio("Forno", W - 0.4, D - yb - 0.2, 2, 'intonaco', 'lato', M @ T(0.2, yb, 0), coll, bottega=True,
              lati=(True, True))
     pav.pavimenta(M, 0.0, 0.0, W, yb, 'ruolo')
-    # forno esterno a cupola su basamento, bocca ad arco con la brace, comignolo
-    cx, cy = W - 2.0, 2.2
+    # forno esterno a cupola su basamento, bocca ad arco con la brace, comignolo. DAVANTI_REGOLA: arretrato verso la
+    # strada quanto basta a lasciare DAVANTI_LIBERO m davanti alle botteghe e alla porta (y 1,85: il ripiano della bocca
+    # resta 10 cm dentro il lotto)
+    cx, cy = W - 2.0, (min(2.2, yb - DAVANTI_LIBERO - 1.45) if DAVANTI_REGOLA else 2.2)
     _bx(det, M, (cx - 1.4, cy - 1.4, 0), (cx + 1.4, cy + 1.4, 0.95), 'pietra_muro')
     Mc = M @ T(cx, cy, 0.95)
     lathe(det, [(1.25, 0.0)] + [(1.25 * math.cos(a), 1.15 * math.sin(a)) for a in [math.pi / 2 * i / 8 for i in range(1, 9)]],
@@ -5243,7 +5249,10 @@ def forno(coll, pav):
     _bx(det, M, (cx - 0.55, cy - 1.75, 0.85), (cx + 0.55, cy - 1.3, 0.95), 'pietra_cornici')
     luce_calda("Luce_forno", M @ Vector((cx, cy - 1.45, 1.15)), 40.0, coll)
     _bx(det, M, (cx - 0.15, cy - 0.95, 1.6), (cx + 0.15, cy - 0.65, 2.6), 'mattoni')
-    catasta(det, cx - 1.3, cx + 1.3, cy + 1.45, cy + 1.95, 0.9, M)
+    if DAVANTI_REGOLA:   # legna sul lato sud del cortile, di traverso (dietro al forno stava contro le botteghe)
+        catasta(det, -1.3, 1.3, -0.25, 0.25, 0.9, M @ T(0.3, 1.9, 0) @ RZ(math.pi / 2))
+    else:
+        catasta(det, cx - 1.3, cx + 1.3, cy + 1.45, cy + 1.95, 0.9, M)
     # pala da forno appoggiata, tavolo con il pane, ceste
     prism(det, [(cy - 1.5, 0.0), (cy - 1.45, 0.0), (cy - 0.6, 2.3), (cy - 0.65, 2.3)], cx + 1.45, cx + 1.5, I['legno_travi'], 'x', M)
     _bx(det, M, (cx + 1.42, cy - 1.75, 0.0), (cx + 1.52, cy - 1.35, 0.5), 'assi')
@@ -6054,20 +6063,28 @@ def liberi_davanti(tolte):
             iv = np.nonzero(g == r)[0]
             gruppi.append([o, iv, W_[iv]])
     scatole = [(G[2].min(0), G[2].max(0)) for G in gruppi]
-    def dentro(W_, z):
-        """Il gruppo (vertici W_) entra nello spazio libero z?"""
+    def dentro(W_, z, poligoni):
+        """Il gruppo (vertici W_, facce 'poligoni') entra nello spazio libero z (fino a 1,8 m d'altezza)? Prima le
+        scatole lungo la facciata, poi il confronto esatto: un vertice dentro o una faccia che attraversa lo spazio
+        (le scatole di un'aiuola lunga e di traverso coprivano porte lontane mezzo metro)."""
         _, _, _, P0, t, n, hw = z
-        R = W_[W_[:, 2] < P0.z + 1.8] - np.array(P0)
-        if not len(R):
+        R = W_ - np.array(P0)
+        s_, d_, h_ = R @ np.array(t), R @ np.array(n), R[:, 2]
+        if not (s_.max() > -hw and s_.min() < hw and d_.max() > 0.02 and d_.min() < DAVANTI_LIBERO and h_.min() < 1.8):
             return False
-        s_, d_ = R @ np.array(t), R @ np.array(n)
-        return s_.max() > -hw and s_.min() < hw and d_.max() > 0.02 and d_.min() < DAVANTI_LIBERO
+        if ((np.abs(s_) < hw) & (d_ > 0.02) & (d_ < DAVANTI_LIBERO) & (h_ < 1.8)).any():
+            return True
+        ang = [P0 + t * a_ + n * b_ + Vector((0, 0, c_)) for c_ in (0.0, 1.8) for (a_, b_) in
+               ((-hw, 0.02), (hw, 0.02), (hw, DAVANTI_LIBERO), (-hw, DAVANTI_LIBERO))]
+        scatola = BVHTree.FromPolygons(ang, [(0, 1, 2, 3), (4, 7, 6, 5), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0)],
+                                       all_triangles=False, epsilon=0.0)
+        return bool(scatola.overlap(BVHTree.FromPolygons(W_.tolist(), poligoni, all_triangles=False, epsilon=0.0)))
     def vicine(W_):
         c = W_.mean(0)
         return [z for z in zone if (z[3].x - c[0]) ** 2 + (z[3].y - c[1]) ** 2 < 49]
     def posto_buono(gi, W2, poligoni):
         lo2, hi2 = W2.min(0), W2.max(0)
-        if any(dentro(W2, z) for z in vicine(W2)):
+        if any(dentro(W2, z, poligoni) for z in vicine(W2)):
             return False
         bvh2 = BVHTree.FromPolygons(W2.tolist(), poligoni, all_triangles=False, epsilon=0.0)
         if bvh_m.overlap(bvh2):
@@ -6091,7 +6108,7 @@ def liberi_davanti(tolte):
         return BVHTree.FromPolygons(gruppi[j][2].tolist(), poligoni_gruppo(j), all_triangles=False, epsilon=0.0)
     casi = []; via = {}; sposta = {}
     for gi, (o, iv, W_) in enumerate(gruppi):
-        zz = [z for z in vicine(W_) if dentro(W_, z)]
+        zz = [z for z in vicine(W_) if dentro(W_, z, poligoni_gruppo(gi))]
         if not zz:
             continue
         z = zz[0]; lo_, hi_ = scatole[gi]; c = W_.mean(0)
