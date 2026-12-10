@@ -15,6 +15,7 @@ RAGGIO_TELI = 8.0     # m: teli, tende e stendardi entro questo raggio diventano
 RAGGIO_CANNE = 8.0    # m: ciuffi di canne entro questo raggio = un canneto
 GRADI_ANELLO = 4      # gradi: passo angolare della linea del fossato e del contorno delle mura
 MURA_QUOTA_MIN = 4.0  # m: vertici delle mura sopra questa quota (corpo del muro, non le fondazioni)
+PONTE_QUOTA_MAX = 0.3 # m: facce di assi delle porte sotto questa quota = tavolato del ponte sul fossato
 ACQUA_ESCLUSA = re.compile(r'fossato', re.I)   # l'acqua del fossato NON e' un abbeveratoio (materiale e oggetto)
 TELI = re.compile(r'^(telo_|tenda_bottega|stendardo|festone_)')
 
@@ -162,12 +163,28 @@ cella = Vector((sum(v[0] for v in bb) / 8, sum(v[1] for v in bb) / 8, max(v[2] f
 nob = ob['Torre_dei_Nobili']; bb = [nob.matrix_world @ Vector(c) for c in nob.bound_box]
 torre_nobili = Vector((sum(v[0] for v in bb) / 8, sum(v[1] for v in bb) / 8, max(v[2] for v in bb) - 4.0))
 
+# ponti sul fossato (genera_quartiere.py: tavolato di assi a terra davanti a ogni porta): asse lungo la direzione
+# principale delle assi (estremi a, b) e mezza larghezza, in pianta; suoni.js abbassa il fossato sopra i ponti
+ponti = []
+for nome in sorted(n for n in ob.keys() if re.match(r'Porta_', n)):
+    pts = [f[2] for f in facce(lambda m: m.startswith('assi'), lambda n, nome=nome: n == nome) if f[2][2] < PONTE_QUOTA_MAX]
+    if len(pts) < 4: continue
+    cx = sum(p[0] for p in pts) / len(pts); cy = sum(p[1] for p in pts) / len(pts)
+    sxx = sum((p[0] - cx) ** 2 for p in pts); syy = sum((p[1] - cy) ** 2 for p in pts); sxy = sum((p[0] - cx) * (p[1] - cy) for p in pts)
+    ang = 0.5 * math.atan2(2 * sxy, sxx - syy); u = (math.cos(ang), math.sin(ang)); v = (-u[1], u[0])
+    lu = [(p[0] - cx) * u[0] + (p[1] - cy) * u[1] for p in pts]; lv = [(p[0] - cx) * v[0] + (p[1] - cy) * v[1] for p in pts]
+    a = (cx + u[0] * min(lu), cy + u[1] * min(lu)); b = (cx + u[0] * max(lu), cy + u[1] * max(lu))
+    mezza = max(abs(x) for x in lv)
+    ponti.append(dict(nome=nome, a=[round(a[0], 2), round(-a[1], 2)], b=[round(b[0], 2), round(-b[1], 2)], mezza=round(mezza, 2)))
+    print('SRC ponte', nome, 'da', [round(x, 2) for x in a], 'a', [round(x, 2) for x in b], 'mezza larghezza %.2f' % mezza)
+
 dati = dict(
     nota="Generato da strumenti/posizioni_suoni.py dal file Blender/quartiere_mercato.blend: non modificare a mano. "
          "Coordinate del sito (three): x est, y alto, z = -nord.",
     sorgenti=sorg,
     fossato=dict(quota=round(q_fos, 2), linea=[[round(x, 2), round(-y, 2)] for x, y in linea_fossato]),
     mura=[[round(x, 2), round(-y, 2)] for x, y in contorno_mura],
+    ponti=ponti,
     riferimenti=dict(piazza=sito(ob['Fontana'].matrix_world.translation), campanile=sito(cella),
                      torre_nobili=sito(torre_nobili)),
 )

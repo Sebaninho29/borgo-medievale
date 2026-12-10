@@ -5,7 +5,7 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { SunLight } from 'three/examples/jsm/lights/SunLight.js';
 import { OmbraSole, sfumaBordoOmbre } from './ombre.js';
 import { nebbiaRadiale, grigliaCielo, nebbiaDelCielo } from './nebbia.js';
-import { Citta, uniformiAO, opzioniTexture, opzioniCaricamento, pausa, uniformiVento, VENTO } from './citta.js';
+import { Citta, uniformiAO, opzioniTexture, opzioniCaricamento, pausa, uniformiVento, VENTO, areeCalpestabili } from './citta.js';
 import { uniformiAcqua, creaSchizzi } from './fontana.js';
 import { Giocatore } from './giocatore.js';
 import { creaComposer } from './post.js';
@@ -242,7 +242,8 @@ function avviaAudio() {
   contestoAudio.resume().catch(() => {});
   import('./suoni.js').then((m) => {
     suoni = m.avviaSuoni({ ctx: contestoAudio, base: BASE, camera, altezza: ALTEZZA_OCCHI, telefono: Q === 'telefono',
-      borgoIntero: borgoInteroPronto });
+      borgoIntero: borgoInteroPronto, giocatore, citta,
+      passiAttivi: () => attivo && !percorso && !fermo });   // niente passi nel percorso automatico e a camera ferma
   }).catch((e) => console.warn('Suoni non caricati', e));
 }
 if (!AUDIO) window.__suoni = () => ({ spento: true });
@@ -477,6 +478,16 @@ window.__materiali = () => {                          // diagnosi: materiali deg
     r[k].mesh++; r[k].tri += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; } });
   return r;
 };
+// prove: impronta delle geometrie di collisione (FNV-1a dei byte di posizioni e indici) e loro memoria
+window.__collisioni = () => {
+  const fnv = (a, h = 0x811c9dc5) => { const u8 = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+    for (let i = 0; i < u8.length; i++) { h ^= u8[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h; };
+  return citta.collisori.map((g) => ({ vertici: g.attributes.position.count, triangoli: g.index.count / 3,
+    posizioni: fnv(g.attributes.position.array).toString(16), indici: fnv(g.index.array).toString(16),
+    extraKB: g.userData.parti ? +((g.userData.parti.inizi.byteLength + g.userData.parti.materiali.byteLength) / 1024).toFixed(1) : 0 }));
+};
+window.__aree = () => areeCalpestabili(citta.collisori);
+window.__superficie = (bx, by, bz) => citta.superficieSotto(daBlender(bx, by, bz));   // prove: piedi in coordinate Blender   // prove: materiali calpestabili e superficie dei passi
 window.__sonda = (x, y) => {                           // diagnosi: cosa c'e' sotto un punto dello schermo (-1..1)
   const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(x, y), camera);
   const h = r.intersectObjects(scena.children, true).find((i) => i.object.isMesh && !i.object.isInstancedMesh);

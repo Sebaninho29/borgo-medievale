@@ -290,9 +290,22 @@ def main():
     scrivi_elenco()
 
 
+def loudness_momentanea(f):
+    """Loudness momentanea massima (LUFS) di un suono breve: ebur128 la scrive ogni 100 ms (registro 'verbose')."""
+    r = subprocess.run([ffbin("ffmpeg"), "-hide_banner", "-nostats", "-v", "verbose", "-i", f, "-af",
+                        "apad=whole_dur=1.5,ebur128=framelog=verbose", "-f", "null", "-"],
+                       capture_output=True, text=True, errors="replace")
+    m = [float(x) for x in re.findall(r"\bM:\s*(-?[\d.]+)", r.stderr)]
+    if not m:
+        sys.exit("ERRORE loudness di " + f + "\n" + r.stderr[-1500:])
+    return round(max(m), 1)
+
+
 def scrivi_elenco():
     """suoni.json: per ogni file del sito i campioni e la frequenza della decodifica di ffmpeg (che toglie il ritardo
-    iniziale dell'AAC: e' la durata voluta), e se e' un loop. Rifatto ogni volta da tutti i file della cartella."""
+    iniziale dell'AAC: e' la durata voluta), e se e' un loop; per i passi anche "lufs", la loudness momentanea
+    massima (EBU R128, finestra di 400 ms, file allungato con silenzio a 1,5 s): suoni.js pareggia i passi su questa,
+    cioe' sul volume percepito e non sul picco. Rifatto ogni volta da tutti i file della cartella."""
     loop = {n for n, *_ in LOOP} | {n for n, _ in LOOP_PRONTI}
     elenco = {}
     for f in sorted(os.listdir(SITO)):
@@ -308,6 +321,8 @@ def scrivi_elenco():
             sys.exit("ERRORE leggendo " + f + "\n" + r.stderr[-1500:])
         nome = f[:-4]
         elenco[nome] = {"campioni": int(n[-1]), "hz": int(hz.group(1)), "loop": nome in loop}
+        if nome.startswith("passi_"):
+            elenco[nome]["lufs"] = loudness_momentanea(dest)
     with open(os.path.join(SITO, "suoni.json"), "w", encoding="utf-8") as fo:
         json.dump({"nota": "Generato da strumenti/prepara_suoni.py: non modificare a mano.", "file": elenco}, fo,
                   ensure_ascii=False, separators=(",", ":"))

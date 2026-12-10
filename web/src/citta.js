@@ -6,6 +6,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
+import { ACQUA_FOSSATO as PELO_FOSSATO } from './giocatore.js';   // quota del pelo dell'acqua (passi)
 import { uniformiAcqua, FONTANA_GLSL, GETTO_VERTEX, GETTO_FRAGMENT, VASCA_FRAGMENT, FOSSATO_FRAGMENT } from './fontana.js';
 
 THREE.Cache.enabled = true;   // la stessa immagine scaricata e decodificata una volta sola
@@ -342,6 +343,43 @@ function condividiTexture(mat) {
 // acqua del fossato e canne: si vedono ma non fermano il giocatore (nel fossato si cammina sul fondo, rallentati:
 // giocatore.js, ACQUA_FOSSATO); restano fuori dalla tinta unita per tenere il nome del materiale
 export const NON_SOLIDI = /^(acqua_fossato|canne)/;
+// superfici dei passi (suoni.js): il materiale del triangolo sotto i piedi decide il suono. Ogni geometria di
+// collisione ricorda dove comincia ogni pezzo unito (primo vertice) e il suo materiale: la BVH riordina i triangoli
+// ma non i vertici, e posizioni e indici restano quelli di prima (pochi KB in piu' invece di un codice per vertice)
+const MATERIALI_COLLISIONE = [];
+const _raggioSotto = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+// materiale -> superficie (il primo che combacia); quelli non elencati non fanno passi (null)
+export const SUPERFICI = [
+  [/^(selciato|lastricato|pietra_|mattoni|intonaco_|coppi|ardesia|terracotta|ferro|bocca_forno)/, 'pietra'],
+  [/^(assi|tavole|legno_|imposte_|insegna_legno|vimini)/, 'legno'],
+  [/^(terra_web|terra_fossato|fango)/, 'terra'],
+  [/^terra_erbosa/, 'terra_erbosa'],   // passi misti terra ed erba (suoni.js, PASSI.misti)
+  [/^(prato|foglie|fieno|paglia|cavolo|zucca)/, 'erba'],
+  [/^acqua_web/, 'acqua'],   // abbeveratoi e vasche (il fossato si riconosce dalla quota dei piedi)
+];
+const cacheSuperfici = new Map();
+function superficieDi(nome) {
+  if (!cacheSuperfici.has(nome)) cacheSuperfici.set(nome, SUPERFICI.find(([re]) => re.test(nome))?.[1] ?? null);
+  return cacheSuperfici.get(nome);
+}
+// prove: area dei triangoli rivolti in su (normale y > 0,7) per materiale, con la superficie assegnata
+export function areeCalpestabili(collisori) {
+  const aree = new Map(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const geo of collisori) {
+    const pos = geo.attributes.position.array, idx = geo.index.array, { inizi, materiali } = geo.userData.parti;
+    for (let t = 0; t < idx.length; t += 3) {
+      const i = idx[t], j = idx[t + 1], k = idx[t + 2];
+      a.fromArray(pos, 3 * i); b.fromArray(pos, 3 * j).sub(a); c.fromArray(pos, 3 * k).sub(a); b.cross(c);
+      const l = b.length(); if (l < 1e-9 || b.y / l < 0.7) continue;
+      let lo = 0, hi = inizi.length - 1;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (inizi[m] <= i) lo = m; else hi = m - 1; }
+      const nome = MATERIALI_COLLISIONE[materiali[lo]];
+      aree.set(nome, (aree.get(nome) || 0) + l / 2);
+    }
+  }
+  return [...aree].sort((x, y) => y[1] - x[1]).map(([nome, m2]) => ({ nome, m2: Math.round(m2), superficie: superficieDi(nome) }));
+}   // nomi dei materiali, comuni a tutte le zone
+const idMateriale = (nome) => { const i = MATERIALI_COLLISIONE.indexOf(nome); return i >= 0 ? i : MATERIALI_COLLISIONE.push(nome) - 1; };
 async function geometriaCollisione(radice) {
   const parti = [], mesh = [];
   radice.updateMatrixWorld(true);
@@ -356,8 +394,13 @@ async function geometriaCollisione(radice) {
     g.applyMatrix4(o.matrixWorld);
     parti.push(g);
   }
+  const inizi = new Uint32Array(parti.length), materiali = new Uint16Array(parti.length);
+  for (let i = 0, v = 0; i < parti.length; v += parti[i].attributes.position.count, i++) {
+    inizi[i] = v; materiali[i] = idMateriale(mesh[i].material?.name || '');
+  }
   await pausa();
   const geo = mergeGeometries(parti, false);
+  geo.userData.parti = { inizi, materiali };
   await pausa();
   geo.boundsTree = opzioniCaricamento.cedi ? await bvhNelWorker(geo) : new MeshBVH(geo);
   geo.computeBoundingBox();
@@ -580,6 +623,26 @@ export class Citta {
 
   // nasconde i riquadri la cui scatola sta tutta oltre 'distanza' m dal punto di vista (distanza vera, in 3D): con
   // la nebbia che arriva al pieno proprio a 'distanza', spariscono quando sono gia' del colore della nebbia
+  // superficie sotto i piedi (punto three): { superficie, materiale } del primo triangolo rivolto in su entro 0,6 m
+  // sotto i piedi; 'acqua' con i piedi sotto il pelo del fossato; null se non c'e' niente (in volo, fuori dal borgo)
+  superficieSotto(piedi) {
+    if (piedi.y < PELO_FOSSATO.quota - 0.02) return { superficie: 'acqua', materiale: 'acqua_fossato' };
+    _raggioSotto.origin.set(piedi.x, piedi.y + 0.25, piedi.z);
+    let primo = null, geoPrimo = null;
+    for (const geo of this.collisori) {
+      const b = geo.boundingBox;
+      if (piedi.x < b.min.x || piedi.x > b.max.x || piedi.z < b.min.z || piedi.z > b.max.z) continue;
+      const hit = geo.boundsTree.raycastFirst(_raggioSotto, THREE.DoubleSide, 0, 0.85);
+      if (hit && (!primo || hit.distance < primo.distance)) { primo = hit; geoPrimo = geo; }
+    }
+    if (!primo || primo.face.normal.y < 0.5) return null;
+    const { inizi, materiali } = geoPrimo.userData.parti, v = primo.face.a;
+    let lo = 0, hi = inizi.length - 1;   // ultimo pezzo che comincia prima del vertice
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (inizi[m] <= v) lo = m; else hi = m - 1; }
+    const materiale = MATERIALI_COLLISIONE[materiali[lo]];
+    return { superficie: superficieDi(materiale), materiale };
+  }
+
   limitaVista(pos, distanza) {
     let visibili = 0;
     for (const { m, box } of this.riquadri) { m.visible = box.distanceToPoint(pos) <= distanza; visibili += m.visible; }

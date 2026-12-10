@@ -47,10 +47,31 @@ const SOTTOFONDI = {
   campagna:{ file: 'uccelli_campagna', vol: 0.082, fuoriDa: -25, fuoriA: 5 },          // sfuma nei primi ~25 m dentro
   piazza:  { file: 'uccelli_piazza', vol: 0.063, pieno: 20, nullo: 55 },              // distanza dalla fontana (m)
 };
+const SFUMA_ZONE = 0.5;                  // s (costante di tempo): i volumi di zona cambiano in circa 1 s
+// ponti del fossato (sorgenti.json, ponti): sopra un ponte o entro 'vicino' m il fossato scende di 'dB', cosi' i passi
+// sul legno non ne sono coperti (ascolto dei passi, 10/12/2026)
+const PONTE_FOSSATO = { dB: -5, vicino: 2 };
 const PAUSE_UCCELLI = { ogniMin: 20, ogniMax: 40, minimo: 0.15, tau: 3 };   // il canto sale e scende, non e' un disco
+// passi: ogni file e' riportato alla stessa loudness momentanea massima (LUFS, finestra di 400 ms, misurata da
+// prepara_suoni.py in suoni.json) = VOLUME_PASSI_LUFS, prima del volume generale e del livello per superficie.
+// -40 = la media di pietra e terra prima del pareggio (approvate al primo ascolto: -42,4 e -37,8). Fontana a 5 m: ~-30
+const VOLUME_PASSI_LUFS = -40;
+const PASSI = {
+  cammino: 1.4, corsa: 2.0, acqua: 1.2,   // metri fra due passi
+  sogliaCorsa: 4.8,                       // m/s (cammino 3,2, corsa 6,5): oltre si conta il passo di corsa
+  tono: 0.08, volMin: 0.8,                // tono +-8%, volume fra 0,8 e 1
+  aTerraTolleranza: 0.15,                 // s: staccati da terra piu' a lungo (salto, caduta) niente passi
+  salto: 1.0,                             // m in un fotogramma: teletrasporto (prove, ritorno alla partenza)
+  file: { pietra: 6, legno: 6, terra: 6, acqua: 6, erba: 1 },
+  livello: { pietra: 0, legno: 0, terra: 0, acqua: 3, erba: 3 },    // dB per superficie, dopo il pareggio (ascolto 10/12)
+  // superfici miste: a ogni passo una delle due a caso (terra erbosa: 70% terra, 30% erba)
+  misti: { terra_erbosa: [['terra', 0.7], ['erba', 0.3]] },
+};
+// erba: un file solo, variato di piu' (tono, passa-basso, piede sinistro e destro appena spostati)
+const ERBA = { tonoMin: -0.15, tonoMax: 0.12, taglioMin: 2500, taglioMax: 6000, lato: 0.12 };
 // =======================================================================
 
-export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }) {
+export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, giocatore, citta, passiAttivi }) {
   const cartella = base + 'suoni/';
   const master = ctx.createGain(); master.gain.value = VOLUME; master.connect(ctx.destination);
   const listener = ctx.listener;
@@ -60,7 +81,7 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
   const serve = new Map();       // nome -> ultimo istante (ctx) in cui una sorgente vicina lo voleva
   const voci = new Map();        // chiave sorgente -> voce attiva
   const sotto = {};              // sottofondi
-  const zona = { mura: 0, esterno: 0, piazza: 0, piedi: 0 };
+  const zona = { mura: 0, esterno: 0, piazza: 0, piedi: 0, ponte: Infinity };
   let coda = Promise.resolve();  // un file alla volta
 
   // --- pulsante e tasto M ---------------------------------------------------
@@ -106,6 +127,7 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
       preparaFossato();
       pronti = true;
       for (const k of ['vento', 'campagna', 'piazza']) carica(SOTTOFONDI[k].file);
+      for (const [sup, n] of Object.entries(PASSI.file)) for (let i = 1; i <= n; i++) carica(`passi_${sup}_${i}`);
     }).catch((e) => console.warn('Suoni: dati non caricati', e));
   }
   avviaCaricamento();
@@ -127,7 +149,9 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
     const eccesso = buf.length - voluti;
     let inizio = 0;
     if (eccesso > 2) inizio = Math.min(eccesso, Math.round(PRIMING_AAC * sr / e.hz));
-    return { buf, inizio: inizio / sr, fine: (inizio + Math.min(voluti, buf.length - inizio)) / sr, eccesso };
+    const r = { buf, inizio: inizio / sr, fine: (inizio + Math.min(voluti, buf.length - inizio)) / sr, eccesso };
+    if (nome.startsWith('passi_')) r.norma = 10 ** ((VOLUME_PASSI_LUFS - (e.lufs ?? VOLUME_PASSI_LUFS)) / 20);
+    return r;
   }
   const pronto = (nome) => { const b = buffer.get(nome); return b && !(b instanceof Promise) ? b : null; };
 
@@ -227,7 +251,11 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
       v.p.positionX.setTargetAtTime(x, ora, tau); v.p.positionY.setTargetAtTime(y, ora, tau); v.p.positionZ.setTargetAtTime(z, ora, tau);
       v.d = c.d;
       const bordo = T.sfuma ? Math.max(0, Math.min(1, (T.raggio - c.d) / T.sfuma)) : 1;   // niente taglio netto al raggio
-      if (v.volVoluto !== T.vol * bordo) { v.volVoluto = T.vol * bordo; v.g.gain.setTargetAtTime(v.volVoluto, ora, DISSOLVI / 3); }
+      const ponte = c.tipo === 'fossato' && zona.ponte <= PONTE_FOSSATO.vicino ? 10 ** (PONTE_FOSSATO.dB / 20) : 1;
+      const vol = T.vol * bordo * ponte;
+      if (v.volVoluto !== vol) {   // all'entrata la dissolvenza della voce, poi i cambi di zona
+        v.g.gain.setTargetAtTime(vol, ora, v.volVoluto === undefined ? DISSOLVI / 3 : SFUMA_ZONE); v.volVoluto = vol;
+      }
     }
   }
   // insegna: un cigolio quando il pendolo inverte il moto (fase come nello shader di citta.js)
@@ -281,7 +309,15 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
     zona.mura = distanzaMura(px, pz); zona.piedi = py - altezza;
     zona.esterno = rampa(zona.mura, S.vento.fuoriDa, S.vento.fuoriA);
     zona.piazza = Math.hypot(px - dati.riferimenti.piazza[0], pz - dati.riferimenti.piazza[2]);
-    const imposta = (p, v) => p.setTargetAtTime(v, ora, 0.5);
+    const imposta = (p, v) => p.setTargetAtTime(v, ora, SFUMA_ZONE);
+    zona.ponte = Infinity;   // distanza dal ponte piu' vicino (0 = sopra)
+    for (const { a, b, mezza } of dati.ponti || []) {
+      // distanza dal rettangolo del tavolato: lungo l'asse oltre i capi, di traverso oltre la mezza larghezza
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+      const lungo = (px - a[0]) * ux + (pz - a[1]) * uz, traverso = Math.abs(-(px - a[0]) * uz + (pz - a[1]) * ux);
+      const fuori = Math.max(0, -lungo, lungo - L), fianco = Math.max(0, traverso - mezza);
+      zona.ponte = Math.min(zona.ponte, Math.hypot(fuori, fianco));
+    }
     if (sotto.vento) {
       imposta(sotto.vento.g.gain, S.vento.vol * (S.vento.dentro + (1 - S.vento.dentro) * zona.esterno));
       imposta(sotto.vento.f.frequency, S.vento.taglioDentro * (S.vento.taglioFuori / S.vento.taglioDentro) ** zona.esterno);
@@ -298,12 +334,62 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
     }
   }
 
+  // --- passi: contati sulla strada fatta davvero (contro un muro non si avanza), solo a terra e giocando -----
+  const passi = { ux: 0, uz: 0, primo: true, strada: 0, vel: 0, staccato: 0, ultimo: {}, n: 0, lato: 1, sup: null, conta: {} };
+  const _piedi = { x: 0, y: 0, z: 0 };
+  function contaPassi(dt) {
+    if (!giocatore || !citta) return;
+    const p = giocatore.pos, dx = p.x - passi.ux, dz = p.z - passi.uz, d = Math.hypot(dx, dz);
+    passi.ux = p.x; passi.uz = p.z;
+    if (passi.primo || !passiAttivi() || d > PASSI.salto || dt <= 0) { passi.primo = false; passi.strada = 0; passi.vel = 0; return; }
+    passi.staccato = giocatore.aTerra ? 0 : passi.staccato + dt;
+    const fermoPrima = passi.vel < 0.3;
+    passi.vel += (d / dt - passi.vel) * Math.min(1, dt * 8);
+    if (passi.staccato > PASSI.aTerraTolleranza || d < 1e-4) return;
+    _piedi.x = p.x; _piedi.y = p.y - altezza; _piedi.z = p.z;
+    const inAcqua = _piedi.y < dati.fossato.quota - 0.02;
+    const lungo = inAcqua ? PASSI.acqua : passi.vel > PASSI.sogliaCorsa ? PASSI.corsa : PASSI.cammino;
+    if (fermoPrima && passi.strada === 0) passi.strada = lungo * 0.6;   // partendo da fermi il primo passo arriva presto
+    passi.strada += d;
+    if (passi.strada < lungo) return;
+    passi.strada = 0;
+    const s = citta.superficieSotto(_piedi);
+    passi.sup = s;
+    if (s?.superficie) suonaPasso(s.superficie);
+  }
+  function suonaPasso(sup) {
+    const misto = PASSI.misti[sup];
+    if (misto) { let x = Math.random(); sup = misto.find(([, p]) => (x -= p) < 0)?.[0] ?? misto[misto.length - 1][0]; }
+    const n = PASSI.file[sup]; if (!n) return;
+    let i = 1 + Math.floor(Math.random() * n);
+    if (n > 1 && i === passi.ultimo[sup]) i = 1 + (i % n);   // mai lo stesso file due volte di fila
+    passi.ultimo[sup] = i;
+    const b = pronto(`passi_${sup}_${i}`); if (!b) return;
+    const t = ctx.currentTime, src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = b.buf;
+    g.gain.value = b.norma * 10 ** (PASSI.livello[sup] / 20) * (PASSI.volMin + (1 - PASSI.volMin) * Math.random());
+    let ultimo = g;
+    src.connect(g);
+    if (sup === 'erba') {
+      src.playbackRate.value = 1 + ERBA.tonoMin + Math.random() * (ERBA.tonoMax - ERBA.tonoMin);
+      const f = ctx.createBiquadFilter(); f.type = 'lowpass';
+      f.frequency.value = ERBA.taglioMin + Math.random() * (ERBA.taglioMax - ERBA.taglioMin);
+      passi.lato = -passi.lato;
+      const pan = ctx.createStereoPanner(); pan.pan.value = passi.lato * ERBA.lato;
+      g.connect(f).connect(pan); ultimo = pan;
+    } else src.playbackRate.value = 1 - PASSI.tono + Math.random() * 2 * PASSI.tono;
+    ultimo.connect(master);
+    src.start(t, b.inizio, b.fine - b.inizio);
+    src.onended = () => { src.disconnect(); g.disconnect(); if (ultimo !== g) ultimo.disconnect(); };
+    passi.n++; passi.conta[sup] = (passi.conta[sup] || 0) + 1;
+  }
+
   // --- memoria: i suoni con posizione lontani da tempo si liberano --------------------------------------------
   function liberaLontani() {
     const usati = new Set([...voci.values()].map((v) => TIPI[v.tipo].file));
     for (const k of ['vento', 'campagna', 'piazza']) usati.add(SOTTOFONDI[k].file);
     for (const [nome, b] of buffer) {
-      if (b instanceof Promise || usati.has(nome)) continue;
+      if (b instanceof Promise || usati.has(nome) || nome.startsWith('passi_')) continue;
       if (ctx.currentTime - (serve.get(nome) ?? -1e9) > SCARICA_DOPO) buffer.delete(nome);
     }
   }
@@ -322,6 +408,7 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
       listener.setPosition(c.x, c.y, c.z); listener.setOrientation(avanti.x, avanti.y, avanti.z, su.x, su.y, su.z);
     }
     cigolii();
+    contaPassi(dt);
     tAgg += dt; if (tAgg < AGGIORNA) return; tAgg = 0;
     preparaSottofondi();
     volumiZona(c.x, c.y, c.z);
@@ -344,12 +431,22 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero }
       voci: [...voci.values()].map((v) => ({ tipo: v.tipo, chiave: v.chiave, d: +(v.d ?? 0).toFixed(1), vol: +v.g.gain.value.toFixed(3) })),
       sottofondi: { vento: g(sotto.vento), mura: g(sotto.mura), campagna: g(sotto.campagna), piazza: g(sotto.piazza),
         taglioVento: sotto.vento ? Math.round(sotto.vento.f.frequency.value) : null },
-      zona: { mura: +zona.mura.toFixed(1), esterno: +zona.esterno.toFixed(2), piazza: +zona.piazza.toFixed(1), piedi: +zona.piedi.toFixed(2) },
+      zona: { mura: +zona.mura.toFixed(1), esterno: +zona.esterno.toFixed(2), piazza: +zona.piazza.toFixed(1), piedi: +zona.piedi.toFixed(2),
+        ponte: Number.isFinite(zona.ponte) ? +zona.ponte.toFixed(1) : null },
       insegna: { inversioni: nInversioni, cigolii: nCigolii, vento: uniformiVento.uVento.value },
+      passi: { superficie: sottoOra(), ultimoPasso: passi.sup, n: passi.n, perSuperficie: { ...passi.conta },
+        velocita: +passi.vel.toFixed(2), strada: +passi.strada.toFixed(2),
+        blender: giocatore ? [+giocatore.pos.x.toFixed(2), +(-giocatore.pos.z).toFixed(2), +(giocatore.pos.y - altezza).toFixed(2)] : null },
       sorgenti: dati ? dati.sorgenti.length : 0 };
   };
+  function sottoOra() {   // superficie sotto il giocatore adesso (per __suoni)
+    if (!giocatore || !citta) return null;
+    const p = giocatore.pos;
+    return citta.superficieSotto({ x: p.x, y: p.y - altezza, z: p.z });
+  }
   return { aggiorna, deveSuonare };
 }
+
 
 function leggiMuto() {
   try { return localStorage.getItem(PREFERENZA) === '0'; } catch (e) { return false; }
