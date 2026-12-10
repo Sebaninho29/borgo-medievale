@@ -17,7 +17,6 @@ citare l'autore. Li citiamo comunque qui, per correttezza e per ritrovarli.
 | Suono | Titolo e autore | Link | Licenza | File del sito |
 |---|---|---|---|---|
 | Fontana della piazza | "Fountain of a Japanese Temple", Joseph Sardin (BigSoundBank) | https://bigsoundbank.com/fountain-of-a-japanese-temple-s0913.html | CC0 1.0 | `fontana.m4a` |
-| Pozzo degli artigiani (gocce con eco) | "WATER DRIPPING IN WELL LR.WAV", shamanth.nag | https://freesound.org/people/shamanth.nag/sounds/535849/ | CC0 1.0 | `pozzo_gocce.m4a` |
 | Abbeveratoi (rivolo) | "Trickling Water 5", Yoyodaman234 | https://freesound.org/people/Yoyodaman234/sounds/349076/ | CC0 1.0 | `abbeveratoio.m4a` |
 | Fossato (sciabordio) | "Water lapping on lake Pukaki, South Island, New Zealand", laughatlantic | https://freesound.org/people/laughatlantic/sounds/528067/ | CC0 1.0 | `fossato.m4a` |
 | Canneti (fruscio e onde a riva) | "Wind in the reed", Funkelfang | https://freesound.org/people/Funkelfang/sounds/844604/ | CC0 1.0 | `canneti.m4a` |

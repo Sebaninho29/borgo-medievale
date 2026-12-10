@@ -1,13 +1,16 @@
 # A cosa serve: prepara i suoni del sito dagli originali (suoni\originali\, esclusi da git) e le prove d'ascolto.
 # Gli originali sono SOLO letti. Scrive:
 #   web\public\suoni\*.m4a                         file del sito (AAC mono 64 kbps)
+#   web\public\suoni\suoni.json                   durata esatta di ogni file in campioni (per i loop senza buchi:
+#                                                  il browser puo' lasciare il ritardo iniziale dell'AAC, suoni.js)
 #   suoni\originali\da_ascoltare\prova_loop\*.wav  prove: ogni loop ripetuto 3 volte (decodificato dal .m4a)
 # Decisioni e tagli: suoni\originali\CONTROLLO_SUONI.md ("Decisioni dopo l'ascolto").
 # Uso (dalla cartella del progetto):  python -I strumenti\prepara_suoni.py
 #   solo alcuni suoni:                 python -I strumenti\prepara_suoni.py fuoco_forno campana
 #   (nomi: quelli dei file senza .m4a; per i passi passi_pietra, passi_legno, ...)
+#   solo l'elenco suoni.json:          python -I strumenti\prepara_suoni.py elenco
 # Serve ffmpeg 9.1 in D:\ffmpeg\ffmpeg-9.1-essentials_build\bin (non e' nel PATH).
-import os, re, subprocess, array, sys
+import os, re, subprocess, array, sys, json
 
 # ---------------------------------------------------------------- parametri
 FF = r"D:\ffmpeg\ffmpeg-9.1-essentials_build\bin"
@@ -45,7 +48,7 @@ ACQUA = FS + "342932__ryansitz__wading-in-shallow-water.wav"
 # La giunzione del loop: R = Q[X:] incrociato con Q[:X] (gli ultimi X secondi sfumano nei primi X): nessun salto.
 LOOP = [
     ("fontana", FONTANA, [(2.0, 60.0)], 0, 2.0),
-    ("pozzo_gocce", POZZO, [(10.0, 31.0)], 0, 1.5),
+    # pozzo_gocce (POZZO 10-31 s, X 1,5 s): tolto dal sito dopo il primo ascolto (10/12/2026)
     ("abbeveratoio", RIVOLO, [(2.0, 28.0)], 0, 2.0),
     # fossato: evitato il tratto 11,3-12,2 s (picco a 11,74 s); il resto in ordine 12,2-fine poi inizio-11,3
     ("fossato", FOSSATO, [(12.2, 22.6), (0.0, 11.3)], 0.8, 0.8),
@@ -190,6 +193,9 @@ def vuoi(nome):
 
 
 def main():
+    if SOLO == {"elenco"}:   # solo suoni.json, senza rifare i suoni
+        scrivi_elenco()
+        return
     os.makedirs(SITO, exist_ok=True)
     os.makedirs(PROVA, exist_ok=True)
     fatti = []
@@ -281,6 +287,31 @@ def main():
         sys.exit("Nomi sconosciuti: " + ", ".join(sorted(SOLO - {n for n, _ in fatti})))
     for n, g in fatti:
         print("%-18s guadagno %+.1f dB" % (n, g))
+    scrivi_elenco()
+
+
+def scrivi_elenco():
+    """suoni.json: per ogni file del sito i campioni e la frequenza della decodifica di ffmpeg (che toglie il ritardo
+    iniziale dell'AAC: e' la durata voluta), e se e' un loop. Rifatto ogni volta da tutti i file della cartella."""
+    loop = {n for n, *_ in LOOP} | {n for n, _ in LOOP_PRONTI}
+    elenco = {}
+    for f in sorted(os.listdir(SITO)):
+        if not f.endswith(".m4a"):
+            continue
+        dest = os.path.join(SITO, f)
+        r = subprocess.run([ffbin("ffmpeg"), "-hide_banner", "-nostats", "-i", dest, "-af",
+                            "astats=measure_perchannel=none:measure_overall=Number_of_samples", "-f", "null", "-"],
+                           capture_output=True, text=True)
+        n = re.findall(r"Number of samples: (\d+)", r.stderr)
+        hz = re.search(r"Audio: aac.*?, (\d+) Hz", r.stderr)
+        if not n or not hz:
+            sys.exit("ERRORE leggendo " + f + "\n" + r.stderr[-1500:])
+        nome = f[:-4]
+        elenco[nome] = {"campioni": int(n[-1]), "hz": int(hz.group(1)), "loop": nome in loop}
+    with open(os.path.join(SITO, "suoni.json"), "w", encoding="utf-8") as fo:
+        json.dump({"nota": "Generato da strumenti/prepara_suoni.py: non modificare a mano.", "file": elenco}, fo,
+                  ensure_ascii=False, separators=(",", ":"))
+    print("suoni.json: %d file" % len(elenco))
 
 
 main()

@@ -59,6 +59,11 @@ const TOUCH = matchMedia('(pointer: coarse)').matches;
 const Q = PRESET[parametri.get('q')] ? parametri.get('q') : (TOUCH ? 'telefono' : 'medio');
 const qualita = PRESET[Q];
 const LEGGERO = Q === 'basso' || Q === 'telefono';     // vento ridotto se gli fps calano, niente schizzi della fontana
+// suoni d'ambiente (src/suoni.js, caricato solo dopo l'ingresso); ?audio=0 = niente audio, per le prove.
+// Sul telefono il contesto audio lavora a 32 kHz: i suoni decodificati occupano 2/3 della memoria e l'AAC a 64 kbps
+// non porta comunque frequenze oltre i ~16 kHz
+const AUDIO = parametri.get('audio') !== '0';
+const AUDIO_HZ_TELEFONO = 32000;
 opzioniCaricamento.cedi = !!qualita.attesa;            // caricamento a pezzi, collisioni e meshopt nei worker
 // distanza di vista (solo preset con 'vista', che ha anche 'attesa': nessun materiale si compila prima che il cielo
 // sia caricato e la nebbia col suo colore pronta, vedi avviaTutto). Le modifiche agli shader (nebbia.js, bordo delle
@@ -220,9 +225,27 @@ const segnalazioni = new Segnalazioni({ renderer, camera, vaiA, qualita: Q,
   sbloccaPuntatore: () => giocatore.controlli.isLocked && giocatore.controlli.unlock() });
 
 function entra() {
+  if (AUDIO) avviaAudio();   // dentro il clic o tocco: i browser fanno partire l'audio solo cosi'
   if (TOUCH) { attivo = true; ingresso.style.display = 'none'; }
   else giocatore.controlli.lock();
 }
+// contesto audio creato e avviato subito (nel gesto); il modulo dei suoni arriva dopo, a parte (import dinamico)
+let contestoAudio = null, suoni = null;
+let segnaBorgoIntero; const borgoInteroPronto = new Promise((ok) => { segnaBorgoIntero = ok; });
+function avviaAudio() {
+  if (contestoAudio) { if (contestoAudio.state !== 'running' && suoni?.deveSuonare?.() !== false) contestoAudio.resume().catch(() => {}); return; }
+  try {
+    contestoAudio = new AudioContext({ latencyHint: 'balanced', ...(Q === 'telefono' ? { sampleRate: AUDIO_HZ_TELEFONO } : {}) });
+  } catch (e) {
+    try { contestoAudio = new AudioContext(); } catch (e2) { console.warn('Audio non disponibile', e2); return; }
+  }
+  contestoAudio.resume().catch(() => {});
+  import('./suoni.js').then((m) => {
+    suoni = m.avviaSuoni({ ctx: contestoAudio, base: BASE, camera, altezza: ALTEZZA_OCCHI, telefono: Q === 'telefono',
+      borgoIntero: borgoInteroPronto });
+  }).catch((e) => console.warn('Suoni non caricati', e));
+}
+if (!AUDIO) window.__suoni = () => ({ spento: true });
 ingresso.addEventListener('click', entra);
 giocatore.controlli.addEventListener('lock', () => { attivo = true; ingresso.style.display = 'none'; mirino.style.display = 'block'; });
 giocatore.controlli.addEventListener('unlock', () => { attivo = false; if (!BENCH) ingresso.style.display = 'flex'; mirino.style.display = 'none'; });
@@ -262,6 +285,7 @@ async function avvia() {
 // dopo l'ultima zona (tutti i preset): segnali per i test, controllo delle trappole, controllo degli fps
 async function borgoIntero(oggetti) {
   window.__tutto = { zone: citta.zoneCaricate, oggetti };
+  segnaBorgoIntero();   // i suoni si scaricano solo da qui: non rallentano il caricamento della citta'
   window.__alberi = () => ({ vicini: citta.alberiVicini, distanza: citta.distanzaAlberi });
   // ?trappole: controllo automatico dei punti da cui il giocatore non esce (src/trappole.js), risultato in __trappole
   if (parametri.has('trappole')) {
@@ -357,6 +381,7 @@ function ciclo(t) {
     if (u >= 1) finisciBench();
   } else if (attivo || (BENCH && !fermo)) giocatore.aggiorna(dt);
   citta.aggiornaAlberi(camera.position, dt);
+  if (suoni) suoni.aggiorna(dt);
   if (registra) uniformiVento.uTempo.value += registra.passo;   // test: tempo a passo fisso fra i fotogrammi salvati
   else if (!ventoFermo) uniformiVento.uTempo.value += dt;
   aggiornaVento(registra ? registra.passo : dt);
