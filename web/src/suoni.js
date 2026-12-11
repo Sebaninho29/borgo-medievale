@@ -6,6 +6,7 @@
 // - sottofondi senza posizione (vento della campagna, vento cupo delle mura, uccelli) con il volume dato dalla zona;
 // - loop senza buchi: loopStart/loopEnd dalla durata esatta (public/suoni/suoni.json, da strumenti/prepara_suoni.py),
 //   anche se il browser lascia il ritardo iniziale dell'AAC;
+// - campane: campanile sull'ora del dispositivo (ore e quarti), campanella della Torre dei Nobili dopo l'ora;
 // - muto (pulsante "Suoni" e tasto M), ricordato in localStorage; pausa quando la scheda e' nascosta (ferma il
 //   contesto audio, la preferenza non cambia); le altre schede aperte del sito seguono la preferenza (evento storage).
 // Coordinate del sito (three): x est, y alto, z = -nord.
@@ -74,6 +75,22 @@ const PASSI = {
 };
 // erba: un file solo, variato di piu' (tono, passa-basso, piede sinistro e destro appena spostati)
 const ERBA = { tonoMin: -0.15, tonoMax: 0.12, taglioMin: 2500, taglioMax: 6000, lato: 0.12 };
+// campane (tappa 3): campana del campanile sull'ora del dispositivo: ore 1-12 rintocchi (mezzanotte e mezzogiorno 12)
+// uno ogni 'ogni' s, un rintocco a :15, :30, :45; campanella della Torre dei Nobili (ruolo A): 'dopo' s dopo l'ultimo
+// rintocco dell'ora, 'colpi' colpi brevi, udibile entro 'raggio' m (sfuma negli ultimi 'sfuma' m).
+// Rintocchi persi (scheda nascosta, muto) si saltano; entrando nel borgo si aspetta il prossimo quarto.
+// Prove: ?ora=HH:MM:SS (l'orologio segna quell'ora quando le campane sono pronte, dopo "Entra") o __suoni({ ora }).
+const CAMPANE = {
+  ogni: 2.8,          // s fra due rintocchi dell'ora
+  tono: 0.012,        // tono di ogni rintocco a caso entro +-1,2% (circa 20 cent)
+  ritardo: 0.5,       // s: un rintocco in ritardo oltre questo (scheda nascosta, muto) si salta
+  anticipo: 0.15,     // s: i rintocchi si programmano con questo anticipo, col tempo preciso del contesto audio
+  // attenuazione dolce: a 60 m (piazza) circa -6 dB, a 120 m (Porta Est) circa -11 dB rispetto al piede del campanile
+  campana:    { file: 'campana', vol: 1.0, ref: 25, rolloff: 0.7 },
+  campanella: { file: 'campanella', vol: 1.0, ref: 6, rolloff: 1, raggio: 80, sfuma: 20,
+                dopo: 3, colpi: 2, fra: 0.45, durata: 1.6 },   // durata: colpo breve, poi si spegne in ~0,3 s
+};
+const QUARTO = 15 * 60000;   // ms
 // =======================================================================
 
 export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, giocatore, citta, passiAttivi }) {
@@ -88,6 +105,9 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
   const sotto = {};              // sottofondi
   const zona = { mura: 0, esterno: 0, piazza: 0, piedi: 0, ponte: Infinity };
   let coda = Promise.resolve();  // un file alla volta
+  // orologio delle campane: scarto (ms) fra l'orologio e quello del dispositivo; prossimo quarto; rintocchi in coda
+  const orologio = { scarto: 0, finta: oraDaTesto(new URLSearchParams(location.search).get('ora')), avviato: false,
+    prossimo: null, coda: [], attivi: new Set(), pCampana: null, pCampanella: null, rintocchi: 0, colpi: 0, saltati: 0 };
 
   // --- pulsante e tasto M ---------------------------------------------------
   const btn = document.createElement('button');
@@ -126,7 +146,10 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
   const deveSuonare = () => !muto && document.visibilityState === 'visible';
   function applicaStato() {
     if (deveSuonare()) { if (ctx.state !== 'running') ctx.resume().catch(() => {}); }
-    else if (ctx.state === 'running') ctx.suspend().catch(() => {});
+    else {
+      fermaCampane();   // al ritorno nessuna coda di campana riprende: i rintocchi persi si saltano
+      if (ctx.state === 'running') ctx.suspend().catch(() => {});
+    }
   }
   document.addEventListener('visibilitychange', applicaStato);
   addEventListener('pagehide', () => { if (ctx.state === 'running') ctx.suspend().catch(() => {}); });
@@ -149,6 +172,7 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
       pronti = true;
       for (const k of ['vento', 'campagna', 'piazza']) carica(SOTTOFONDI[k].file);
       for (const [sup, n] of Object.entries(PASSI.file)) for (let i = 1; i <= n; i++) carica(`passi_${sup}_${i}`);
+      carica(CAMPANE.campana.file); carica(CAMPANE.campanella.file);
     }).catch((e) => console.warn('Suoni: dati non caricati', e));
   }
   avviaCaricamento();
@@ -410,9 +434,85 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
   function liberaLontani() {
     const usati = new Set([...voci.values()].map((v) => TIPI[v.tipo].file));
     for (const k of ['vento', 'campagna', 'piazza']) usati.add(SOTTOFONDI[k].file);
+    usati.add(CAMPANE.campana.file); usati.add(CAMPANE.campanella.file);   // servono a ogni quarto d'ora
     for (const [nome, b] of buffer) {
       if (b instanceof Promise || usati.has(nome) || nome.startsWith('passi_')) continue;
       if (ctx.currentTime - (serve.get(nome) ?? -1e9) > SCARICA_DOPO) buffer.delete(nome);
+    }
+  }
+
+  // --- campane --------------------------------------------------------------------------------------
+  const adesso = () => Date.now() + orologio.scarto;          // ms dell'orologio delle campane
+  function impostaOra(msGiorno) {                              // l'orologio segna da ora quell'ora del giorno
+    const d = new Date();
+    const reale = ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds();
+    orologio.scarto = msGiorno - reale;
+    orologio.prossimo = null; orologio.coda.length = 0; fermaCampane();
+  }
+  function quartoDopo(t) {   // il primo quarto d'ora (ora locale) dopo t
+    const d = new Date(t); d.setSeconds(0, 0); d.setMinutes(Math.floor(d.getMinutes() / 15) * 15 + 15);
+    return d.getTime();
+  }
+  function preparaCampane() {
+    const panner = (T, p) => {
+      const n = ctx.createPanner();
+      Object.assign(n, { panningModel: 'equalpower', distanceModel: 'inverse', refDistance: T.ref,
+        rolloffFactor: T.rolloff, maxDistance: 10000 });
+      n.positionX.value = p[0]; n.positionY.value = p[1]; n.positionZ.value = p[2];
+      n.connect(master); return n;
+    };
+    orologio.pCampana = panner(CAMPANE.campana, dati.riferimenti.campanile);
+    orologio.pCampanella = panner(CAMPANE.campanella, dati.riferimenti.torre_nobili);
+  }
+  function accoda(b) {   // b = istante del quarto (ms dell'orologio)
+    const d = new Date(b);
+    if (d.getMinutes() !== 0) { orologio.coda.push({ t: b, tipo: 'campana' }); return; }
+    const n = d.getHours() % 12 || 12, L = CAMPANE.campanella;
+    for (let i = 0; i < n; i++) orologio.coda.push({ t: b + i * CAMPANE.ogni * 1000, tipo: 'campana' });
+    const u = b + ((n - 1) * CAMPANE.ogni + L.dopo) * 1000;
+    for (let i = 0; i < L.colpi; i++) orologio.coda.push({ t: u + i * L.fra * 1000, tipo: 'campanella' });
+  }
+  function suonaCampana(e, quando) {
+    const T = CAMPANE[e.tipo], b = pronto(T.file); if (!b) return;
+    let vol = T.vol;
+    if (T.raggio) {   // campanella: solo entro il raggio
+      const c = camera.position, p = dati.riferimenti.torre_nobili;
+      vol *= Math.max(0, Math.min(1, (T.raggio - Math.hypot(c.x - p[0], c.y - p[1], c.z - p[2])) / T.sfuma));
+      if (vol <= 0) return;
+    }
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = b.buf; src.playbackRate.value = 1 + (Math.random() * 2 - 1) * CAMPANE.tono;
+    g.gain.value = vol;
+    if (T.durata) g.gain.setTargetAtTime(0, quando + T.durata, 0.1);
+    src.connect(g); g.connect(e.tipo === 'campana' ? orologio.pCampana : orologio.pCampanella);
+    src.start(quando, b.inizio, b.fine - b.inizio);
+    orologio.attivi.add(src);
+    src.onended = () => { orologio.attivi.delete(src); src.disconnect(); g.disconnect(); };
+    if (e.tipo === 'campana') orologio.rintocchi++; else orologio.colpi++;
+  }
+  function fermaCampane() {
+    for (const s of orologio.attivi) { try { s.stop(); } catch (e) { /* gia' fermo */ } }
+    orologio.attivi.clear(); orologio.saltati += orologio.coda.length; orologio.coda.length = 0;
+  }
+  function campane() {   // ogni fotogramma, solo col contesto audio acceso
+    if (!pronto(CAMPANE.campana.file) || !pronto(CAMPANE.campanella.file)) return;
+    if (!orologio.avviato) {
+      orologio.avviato = true; preparaCampane();
+      if (orologio.finta !== null) impostaOra(orologio.finta);
+    }
+    const ora = adesso();
+    if (orologio.prossimo === null) orologio.prossimo = quartoDopo(ora);   // all'ingresso: niente fuori orario
+    while (ora >= orologio.prossimo) {
+      if (ora - orologio.prossimo <= CAMPANE.ritardo * 1000) accoda(orologio.prossimo); else orologio.saltati++;
+      orologio.prossimo = quartoDopo(orologio.prossimo);
+    }
+    const c = orologio.coda;
+    for (let i = 0; i < c.length;) {
+      const e = c[i], tra = (e.t - ora) / 1000;
+      if (tra > CAMPANE.anticipo) { i++; continue; }
+      c.splice(i, 1);
+      if (tra < -CAMPANE.ritardo) { orologio.saltati++; continue; }
+      suonaCampana(e, ctx.currentTime + Math.max(0, tra));
     }
   }
 
@@ -431,6 +531,7 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
     }
     cigolii();
     contaPassi(dt);
+    campane();
     tAgg += dt; if (tAgg < AGGIORNA) return; tAgg = 0;
     preparaSottofondi();
     volumiZona(c.x, c.y, c.z);
@@ -441,6 +542,10 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
   // --- prove: window.__suoni() stato; __suoni({ muto: true|false }) solo per questa visita (non salvato) --------
   window.__suoni = (o = {}) => {
     if (o.muto !== undefined) impostaMuto(!!o.muto, false);
+    if (o.ora !== undefined) {   // __suoni({ ora: 'HH:MM:SS' }): l'orologio delle campane segna da subito quell'ora
+      const ms = oraDaTesto(o.ora);
+      if (ms !== null) { orologio.finta = null; impostaOra(ms); }
+    }
     let mem = 0;
     const caricati = {};
     for (const [n, b] of buffer) {
@@ -459,6 +564,9 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
       passi: { superficie: sottoOra(), ultimoPasso: passi.sup, n: passi.n, perSuperficie: { ...passi.conta },
         velocita: +passi.vel.toFixed(2), strada: +passi.strada.toFixed(2),
         blender: giocatore ? [+giocatore.pos.x.toFixed(2), +(-giocatore.pos.z).toFixed(2), +(giocatore.pos.y - altezza).toFixed(2)] : null },
+      campane: { pronte: orologio.avviato, ora: testoOra(adesso()), prossimo: orologio.prossimo && testoOra(orologio.prossimo),
+        inCoda: orologio.coda.length, suonano: orologio.attivi.size, rintocchi: orologio.rintocchi, colpiCampanella: orologio.colpi,
+        saltati: orologio.saltati },
       sorgenti: dati ? dati.sorgenti.length : 0 };
   };
   function sottoOra() {   // superficie sotto il giocatore adesso (per __suoni)
@@ -469,6 +577,14 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
   return { aggiorna, deveSuonare };
 }
 
+
+// 'HH:MM' o 'HH:MM:SS' -> ms dall'inizio del giorno (null se non valida)
+function oraDaTesto(s) {
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(s ?? '').trim());
+  if (!m || +m[1] > 23 || +m[2] > 59 || +(m[3] || 0) > 59) return null;
+  return ((+m[1] * 60 + +m[2]) * 60 + +(m[3] || 0)) * 1000;
+}
+const testoOra = (t) => new Date(t).toTimeString().slice(0, 8);
 
 function leggiMuto() {
   try { return localStorage.getItem(PREFERENZA) === '0'; } catch (e) { return false; }
