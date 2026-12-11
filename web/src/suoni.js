@@ -6,7 +6,8 @@
 // - sottofondi senza posizione (vento della campagna, vento cupo delle mura, uccelli) con il volume dato dalla zona;
 // - loop senza buchi: loopStart/loopEnd dalla durata esatta (public/suoni/suoni.json, da strumenti/prepara_suoni.py),
 //   anche se il browser lascia il ritardo iniziale dell'AAC;
-// - muto (pulsante "Suoni" e tasto M), ricordato in localStorage; pausa quando la scheda e' nascosta.
+// - muto (pulsante "Suoni" e tasto M), ricordato in localStorage; pausa quando la scheda e' nascosta (ferma il
+//   contesto audio, la preferenza non cambia); le altre schede aperte del sito seguono la preferenza (evento storage).
 // Coordinate del sito (three): x est, y alto, z = -nord.
 import { uniformiVento, VENTO } from './citta.js';
 
@@ -51,6 +52,9 @@ const SFUMA_ZONE = 0.5;                  // s (costante di tempo): i volumi di z
 // ponti del fossato (sorgenti.json, ponti): sopra un ponte o entro 'vicino' m il fossato scende di 'dB', cosi' i passi
 // sul legno non ne sono coperti (ascolto dei passi, 10/12/2026)
 const PONTE_FOSSATO = { dB: -5, vicino: 2 };
+// stesso meccanismo per il vento cupo delle mura (misura dell'11/12/2026: sui ponti copriva il legno fra 125 e 1000 Hz,
+// 6-8 dB sopra i passi; il fossato era 12 dB sotto). Sul camminamento e vicino alle mura resta pieno.
+const PONTE_MURA = { dB: -8, vicino: 2 };
 const PAUSE_UCCELLI = { ogniMin: 20, ogniMax: 40, minimo: 0.15, tau: 3 };   // il canto sale e scende, non e' un disco
 // passi: ogni file e' riportato alla stessa loudness momentanea massima (LUFS, finestra di 400 ms, misurata da
 // prepara_suoni.py in suoni.json) = VOLUME_PASSI_LUFS, prima del volume generale e del livello per superficie.
@@ -63,7 +67,8 @@ const PASSI = {
   aTerraTolleranza: 0.15,                 // s: staccati da terra piu' a lungo (salto, caduta) niente passi
   salto: 1.0,                             // m in un fotogramma: teletrasporto (prove, ritorno alla partenza)
   file: { pietra: 6, legno: 6, terra: 6, acqua: 6, erba: 1 },
-  livello: { pietra: 0, legno: 0, terra: 0, acqua: 3, erba: 3 },    // dB per superficie, dopo il pareggio (ascolto 10/12)
+  livello: { pietra: 0, legno: 4, terra: 0, acqua: 3, erba: 3 },    // dB per superficie, dopo il pareggio (ascolto 10/12;
+                                                                     // legno +4 dalla misura sui ponti dell'11/12)
   // superfici miste: a ogni passo una delle due a caso (terra erbosa: 70% terra, 30% erba)
   misti: { terra_erbosa: [['terra', 0.7], ['erba', 0.3]] },
 };
@@ -90,14 +95,30 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
   document.getElementById('strumenti')?.prepend(btn);
   const scriviBtn = () => { btn.textContent = muto ? 'Suoni: no' : 'Suoni: sì'; };
   scriviBtn();
-  btn.addEventListener('click', () => impostaMuto(!muto));
-  addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyM' || e.repeat || /^(INPUT|TEXTAREA)$/.test(e.target?.tagName || '')) return;
-    impostaMuto(!muto);
+  // La preferenza salvata cambia SOLO con un clic vero sul pulsante o con M (senza Ctrl/Alt/Cmd) fuori dai campi
+  // di testo. Difetto dell'11/12/2026: dopo il clic il pulsante teneva il fuoco e Spazio o Invio lo "ripremevano"
+  // (clic con detail 0); anche Ctrl+M cambiava il muto. Ora il pulsante non prende il fuoco col mouse e i clic
+  // generati da tastiera o da script si ignorano.
+  btn.addEventListener('mousedown', (e) => e.preventDefault());   // il fuoco resta dov'era (niente Spazio/Invio)
+  btn.addEventListener('click', (e) => {
+    btn.blur();
+    if (!e.isTrusted || e.detail === 0) return;   // clic da tastiera (Spazio/Invio sul pulsante) o da script
+    impostaMuto(!muto, true);
   });
-  function impostaMuto(m) {
+  addEventListener('keydown', (e) => {
+    if (e.code !== 'KeyM' || e.repeat || !e.isTrusted || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target;
+    if (t?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t?.tagName || '')) return;
+    impostaMuto(!muto, true);
+  });
+  // un'altra scheda del sito ha cambiato la preferenza: questa si adegua senza riscriverla
+  addEventListener('storage', (e) => {
+    if (e.key === PREFERENZA || e.key === null) impostaMuto(leggiMuto(), false);
+  });
+  // salva = false: cambia solo lo stato di questa visita (altra scheda, prove con __suoni)
+  function impostaMuto(m, salva) {
     muto = m; scriviBtn();
-    try { localStorage.setItem(PREFERENZA, m ? '0' : '1'); } catch (e) { /* archivio non disponibile: vale per la visita */ }
+    if (salva) try { localStorage.setItem(PREFERENZA, m ? '0' : '1'); } catch (e) { /* archivio non disponibile: vale per la visita */ }
     applicaStato();
     if (!m) avviaCaricamento();
   }
@@ -322,7 +343,8 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
       imposta(sotto.vento.g.gain, S.vento.vol * (S.vento.dentro + (1 - S.vento.dentro) * zona.esterno));
       imposta(sotto.vento.f.frequency, S.vento.taglioDentro * (S.vento.taglioFuori / S.vento.taglioDentro) ** zona.esterno);
       const sopra = zona.piedi > S.mura.sopra && Math.abs(zona.mura) < 6 ? 1 : 0;
-      imposta(sotto.mura.g.gain, S.mura.vol * Math.max(sopra, 1 - Math.abs(zona.mura) / S.mura.vicino));
+      const ponteMura = zona.ponte <= PONTE_MURA.vicino ? 10 ** (PONTE_MURA.dB / 20) : 1;
+      imposta(sotto.mura.g.gain, S.mura.vol * Math.max(sopra, (1 - Math.abs(zona.mura) / S.mura.vicino) * ponteMura));
     }
     if (sotto.campagna) imposta(sotto.campagna.g.gain, S.campagna.vol * rampa(zona.mura, S.campagna.fuoriDa, S.campagna.fuoriA));
     if (sotto.piazza) imposta(sotto.piazza.g.gain, S.piazza.vol * (1 - rampa(zona.piazza, S.piazza.pieno, S.piazza.nullo)));
@@ -416,9 +438,9 @@ export function avviaSuoni({ ctx, base, camera, altezza, telefono, borgoIntero, 
     tScarica += AGGIORNA; if (tScarica > 5) { tScarica = 0; liberaLontani(); }
   }
 
-  // --- prove: window.__suoni() stato; __suoni({ muto: true|false }) -------------------------------------
+  // --- prove: window.__suoni() stato; __suoni({ muto: true|false }) solo per questa visita (non salvato) --------
   window.__suoni = (o = {}) => {
-    if (o.muto !== undefined) impostaMuto(!!o.muto);
+    if (o.muto !== undefined) impostaMuto(!!o.muto, false);
     let mem = 0;
     const caricati = {};
     for (const [n, b] of buffer) {
