@@ -15,12 +15,12 @@ UAL = str(RADICE / "anteprime" / "prova_persone" / "scaricati" / "Universal Anim
 CAPI = str(RADICE / "persone" / "capi") + "/"   # capi nostri (CC0): persone/capi/<nome>/<nome>.mhclo
 PERSONE = {
     # popolano: piu' basso e robusto, mezza eta', barba (tutto CC0)
-    "popolano": {"macro": {"gender": 1.0, "age": 0.62, "muscle": 0.62, "weight": 0.62, "height": 0.40, "proportions": 0.5},
+    "popolano": {"macro": {"gender": 1.0, "age": 0.62, "muscle": 0.62, "weight": 0.62, "height": 0.40, "proportions": 0.5},   # 1,68 m di corpo (1,71 con capelli e stivali)
                  "pelle": "middleage_caucasian_male", "proxy": "male_generic", "capelli": "short02", "sopracciglia": "eyebrow001",
                  "vestiti": ["rehmanpolanski_viking_tunic", "rehmanpolanski_viking_pants", "rehmanpolanski_viking_boots",
                              "rehmanpolanski_beard_viking"]},
-    # popolana: piu' alta e snella, giovane (tutto CC0)
-    "popolana": {"macro": {"gender": 0.0, "age": 0.45, "muscle": 0.40, "weight": 0.42, "height": 0.62, "proportions": 0.5},
+    # popolana: piu' bassa e snella, giovane
+    "popolana": {"macro": {"gender": 0.0, "age": 0.45, "muscle": 0.40, "weight": 0.42, "height": 0.545, "proportions": 0.5},   # 1,58 m (cuffia esclusa)
                  "pelle": "young_caucasian_female", "proxy": "female_generic", "capelli": None, "sopracciglia": "eyebrow010",
                  # capi fatti da noi con MakeClothes (sartoria/capi) + scarpe di stoffa CC0
                  "vestiti": [CAPI + "borgo_veste_lana", CAPI + "borgo_grembiule", CAPI + "borgo_cuffia_lino", CAPI + "borgo_treccia",
