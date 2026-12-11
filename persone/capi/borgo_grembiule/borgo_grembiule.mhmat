@@ -1,0 +1,8 @@
+# Materiale per borgo_grembiule
+name borgo_grembiule
+ambientColor 1 1 1
+diffuseColor 1 1 1
+specularColor 0 0 0
+shininess 0.05
+opacity 1
+diffuseTexture grembiule_lino.png

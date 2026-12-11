@@ -1,0 +1,8 @@
+# Materiale per borgo_cuffia_lino
+name borgo_cuffia_lino
+ambientColor 1 1 1
+diffuseColor 1 1 1
+specularColor 0 0 0
+shininess 0.05
+opacity 1
+diffuseTexture cuffia_lino.png
