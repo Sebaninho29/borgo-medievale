@@ -3,22 +3,18 @@
 # - toglie il corpo base nascosto, la suddivisione, applica le maschere (parti di corpo coperte dai vestiti)
 # - ricolora i vestiti in tinta unita (nuove immagini; i file originali non si toccano)
 # - riduce tutte le texture a <tex_px> e le impacchetta nel .glb
-# Uso: blender -b <persona_mpfb.blend> --python mpfb_esporta.py -- <out.glb> <tex_px> <json_numeri> <tri_max>
-import bpy, sys, json
+# - vestiti passati da mpfb_realismo_vestiti.py (materiale con "realismo"): colore gia' tinto e sporcato, piu' la
+#   texture di rilievo (normal map), ridotta a <rilievo_px> (predefinito: come le altre)
+# Uso: blender -b <persona_mpfb.blend> --python mpfb_esporta.py -- <out.glb> <tex_px> <json_numeri> <tri_max> [rilievo_px]
+import bpy, sys, os, json
 import numpy as np
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from stoffe import tinta_di, tingi   # tinte dei vestiti (in comune con mpfb_realismo_vestiti.py)
 
 a = sys.argv[sys.argv.index("--") + 1:]
 OUT, TEX, NUMERI = a[0], int(a[1]), a[2]
 TRI_MAX = int(a[3]) if len(a) > 3 else 0
-
-# tinte (r, g, b) lineari approssimate e contrasto della trama originale (0 = tinta piatta, 1 = trama intera)
-TINTE = {
-    # valori sRGB (come sono salvati i pixel delle PNG): la prima prova usava valori troppo scuri (tunica quasi nera)
-    "viking_tunic": ((0.52, 0.38, 0.24), 0.0, True),   # lana bruna chiara, tinta unita: via cotta di maglia e aquila sul petto
-    "viking_pants": ((0.30, 0.26, 0.21), 0.35),   # lana bruno-grigia
-    "fisherman_sweater": ((0.62, 0.55, 0.42), 0.60),  # (non piu' usato) lana grezza
-    "long_full_skirt": ((0.45, 0.20, 0.15), 0.25),   # (non piu' usato) robbia spenta
-}
+TEX_RIL = int(a[4]) if len(a) > 4 else TEX
 
 sc = bpy.context.scene
 rig = next(o for o in sc.objects if o.type == "ARMATURE" and o.name.endswith("_rig") and o.name != "UAL_rig")
@@ -59,9 +55,13 @@ def decima(o, r):
     bpy.ops.object.modifier_move_to_index(modifier=m.name, index=0)
     bpy.ops.object.modifier_apply(modifier=m.name)
 if TRI_MAX:
-    fissi = [o for o in mesh if any(k in o.name for k in ("eyebrow", "low-poly", "short02", "braid01"))]
+    # (anche i capi piccoli, sotto 800 triangoli: ridurli risparmia poco e sulle forme piegate capovolge triangoli)
+    # strati aggiunti da mpfb_strati.py ("fisso"): interi e fuori dal tetto (sono triangoli in piu')
+    strati = [o for o in mesh if o.get("fisso")]
+    fissi = [o for o in mesh if o not in strati and (any(k in o.name for k in ("eyebrow", "low-poly", "short02", "braid01")) or tri(o) < 800)]
     barba = [o for o in mesh if "beard" in o.name]
-    resto = [o for o in mesh if o not in fissi and o not in barba]
+    resto = [o for o in mesh if o not in fissi and o not in barba and o not in strati]
+    numeri["triangoli_strati"] = sum(tri(o) for o in strati)
     for o in barba: decima(o, 0.5)
     spazio = TRI_MAX - sum(tri(o) for o in fissi + barba)
     r = max(0.15, min(1.0, spazio / max(1, sum(tri(o) for o in resto))))
@@ -71,26 +71,17 @@ numeri["oggetti"] = {o.name: tri(o) for o in mesh}
 numeri["triangoli"] = sum(numeri["oggetti"].values())
 
 # 3. texture: ricolorate dove serve, ridotte a TEX, nuove immagini impacchettate
-def nuova_img(src, nome_img, tinta, alfa, molt=None):
+def nuova_img(src, nome_img, tinta, alfa, molt=None, lato=None, dati=False):
+    lato = lato or TEX
     w, h = src.size
+    if dati: src.colorspace_settings.name = "Non-Color"   # rilievo: valori grezzi, niente conversione sRGB
     px = np.array(src.pixels[:], dtype=np.float32).reshape(h, w, 4)
     if molt: px[..., :3] *= np.array(molt, dtype=np.float32)
-    if tinta:
-        col, k = tinta[0], tinta[1]
-        lum = px[..., :3] @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
-        m = max(float(lum[px[..., 3] > 0.5].mean()) if (px[..., 3] > 0.5).any() else float(lum.mean()), 1e-3)
-        f = 1.0 + k * (lum / m - 1.0)
-        if len(tinta) > 2 and tinta[2]:   # trama di lana nuova (fili e rumore) al posto del disegno originale
-            yy, xx = np.mgrid[0:h, 0:w] / max(w, h)
-            fili = 220
-            trama = np.where((np.floor(fili * xx) + np.floor(fili * yy)) % 2 > 0, np.cos(2 * np.pi * fili * yy), np.cos(2 * np.pi * fili * xx))
-            rng = np.random.default_rng(5); r = rng.standard_normal((h // 32 + 1, w // 32 + 1))
-            macchie = np.kron(r, np.ones((32, 32)))[:h, :w]
-            f = f + 0.05 * trama + 0.025 * macchie
-        px[..., :3] = np.clip(np.array(col, dtype=np.float32) * f[..., None], 0, 1)
+    if tinta: px = tingi(px, tinta)
     img = bpy.data.images.new(nome_img, w, h, alpha=alfa)
+    if dati: img.colorspace_settings.name = "Non-Color"
     img.pixels.foreach_set(px.ravel())
-    if max(w, h) > TEX: img.scale(min(w, TEX), min(h, TEX))
+    if max(w, h) > lato: img.scale(min(w, lato), min(h, lato))
     img.file_format = "PNG" if alfa else "JPEG"
     img.pack()
     return img
@@ -102,15 +93,21 @@ MOLTIPLICA = {"popolana.body": (0.93, 0.83, 0.73)}
 for mat in {s.material for o in mesh for s in o.material_slots if s.material}:
     nt = mat.node_tree
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
-    tinta = next((v for k, v in TINTE.items() if k in mat.name), None)
+    tinta = None if mat.get("realismo") else tinta_di(mat.name)   # realismo: tinta gia' nel colore
     molt = MOLTIPLICA.get(mat.name)
     alfa = any(k in mat.name for k in ALFA)
-    imgs = [n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image]
+    # rilievo (normal map): nodo collegato al Normal Map; tutti gli altri nodi immagine usano il colore
+    ril = [n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and any(l.to_node.type == "NORMAL_MAP" for l in n.outputs["Color"].links)]
+    imgs = [n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and n not in ril]
     if imgs:
         src = imgs[0].image
         img = nuova_img(src, mat.name.replace(nome + ".", "") + ("_tinta" if tinta else ""), tinta, alfa, molt)
         for n in imgs: n.image = img
         tex[mat.name] = list(img.size)
+    for n in ril:
+        img = nuova_img(n.image, mat.name.replace(nome + ".", "") + "_rilievo", None, False, lato=TEX_RIL, dati=True)
+        n.image = img
+        tex[mat.name + "_rilievo"] = list(img.size)
     if not alfa:  # opachi: via il collegamento dell'alfa
         for l in list(nt.links):
             if l.to_socket == bsdf.inputs["Alpha"]: nt.links.remove(l)
@@ -125,7 +122,6 @@ numeri["texture"] = tex
 bpy.ops.export_scene.gltf(filepath=OUT, export_format="GLB", export_animations=True, export_animation_mode="ACTIONS",
                           export_skins=True, export_morph=False, export_apply=False, export_yup=True,
                           export_image_format="WEBP", export_image_quality=80, export_texcoords=True, export_normals=True)
-import os
 numeri["kb_glb"] = round(os.path.getsize(OUT) / 1024)
 numeri["ossa"] = len(rig.data.bones)
 json.dump(numeri, open(NUMERI, "w"), indent=1)

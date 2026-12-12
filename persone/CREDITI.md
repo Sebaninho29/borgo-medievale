@@ -14,7 +14,20 @@ Le texture di stoffa sono generate dallo stesso script. Ogni capo: `.mhclo` (abb
 | borgo_cuffia_lino | testa del corpo base | lino grezzo grigio-beige, con sottogola; nasconde testa e orecchie sotto la cuffia |
 | borgo_veste_lana | helper-tights (corpetto, maniche) + helper-skirt (gonna svasata) | un solo capo; nasconde il corpo coperto |
 | borgo_grembiule | helper-skirt (davanti) | stessa forma della gonna della veste, un po' piu' fuori, con cintura |
-| borgo_treccia | modellata da zero (tre ciocche) | legata al corpo come un capo, sulla spalla sinistra |
+| borgo_treccia | modellata da zero (tre ciocche) | legata al corpo come un capo, sulla spalla sinistra (la popolana ora ha i capelli raccolti sotto la cuffia) |
+
+## Strati fatti per il borgo (`strumenti/persone/mpfb_strati.py`, licenza CC0)
+
+Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla persona (non sono capi MPFB).
+
+| Persona | Strato | Note |
+|---|---|---|
+| popolano | cintura_cuoio | cintura di cuoio con fibbia di ferro e puntale, borsa con patta e bottone di legno, coltello nel fodero (manico di legno, pomo di ferro) |
+| popolano | gambali | fasce di lana avvolte a spirale dallo stivale al ginocchio, lacci di cuoio incrociati e annodati (braghe e stivali nascosti sotto) |
+| popolana | borgo_fazzoletto | fazzoletto triangolare di lino: punta dietro, incrociato sul petto, punte sotto la cintura (costruito sul corpo, poi simulato come stoffa) |
+| popolana | borgo_cuffia (modificata) | scende sulla nuca e avvolge i capelli raccolti a crocchia, con l'arricciatura dietro |
+| popolana | cintura_stoffa | cintura di lana color robbia spento (trama in diagonale, usura) annodata con due code, borsellino di cuoio con cordino |
+| popolana | risvolti | risvolti delle maniche foderati di lino |
 
 ## Materiale usato ma non nel repository (si riscarica)
 
@@ -37,6 +50,16 @@ Ordine d'uso (Blender 5.2 in background, MPFB installato e pacchetti caricati co
 2. `mpfb_persone.py -- <popolano|popolana> <cartella>` costruisce la persona (.blend, texture copiate accanto);
 3. `mpfb_trasferisci.py -- <nome>_rig UAL_rig Idle_Loop` trasferisce la clip Quaternius sullo scheletro MPFB;
 4. `mpfb_posa_ferma.py -- <nome>_rig` posa ferma naturale (gambe dritte, braccia lungo i fianchi, respiro);
-5. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max>` esporta per il telefono.
+5. `mpfb_strati.py -- prima <nome>_G_prima.blend` correzioni (corpo nascosto sotto i vestiti, scollo della veste,
+   vecchia cintura della tunica, cuffia sulla nuca) e strati da simulare (fazzoletto);
+6. `mpfb_realismo_vestiti.py -- <nome>_G_real.blend [px]` simula la stoffa (braccia che scendono dalla posa di
+   riposo alla posa ferma), cuoce le pieghe in una texture di rilievo (normal map) e l'ombra delle pieghe, aggiunge
+   usura ai bordi e polvere all'orlo; salva un .blend nuovo, texture in `textures/realismo/` (circa 4 minuti il
+   popolano, 9 la popolana);
+7. `mpfb_strati.py -- dopo <nome>_G.blend` accessori rigidi adattati ai vestiti simulati (cinture, borse, coltello,
+   gambali, risvolti);
+8. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max> [rilievo_px]` esporta per il telefono
+   (gli strati restano interi e non contano nel tetto dei triangoli).
+Le tinte dei vestiti sono in `stoffe.py` (usato da 6 e 8).
 Controllo: `mpfb_render_persona.py`, `mpfb_render_testa.py`; prova nel browser: `persone_mpfb.js`.
 `controlla_zip.py` elenca e controlla uno zip scaricato prima di usarlo.
