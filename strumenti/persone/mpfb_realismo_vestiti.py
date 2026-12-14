@@ -41,7 +41,9 @@ CAPI = {
              dentro=["viking_pants"], forma=False),
     ],
     "popolana": [
-        dict(chiave="borgo_veste", stoffa="lana_pesante", sudd=2, perni=[(0.86, 0.95), (1.28, 9)], autocoll=0.80),
+        # busto: la gamurra (mpfb_strati.py) ha il corpetto aderente: dalla vita in su la stoffa segue il corpo
+        # (braccia escluse: le maniche cadono come prima); libera, cadeva e faceva ponte sul seno
+        dict(chiave="borgo_veste", stoffa="lana_pesante", sudd=2, perni=[(0.86, 0.95), (1.28, 9)], busto=(0.90, 9), autocoll=0.80),
         dict(chiave="borgo_grembiule", stoffa="lino", sudd=3, perni=[(0.88, 9)], parti_ferme=True, dentro=["borgo_veste"]),
         # forma="spinta": la forma resta quella costruita (cuffia gonfia sui capelli raccolti, fazzoletto incrociato),
         # si toglie solo dove buca i capi sotto; le pieghe della simulazione vanno nel rilievo (lasciata libera, la
@@ -192,6 +194,19 @@ for C in CAPI[nome]:
     for lo, hi in C["perni"]:
         d = np.maximum(lo - z, z - hi)
         w = np.maximum(w, np.clip(1 - d / RAMPA, 0, 1))
+    if C.get("busto"):
+        lo, hi = C["busto"]
+        ids = {g.index for g in o.vertex_groups if g.name.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"))}
+        wb = np.array([sum(g.weight for g in v.groups if g.group in ids) for v in me.vertices])
+        # (come il corpetto in mpfb_strati.py: fermo solo a 5 cm dalla manica, sfumato da 2; fermo fino al giro manica,
+        # la manica si appiattiva in strisce)
+        P0 = coords(me); kd = KDTree(int((wb > 0.3).sum()))
+        for k, i in enumerate(np.nonzero(wb > 0.3)[0]): kd.insert(P0[i], k)
+        kd.balance()
+        dm = np.array([kd.find(P0[i])[2] for i in range(n)])
+        d = np.maximum(lo - z, z - hi)
+        w = np.maximum(w, np.clip(1 - d / RAMPA, 0, 1) * np.clip((dm - 0.02) / 0.03, 0, 1) * (wb < 0.05))
+        log("  busto fermo: %d vertici" % int((w > 0.5).sum()))
     lab = parti(me)
     if C.get("parti_ferme"):
         grande = np.bincount(lab).argmax(); w[lab != grande] = 1.0
@@ -524,6 +539,17 @@ for C in CAPI[nome]:
     for _ in range(2):
         buono = buono & np.roll(buono, 1, 0) & np.roll(buono, -1, 0) & np.roll(buono, 1, 1) & np.roll(buono, -1, 1)
     ao = riempi(np.clip(ao_c, 0, 1) * se, buono, 64, 1.0)
+    # lo stesso errore nel rilievo: dove la stoffa si pizzica (per esempio sotto il bordo della striscia del fazzoletto
+    # sui busti piu' pieni) la normal map piega di colpo e nel sito si vede una tacca scura. Li' il rilievo si
+    # appiattisce, con un passaggio sfumato; fuori dalle isole della texture non si tocca niente
+    dentro = (ao_c[..., 0] > 0.02) | (ao_t[..., 0] > 0.02)
+    errore = (dentro & ~buono).astype(np.float32)[..., None]
+    if errore.any():
+        w_err = np.clip(sfoca(ingrandisci(errore, PX), 3)[..., 0] * 1.6, 0, 1)[..., None]
+        rp = pixel(i_ril); piatto = np.array([0.5, 0.5, 1.0], np.float32)
+        rp[..., :3] = rp[..., :3] * (1 - w_err) + piatto * w_err
+        i_ril.pixels.foreach_set(rp.ravel())
+        riepilogo[chiave]["rilievo_appiattito_px"] = int((w_err[..., 0] > 0.5).sum())
     ao = sfoca(ingrandisci(ao, PX), 2)[..., 0]; msk = grande(i_msk)
     h = w = PX
     n1 = frattale(h, w, 11); n2 = frattale(h, w, 23, (48, 16, 4)); n3 = frattale(h, w, 37); n4 = frattale(h, w, 51, (160, 64))
