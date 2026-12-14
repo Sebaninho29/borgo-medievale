@@ -34,7 +34,7 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 | Cosa | Autore e licenza | Dove |
 |---|---|---|
 | MPFB 2.0.18 (estensione di Blender) | Joel Palmius e contributori, GPL-3.0 (solo lo strumento) | extensions.blender.org, zip sha256 c075b3e9... |
-| makehuman_system_assets_cc0 (corpo, pelli, occhi, sopracciglia, capelli, corpi semplificati) | MakeHuman, CC0 | static.makehumancommunity.org (scaricato da files2.makehumancommunity.org) |
+| makehuman_system_assets_cc0 (corpo, pelli, occhi, sopracciglia, ciglia, capelli, corpi semplificati, cursori ed espressioni del viso) | MakeHuman, CC0 | static.makehumancommunity.org (scaricato da files2.makehumancommunity.org) |
 | suits02 (tunica, braghe, stivali "viking") | Rehman Polanski, CC0 | come sopra, pacchetto suits02_cc0 |
 | bodyparts05 (barba "viking") | Rehman Polanski, CC0 | pacchetto bodyparts05_cc0 |
 | shoes01 (scarpe di stoffa toigo_mj_cloth_shoes) | MRT, CC0 | pacchetto shoes01_cc0 |
@@ -58,8 +58,15 @@ Ordine d'uso (Blender 5.2 in background, MPFB installato e pacchetti caricati co
    popolano, 9 la popolana);
 7. `mpfb_strati.py -- dopo <nome>_G.blend` accessori rigidi adattati ai vestiti simulati (cinture, borse, coltello,
    gambali, risvolti);
-8. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max> [rilievo_px]` esporta per il telefono
-   (gli strati restano interi e non contano nel tetto dei triangoli).
+8. `mpfb_volti.py -- <nome> <out.blend>` (sul .blend finito, es. `<nome>_H.blend` -> `<nome>_I.blend`): tratti del viso
+   con i cursori di MPFB (con asimmetria) ed espressione rilassata; corpo, occhi, sopracciglia, barba, capelli e cuffia
+   seguono il viso; ciglia (MakeHuman, CC0); sguardo appena orientato; iride ritinta; rughe, contorno delle palpebre,
+   lentiggini, sopracciglia a peli sfumati (al posto delle carte di MakeHuman) e attaccatura dei capelli sfumata dipinti
+   sulla pelle con la loro texture di rilievo (texture in `textures/volti/`); pelle in ombra sotto la cuffia e orlo
+   ripiegato della cuffia (2,5 mm di spessore, gruppo "proteggi");
+9. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max> [rilievo_px]` esporta per il telefono
+   (gli strati restano interi e non contano nel tetto dei triangoli; il viso, gruppo "volto", si semplifica al 60%;
+   gli orli, gruppo "proteggi", non si semplificano).
 Le tinte dei vestiti sono in `stoffe.py` (usato da 6 e 8).
 Controllo: `mpfb_render_persona.py`, `mpfb_render_testa.py`; prova nel browser: `persone_mpfb.js`.
 `controlla_zip.py` elenca e controlla uno zip scaricato prima di usarlo.

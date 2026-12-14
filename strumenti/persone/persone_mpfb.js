@@ -9,7 +9,7 @@
   const mixer = [], orologio = new THREE.Clock();
   (function giro() { const dt = orologio.getDelta(); for (const m of mixer) m.update(dt); requestAnimationFrame(giro); })();
   const conta = (o) => { let t = 0; o.traverse((m) => { if (m.isMesh) { const g = m.geometry; t += (g.index ? g.index.count : g.attributes.position.count) / 3; } }); return t; };
-  const CARTE = /eyebrow|low-poly|short02|braid01|beard/;
+  const CARTE = /eyebrow|eyelashes|low-poly|short02|braid01|beard/;
   window.__mpfb = {
     async metti(file, [x, y], gradi = 0) {
       const p = await carica('/__mpfb/' + file);

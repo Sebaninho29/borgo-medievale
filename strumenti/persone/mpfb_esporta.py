@@ -48,17 +48,39 @@ def tri(o): return sum(len(p.vertices) - 2 for p in o.data.polygons)
 numeri = {"prima": {o.name: tri(o) for o in mesh}}
 
 # 2b. decimazione verso TRI_MAX: capelli, sopracciglia e occhi intatti (sono "carte" trasparenti), barba al massimo a meta'
-def decima(o, r):
-    if r >= 0.999: return
+VOLTO_RAPPORTO = 0.6   # il viso (gruppo "volto", da mpfb_volti.py) si semplifica meno: 60% dei triangoli invece di r
+def decima_passo(o, r, gruppo=None, inverti=False):
     bpy.context.view_layer.objects.active = o
     m = o.modifiers.new("decima", "DECIMATE"); m.ratio = r
+    if gruppo:   # peso 0 = protetto (costo del collasso aumentato), peso 1 = semplificato per primo
+        m.vertex_group = gruppo; m.invert_vertex_group = inverti; m.vertex_group_factor = 1000.0
     bpy.ops.object.modifier_move_to_index(modifier=m.name, index=0)
     bpy.ops.object.modifier_apply(modifier=m.name)
+def tri_volto(o, gruppo="volto"):
+    g = o.vertex_groups[gruppo].index
+    dentro = {v.index for v in o.data.vertices if any(x.group == g and x.weight > 0.5 for x in v.groups)}
+    return sum(len(p.vertices) - 2 for p in o.data.polygons if all(v in dentro for v in p.vertices))
+def decima(o, r):
+    if r >= 0.999: return
+    if "proteggi" in o.vertex_groups:   # orli (mpfb_volti.py): mai semplificati, il resto del capo fino a r
+        n, f = tri(o), tri_volto(o, "proteggi")
+        decima_passo(o, (f + r * (n - f)) / n, "proteggi", inverti=True)
+        numeri.setdefault("protetti", {})[o.name] = {"orlo": f, "orlo_dopo": tri_volto(o, "proteggi"), "totale_dopo": tri(o)}
+        return
+    if "volto" not in o.vertex_groups or r >= VOLTO_RAPPORTO:   # gia' poco semplificato: il viso segue il resto
+        decima_passo(o, r); return
+    # due passi: prima il resto del corpo fino a r (viso protetto), poi il viso fino a VOLTO_RAPPORTO (resto protetto)
+    n, f = tri(o), tri_volto(o)
+    altri = r * (n - f)
+    decima_passo(o, (f + altri) / n, "volto", inverti=True)
+    n1, f1 = tri(o), tri_volto(o)
+    decima_passo(o, (n1 - f1 + f * VOLTO_RAPPORTO) / n1, "volto", inverti=False)
+    numeri["volto"] = {"prima": f, "dopo": tri_volto(o), "resto_prima": n - f, "resto_dopo": tri(o) - tri_volto(o)}
 if TRI_MAX:
     # (anche i capi piccoli, sotto 800 triangoli: ridurli risparmia poco e sulle forme piegate capovolge triangoli)
     # strati aggiunti da mpfb_strati.py ("fisso"): interi e fuori dal tetto (sono triangoli in piu')
     strati = [o for o in mesh if o.get("fisso")]
-    fissi = [o for o in mesh if o not in strati and (any(k in o.name for k in ("eyebrow", "low-poly", "short02", "braid01")) or tri(o) < 800)]
+    fissi = [o for o in mesh if o not in strati and (any(k in o.name for k in ("eyebrow", "eyelashes", "low-poly", "short02", "braid01")) or tri(o) < 800)]
     barba = [o for o in mesh if "beard" in o.name]
     resto = [o for o in mesh if o not in fissi and o not in barba and o not in strati]
     numeri["triangoli_strati"] = sum(tri(o) for o in strati)
@@ -86,7 +108,7 @@ def nuova_img(src, nome_img, tinta, alfa, molt=None, lato=None, dati=False):
     img.pack()
     return img
 
-ALFA = ("eyebrow", "short02", "braid01", "beard", "low-poly")   # trasparenza a taglio (capelli, ciglia, occhi)
+ALFA = ("eyebrow", "eyelashes", "short02", "braid01", "beard", "low-poly")   # trasparenza a taglio (capelli, ciglia, occhi)
 tex = {}
 # pelle: moltiplicata (valori sRGB), per una pelle meno pallida (popolana al sole)
 MOLTIPLICA = {"popolana.body": (0.93, 0.83, 0.73)}
@@ -114,7 +136,8 @@ for mat in {s.material for o in mesh for s in o.material_slots if s.material}:
         bsdf.inputs["Alpha"].default_value = 1.0
         mat.surface_render_method = "DITHERED"
     bsdf.inputs["Metallic"].default_value = 0.0
-    bsdf.inputs["Roughness"].default_value = 0.88 if "low-poly" not in mat.name else 0.3
+    # occhi lucidi (riflesso umido del cielo)
+    bsdf.inputs["Roughness"].default_value = 0.08 if "low-poly" in mat.name else 0.88
     mat.name = mat.name.replace(nome + ".", "")
 numeri["texture"] = tex
 
