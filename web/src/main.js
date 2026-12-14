@@ -64,6 +64,8 @@ const LEGGERO = Q === 'basso' || Q === 'telefono';     // vento ridotto se gli f
 // non porta comunque frequenze oltre i ~16 kHz
 const AUDIO = parametri.get('audio') !== '0';
 const AUDIO_HZ_TELEFONO = 32000;
+// anteprima delle persone in piazza (src/persone.js), solo con ?persone=1: senza il parametro il modulo non si scarica
+const PERSONE = parametri.get('persone') === '1';
 opzioniCaricamento.cedi = !!qualita.attesa;            // caricamento a pezzi, collisioni e meshopt nei worker
 // distanza di vista (solo preset con 'vista', che ha anche 'attesa': nessun materiale si compila prima che il cielo
 // sia caricato e la nebbia col suo colore pronta, vedi avviaTutto). Le modifiche agli shader (nebbia.js, bordo delle
@@ -224,6 +226,27 @@ if (parametri.get('pos')) {
 const segnalazioni = new Segnalazioni({ renderer, camera, vaiA, qualita: Q,
   sbloccaPuntatore: () => giocatore.controlli.isLocked && giocatore.controlli.unlock() });
 
+// persone (?persone=1): caricate con la zona della piazza, prima che si entri; i piedi alla quota del suolo
+let persone = null;
+const _raggioGiu = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+function quotaSuolo(x, y) {   // coordinate Blender; raggio dall'alto di 1,2 m (sotto i teli delle bancarelle)
+  _raggioGiu.origin.copy(daBlender(x, y, 1.2));
+  let quota = null;
+  for (const geo of citta.collisori) {
+    const hit = geo.boundsTree?.raycastFirst(_raggioGiu, THREE.DoubleSide, 0, 3);
+    if (hit && (quota === null || hit.point.y > quota)) quota = hit.point.y;
+  }
+  return quota;
+}
+async function caricaPersone() {
+  if (!PERSONE) return;
+  try {
+    const m = await import('./persone.js');
+    persone = await m.caricaPersone({ scena, base: BASE, telefono: Q === 'telefono', quotaSuolo });
+    window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
+  } catch (e) { console.warn('Persone non caricate', e); }
+}
+
 function entra() {
   if (AUDIO) avviaAudio();   // dentro il clic o tocco: i browser fanno partire l'audio solo cosi'
   if (TOUCH) { attivo = true; ingresso.style.display = 'none'; }
@@ -262,6 +285,7 @@ async function avvia() {
   let pc = 0, pz = 0;
   const barra = () => { riempimento.style.width = `${Math.round((pz * 0.88 + pc * 0.12) * 100)}%`; };
   await Promise.all([caricaCielo().then(() => { pc = 1; barra(); }), citta.caricaZona(centro, (f) => { pz = f; barra(); })]);
+  await caricaPersone();
   if (!LEGGERO) { schizzi = creaSchizzi(uniformiVento); scena.add(schizzi); }   // fontana: niente schizzi nei preset leggeri
   $('caricamento').style.display = 'none';
   if (!BENCH) ingresso.style.display = 'flex';
@@ -320,6 +344,7 @@ async function avviaTutto(info) {
   stato.textContent = 'Rifinitura...';
   const oggetti = await citta.finalizza();
   barra(0.85);
+  await caricaPersone();
   stato.textContent = 'Preparazione della grafica...';
   await preparaGPU((f) => barra(0.85 + 0.15 * f));
   $('caricamento').style.display = 'none';
@@ -383,6 +408,7 @@ function ciclo(t) {
   } else if (attivo || (BENCH && !fermo)) giocatore.aggiorna(dt);
   citta.aggiornaAlberi(camera.position, dt);
   if (suoni) suoni.aggiorna(dt);
+  if (persone) persone.aggiorna(dt);
   if (registra) uniformiVento.uTempo.value += registra.passo;   // test: tempo a passo fisso fra i fotogrammi salvati
   else if (!ventoFermo) uniformiVento.uTempo.value += dt;
   aggiornaVento(registra ? registra.passo : dt);

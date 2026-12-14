@@ -680,25 +680,84 @@ def centro_vita(o, z, larg=0.25):
     P = coords(o); s = (np.abs(P[:, 2] - z) < 0.03) & (np.abs(P[:, 0]) < larg)
     c = P[s].mean(0); return Vector((c[0], c[1], 0))
 
-def cintura(pz, bvh, c, zc, alt, spess, N, rett, W, gioco=0.003):
-    """fascia chiusa attorno alla vita, sopra i vestiti; restituisce la funzione del bordo esterno (angolo -> raggio)"""
-    zs = [zc - alt / 2 - 0.004, zc - alt / 4, zc, zc + alt / 4, zc + alt / 2 + 0.004]
-    r = np.zeros(N)
-    for j in range(N):
-        th = 2 * math.pi * j / N; d = Vector((math.cos(th), math.sin(th), 0))
-        r[j] = max((raggio(bvh, Vector((c.x, c.y, z)), d, 0.32) or 0.0) for z in zs)
-    grezzo = r.copy()
-    for _ in range(3): r = 0.25 * np.roll(r, 1) + 0.5 * r + 0.25 * np.roll(r, -1)
-    r = np.maximum(r, grezzo - 0.002) + gioco
-    for _ in range(2): r = 0.25 * np.roll(r, 1) + 0.5 * r + 0.25 * np.roll(r, -1)
+def cintura(pz, bvh, c, zc, alt, spess, N, rett, W, gioco=0.003, raggi=None):
+    """fascia chiusa attorno alla vita, sopra i vestiti; restituisce la funzione del bordo esterno (angolo -> raggio).
+    raggi = (sotto, sopra): raggi interni gia' calcolati per il bordo basso e alto (fascia a tronco di cono che
+    stringe la vita, vedi stringi_vita); senza, cilindro verticale sullo strato piu' sporgente"""
+    if raggi is None:
+        zs = [zc - alt / 2 - 0.004, zc - alt / 4, zc, zc + alt / 4, zc + alt / 2 + 0.004]
+        r = np.zeros(N)
+        for j in range(N):
+            th = 2 * math.pi * j / N; d = Vector((math.cos(th), math.sin(th), 0))
+            r[j] = max((raggio(bvh, Vector((c.x, c.y, z)), d, 0.32) or 0.0) for z in zs)
+        grezzo = r.copy()
+        for _ in range(3): r = 0.25 * np.roll(r, 1) + 0.5 * r + 0.25 * np.roll(r, -1)
+        r = np.maximum(r, grezzo - 0.002) + gioco
+        for _ in range(2): r = 0.25 * np.roll(r, 1) + 0.5 * r + 0.25 * np.roll(r, -1)
+        rB = rT = r
+    else:
+        rB, rT = raggi; r = 0.5 * (rB + rT)
     sez = [(0.0, -alt / 2), (spess, -alt / 2), (spess, alt / 2), (0.0, alt / 2), (0.0, -alt / 2)]
-    P = [[Vector((c.x + (r[j] + o_) * math.cos(2 * math.pi * j / N), c.y + (r[j] + o_) * math.sin(2 * math.pi * j / N), zc + dz))
+    P = [[Vector((c.x + ((rB[j] if dz < 0 else rT[j]) + o_) * math.cos(2 * math.pi * j / N),
+                  c.y + ((rB[j] if dz < 0 else rT[j]) + o_) * math.sin(2 * math.pi * j / N), zc + dz))
           for j in range(N)] for o_, dz in sez]
     pz.griglia(P, W, rett, chiuso=True, vs=[0.0, 0.03, 0.97, 1.0, 1.0], spigoli_righe=True)
     def esterno(th):
         f = (th % (2 * math.pi)) / (2 * math.pi) * N; j = int(f) % N; t = f - int(f)
         return r[j] * (1 - t) + r[(j + 1) % N] * t + spess
     return esterno
+
+def stringi_vita(strati, c, zc, alt, N, T_VE=0.006, T_GR=0.003, T_FZ=0.005, GIOCO=0.001, SVASO=0.035):
+    """cintura di stoffa stretta alla vita: i raggi interni seguono il corpo (sotto e sopra, quindi a tronco di cono)
+    piu' lo spessore degli strati che passano sotto (veste raccolta T_VE, grembiule T_GR, punte del fazzoletto T_FZ,
+    dove ci sono). Gli strati che sporgono vengono raccolti sotto la fascia, ognuno al suo posto (veste dentro,
+    fazzoletto fuori); sopra e sotto la fascia la stoffa si riapre per SVASO metri. strati = [(oggetto, ordine)],
+    ordine 0 veste, 1 grembiule, 2 fazzoletto. Restituisce (raggi sotto, raggi sopra)."""
+    def braccio(o):      # peso dei vertici sulle ossa di braccia e mani (maniche e braccia restano fuori)
+        ids = {g.index for g in o.vertex_groups if g.name.startswith(("upperarm", "lowerarm", "hand", "thumb", "index", "middle", "ring", "pinky"))}
+        w = np.zeros(len(o.data.vertices))
+        for v in o.data.vertices: w[v.index] = sum(g.weight for g in v.groups if g.group in ids)
+        return w
+    wc = braccio(corpo); Pc = coords(corpo)
+    bc = BVHTree.FromPolygons([Vector(x) for x in Pc], [tuple(p.vertices) for p in corpo.data.polygons if wc[list(p.vertices)].max() < 0.3])
+    z0, z1 = zc - alt / 2, zc + alt / 2
+    bv = {k: bvh_di(o) for o, k in strati}
+    rb = np.zeros((3, N)); pres = {1: np.zeros(N), 2: np.zeros(N)}
+    for j in range(N):
+        th = 2 * math.pi * j / N; d = Vector((math.cos(th), math.sin(th), 0))
+        for k, z in enumerate((z0, zc, z1)):
+            o = Vector((c.x, c.y, z)); rb[k, j] = raggio(bc, o, d, 0.32) or 0.0
+            for q in (1, 2):
+                if q in bv and raggio(bv[q], o, d, 0.32): pres[q][j] = 1.0
+    gira = lambda a: 0.25 * np.roll(a, 1) + 0.5 * a + 0.25 * np.roll(a, -1)
+    for _ in range(3): pres = {q: gira(a) for q, a in pres.items()}
+    rin = rb + T_VE + T_GR * pres[1] + T_FZ * pres[2] + GIOCO
+    for k in range(3):
+        a = rin[k].copy()
+        for _ in range(2): a = gira(a)
+        rin[k] = np.maximum(a, rin[k])
+    rB, rT = rin[0].copy(), rin[2].copy()
+    manca = np.maximum(0.0, rin[1] - 0.5 * (rB + rT)); rB += manca; rT += manca     # il fianco in mezzo non sporge
+    def interp(a, th):
+        f = (th % (2 * math.pi)) / (2 * math.pi) * N; j = int(f) % N; t = f - int(f)
+        return a[j] * (1 - t) + a[(j + 1) % N] * t
+    for o, k in strati:
+        P = coords(o); n = 0; spost = 0.0; wb = braccio(o)
+        for i in range(len(P)):
+            z = P[i, 2]; fuori = max(z0 - z, z - z1, 0.0)
+            if fuori >= SVASO or wb[i] > 0.3: continue
+            vx, vy = P[i, 0] - c.x, P[i, 1] - c.y; r = math.hypot(vx, vy)
+            if r < 1e-6: continue
+            th = math.atan2(vy, vx); u = min(max((z - z0) / (z1 - z0), 0.0), 1.0)
+            R = interp(rB, th) * (1 - u) + interp(rT, th) * u
+            L = R - GIOCO - (T_FZ * interp(pres[2], th) if k < 2 else 0.0) - (T_GR * interp(pres[1], th) if k < 1 else 0.0)
+            L += fuori * 0.9
+            if r <= L: continue
+            s_ = fuori / SVASO; w = s_ * s_ * (3 - 2 * s_)
+            r2 = L + (r - L) * w; P[i, 0] = c.x + vx / r * r2; P[i, 1] = c.y + vy / r * r2; n += 1; spost = max(spost, r - r2)
+        o.data.vertices.foreach_set("co", P.ravel()); o.data.update()
+        log("  %s: %d vertici raccolti sotto la cintura (al massimo %.1f cm)" % (o.name, n, spost * 100))
+    return rB, rT
 
 def nastro(pz, path, larg, spess, W, rett, avanti, punta=0):
     """striscia con spessore lungo un percorso; 'avanti' = verso fuori (spessore); larghezza di traverso"""
@@ -900,7 +959,40 @@ def popolana_dopo():
     if fz:
         # fazzoletto sopra veste e grembiule simulati: staccato di almeno 1 cm; la banda sinistra resta sopra la destra
         # (almeno 6 mm); la veste coperta si nasconde (dove sporgeva, bucava la stoffa)
-        bvh_vg = bvh_di(ve, gr); Pf = coords(fz); spinti = 0
+        Pf = coords(fz)
+        # aderenza: dopo la simulazione il davanti scendeva dritto dalle spalle alla cintura (una tavoletta staccata dal
+        # petto) e il lembo dietro restava in piedi. Ogni vertice piu' lontano di FZ_APPOGGIO dal busto della veste
+        # (maniche escluse) torna verso il busto, tenendo solo FZ_RESTO dello scarto (si appoggia, non e' incollato);
+        # lo spostamento si liscia sulla stoffa, cosi' pieghe e cadute restano
+        FZ_APPOGGIO, FZ_RESTO, FZ_LISCIA, FZ_GIRI = 0.010, 0.10, 6, 3
+        braccia = {ve.vertex_groups[n].index for n in ve.vertex_groups.keys() if n.startswith(("upperarm", "lowerarm", "hand"))}
+        w_br = np.zeros(len(ve.data.vertices))
+        for v in ve.data.vertices:
+            w_br[v.index] = sum(g.weight for g in v.groups if g.group in braccia)
+        Pv = coords(ve); Pg = coords(gr)
+        Vb = [Vector(x) for x in Pv] + [Vector(x) for x in Pg]
+        Fb = [tuple(p.vertices) for p in ve.data.polygons if w_br[list(p.vertices)].max() < 0.4] + \
+             [tuple(len(Pv) + i for i in p.vertices) for p in gr.data.polygons]
+        bvh_busto = BVHTree.FromPolygons(Vb, Fb)
+        vic = [[] for _ in range(len(Pf))]
+        for e in fz.data.edges:
+            a_, b_ = e.vertices; vic[a_].append(b_); vic[b_].append(a_)
+        avvicinati = set(); scarto_max = 0.0
+        for giro_ in range(FZ_GIRI):          # piu' giri: lo spostamento lisciato da solo non basta a chiudere il vuoto
+            sposta = np.zeros_like(Pf)
+            for i, p in enumerate(Pf):
+                q, n, _, _ = bvh_busto.find_nearest(Vector(p), 0.15)
+                if q is None: continue
+                d = (Vector(p) - q).dot(n)
+                if d > FZ_APPOGGIO:
+                    sposta[i] = -np.array(n) * (d - FZ_APPOGGIO) * (1 - FZ_RESTO); avvicinati.add(i)
+                    if giro_ == 0: scarto_max = max(scarto_max, d)
+            for _ in range(FZ_LISCIA):
+                sposta = np.array([sposta[i] * 0.5 + np.mean(sposta[vic[i]], 0) * 0.5 if vic[i] else sposta[i] for i in range(len(Pf))])
+            Pf = Pf + sposta
+        avvicinati = len(avvicinati)
+        log("  fazzoletto: %d vertici avvicinati al busto (scarto massimo %.1f cm)" % (avvicinati, scarto_max * 100))
+        bvh_vg = bvh_di(ve, gr); spinti = 0
         for i, p in enumerate(Pf):
             q, n, _, _ = bvh_vg.find_nearest(Vector(p))
             if q is None: continue
@@ -918,9 +1010,15 @@ def popolana_dopo():
         fz.data.vertices.foreach_set("co", Pf.ravel()); fz.data.update()
         fz.data.attributes.remove(fz.data.attributes["fazzoletto_banda"])
         log("  fazzoletto: %d vertici staccati da veste e grembiule, %d della banda sinistra alzati sopra la destra" % (spinti, alzati))
-        nascondi_sotto(ve, fz, "borgo_fazzoletto")
+        # margine 4 anelli (non 2): con 2 la veste mancava anche dove il bordo del fazzoletto si stacca, accanto al
+        # collo, e di fianco si vedeva attraverso (puntino chiaro)
+        nascondi_sotto(ve, fz, "borgo_fazzoletto", margine=4)
+    # cintura stretta alla vita (non un anello rigido largo quanto lo strato piu' sporgente): veste, grembiule e punte
+    # del fazzoletto si raccolgono sotto, la fascia segue il corpo davanti e dietro
+    c = centro_vita(ve, SZ)
+    raggi = stringi_vita([(ve, 0), (gr, 1)] + ([(fz, 2)] if fz else []), c, SZ, ALT, 56)
     bvh = bvh_di(ve, gr, fz) if fz else bvh_di(ve, gr)    # la cintura passa sopra le punte del fazzoletto
-    c = centro_vita(ve, SZ); pv = Pesi(ve, gr)
+    pv = Pesi(ve, gr)
     ROSSO = (0.46, 0.25, 0.20)    # robbia spenta (lavata e stinta al sole), non rosso vivo
     at = Atlante(PX)
     at.zona("fascia", (0.0, 0.88, 1.0, 1.0), f_lana(ROSSO, 1.0, ALT, 330, 51, bordo="v"))
@@ -929,7 +1027,7 @@ def popolana_dopo():
     at.zona("borsellino", (0.55, 0.40, 1.0, 0.88), f_cuoio((0.47, 0.33, 0.19), 0.22, 0.11, 54, bordo=None, cuciture=False, scuro=1.0))
     at.zona("cordino", (0.30, 0.50, 0.55, 0.62), f_cuoio((0.33, 0.22, 0.12), 0.01, 0.06, 55, bordo="u", cuciture=False))
     pz = Pezzo()
-    est = cintura(pz, bvh, c, SZ, ALT, SP, 56, at.rett["fascia"], lambda p: pv(p), gioco=0.003)
+    est = cintura(pz, bvh, c, SZ, ALT, SP, 56, at.rett["fascia"], lambda p: pv(p), raggi=raggi)
     up = Vector((0, 0, 1))
     def sulla(th, fuori=0.0, dz=0.0):
         d = Vector((math.cos(th), math.sin(th), 0)); return Vector((c.x, c.y, SZ + dz)) + d * (est(th) + fuori), d
@@ -947,10 +1045,12 @@ def popolana_dopo():
             path.append(q)
         for _ in range(2): path = [path[0]] + [(path[i - 1] + path[i] * 2 + path[i + 1]) / 4 for i in range(1, len(path) - 1)] + [path[-1]]
         nastro(pz, path, larg, 0.004, lambda p: pv(p), at.rett["code"], Vector((0, -1, 0)))
-    # borsellino a destra, appeso con un cordino
-    thp = math.atan2(-0.58, -0.81); pp_, dp = sulla(thp); tp = up.cross(dp).normalized()
+    # borsellino a destra, appeso con un cordino: davanti sul fianco, fuori dalla zona della mano (a -144 gradi, dove
+    # stava prima, la mano a riposo ci entrava); cordino corto (BORSELLINO_LACCIO: quanto pende sotto la cintura)
+    BORSELLINO_ANGOLO, BORSELLINO_LACCIO = -126.0, 0.020
+    thp = math.radians(BORSELLINO_ANGOLO); pp_, dp = sulla(thp); tp = up.cross(dp).normalized()
     prof = [(0.0, 0.020), (-0.007, 0.025), (-0.015, 0.013), (-0.021, 0.0135), (-0.038, 0.030), (-0.062, 0.037), (-0.082, 0.031), (-0.096, 0.017), (-0.101, 0.004)]
-    ztop = SZ - ALT / 2 - 0.032
+    ztop = SZ - ALT / 2 - BORSELLINO_LACCIO
     Bp = max(est(thp) + 0.003, sporgenza(bvh, c, dp, tp, (-0.03, 0, 0.03), [ztop + z for z, _ in prof[::2]]) + 0.004) + 0.037 * 0.62
     Op = Vector((c.x, c.y, ztop)) + dp * Bp
     Wp = pv(Vector((c.x, c.y, SZ)) + dp * est(thp))
@@ -961,7 +1061,9 @@ def popolana_dopo():
     pz.ventaglio(V[0], Op + up * (-0.004), Wp, at.rett["borsellino"], 0.0)
     a0 = Vector((c.x, c.y, SZ - ALT / 2 + 0.012)) + dp * (est(thp) + 0.002)
     cord = [a0.lerp(Op + up * (-0.016), k / 6) + dp * (0.004 * math.sin(math.pi * k / 6)) for k in range(7)]
-    pz.tubo(cord, [0.0026] * 7, Wp, at.rett["cordino"], lati=6, chiudi=(False, False))
+    # chiuso alle due estremita': aperto, il ricalcolo delle normali poteva rivoltarlo e nel sito (facce viste da un
+    # lato solo) dall'estremita' si vedeva il grembiule chiaro dietro (puntino bianco in cima al borsellino)
+    pz.tubo(cord, [0.0026] * 7, Wp, at.rett["cordino"], lati=6, chiudi=(True, True))
     o = crea_oggetto("cintura_stoffa", pz, at.materiale("cintura_stoffa")); riepilogo["oggetti"]["cintura_stoffa"] = tri(o)
 
     # risvolti delle maniche (foderati di lino chiaro)
