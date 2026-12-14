@@ -5,6 +5,7 @@
 # - riduce tutte le texture a <tex_px> e le impacchetta nel .glb
 # - vestiti passati da mpfb_realismo_vestiti.py (materiale con "realismo"): colore gia' tinto e sporcato, piu' la
 #   texture di rilievo (normal map), ridotta a <rilievo_px> (predefinito: come le altre)
+# - pelle passata da mpfb_pelle.py (materiale con "pelle"): mappa della lucidita' (al piu' 512 px), niente tinta
 # Uso: blender -b <persona_mpfb.blend> --python mpfb_esporta.py -- <out.glb> <tex_px> <json_numeri> <tri_max> [rilievo_px]
 import bpy, sys, os, json
 import numpy as np
@@ -116,11 +117,13 @@ for mat in {s.material for o in mesh for s in o.material_slots if s.material}:
     nt = mat.node_tree
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
     tinta = None if mat.get("realismo") else tinta_di(mat.name)   # realismo: tinta gia' nel colore
-    molt = MOLTIPLICA.get(mat.name)
+    molt = None if mat.get("pelle") else MOLTIPLICA.get(mat.name)   # pelle (mpfb_pelle.py): tinta gia' nel colore
     alfa = any(k in mat.name for k in ALFA)
     # rilievo (normal map): nodo collegato al Normal Map; tutti gli altri nodi immagine usano il colore
     ril = [n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and any(l.to_node.type == "NORMAL_MAP" for l in n.outputs["Color"].links)]
-    imgs = [n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and n not in ril]
+    # lucidita' (mpfb_pelle.py): nodo "Ruvidezza", canale verde -> Roughness (glTF: metallicRoughness)
+    lucida = [n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and n.name.startswith("Ruvidezza")]
+    imgs = [n for n in nt.nodes if n.type == "TEX_IMAGE" and n.image and n not in ril and n not in lucida]
     if imgs:
         src = imgs[0].image
         img = nuova_img(src, mat.name.replace(nome + ".", "") + ("_tinta" if tinta else ""), tinta, alfa, molt)
@@ -130,6 +133,10 @@ for mat in {s.material for o in mesh for s in o.material_slots if s.material}:
         img = nuova_img(n.image, mat.name.replace(nome + ".", "") + "_rilievo", None, False, lato=TEX_RIL, dati=True)
         n.image = img
         tex[mat.name + "_rilievo"] = list(img.size)
+    for n in lucida:
+        img = nuova_img(n.image, mat.name.replace(nome + ".", "") + "_ruvidezza", None, False, lato=min(TEX, 512), dati=True)
+        n.image = img
+        tex[mat.name + "_ruvidezza"] = list(img.size)
     if not alfa:  # opachi: via il collegamento dell'alfa
         for l in list(nt.links):
             if l.to_socket == bsdf.inputs["Alpha"]: nt.links.remove(l)

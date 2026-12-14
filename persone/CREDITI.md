@@ -64,9 +64,14 @@ Ordine d'uso (Blender 5.2 in background, MPFB installato e pacchetti caricati co
    lentiggini, sopracciglia a peli sfumati (al posto delle carte di MakeHuman) e attaccatura dei capelli sfumata dipinti
    sulla pelle con la loro texture di rilievo (texture in `textures/volti/`); pelle in ombra sotto la cuffia e orlo
    ripiegato della cuffia (2,5 mm di spessore, gruppo "proteggi");
-9. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max> [rilievo_px]` esporta per il telefono
+9. `mpfb_pelle.py -- <nome> <out.blend>` (es. `<nome>_J.blend` -> `<nome>_K.blend`): pelle di viso, collo e mani
+   dipinta sulla texture della pelle di MakeHuman (CC0): abbronzatura (il collo del popolano con il tono del viso,
+   sfumato solo sotto la stoffa), macchie e grana, rossore su naso, guance, orecchie e nocche, lentiggini della
+   popolana, mani sporche e unghie corte; rilievo (pori, irregolarita', pieghe delle nocche) e mappa della lucidita'
+   (texture in `textures/pelle/`; tutto generato dallo script, nessun materiale nuovo scaricato);
+10. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max> [rilievo_px]` esporta per il telefono
    (gli strati restano interi e non contano nel tetto dei triangoli; il viso, gruppo "volto", si semplifica al 60%;
-   gli orli, gruppo "proteggi", non si semplificano).
+   gli orli, gruppo "proteggi", non si semplificano; la mappa della lucidita' della pelle va nel .glb a 512 px).
 Le tinte dei vestiti sono in `stoffe.py` (usato da 6 e 8).
 Controllo: `mpfb_render_persona.py`, `mpfb_render_testa.py`; prova nel browser: `persone_mpfb.js`.
 `controlla_zip.py` elenca e controlla uno zip scaricato prima di usarlo.
