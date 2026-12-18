@@ -41,8 +41,8 @@ CAPI = {
              dentro=["viking_pants"], forma=False),
     ],
     "popolana": [
-        # busto: la gamurra (mpfb_strati.py) ha il corpetto aderente: dalla vita in su la stoffa segue il corpo
-        # (braccia escluse: le maniche cadono come prima); libera, cadeva e faceva ponte sul seno
+        # busto: la gamurra (mpfb_strati.py) ha il corpetto di lana tesa: dalla vita in su la stoffa resta ferma nella
+        # forma costruita (braccia escluse: le maniche cadono come prima); libera, cadeva e si afflosciava sul seno
         dict(chiave="borgo_veste", stoffa="lana_pesante", sudd=2, perni=[(0.86, 0.95), (1.28, 9)], busto=(0.90, 9), autocoll=0.80),
         dict(chiave="borgo_grembiule", stoffa="lino", sudd=3, perni=[(0.88, 9)], parti_ferme=True, dentro=["borgo_veste"]),
         # forma="spinta": la forma resta quella costruita (cuffia gonfia sui capelli raccolti, fazzoletto incrociato),
@@ -50,7 +50,8 @@ CAPI = {
         # cuffia si gonfiava come un sacco e lo scialle di prova scivolava su una spalla)
         dict(chiave="borgo_cuffia", stoffa="lino", sudd=1, perni=[(1.50, 9)], parti_ferme=True, dentro=["borgo_chignon"], forma="spinta"),
         # fazzoletto (da mpfb_strati.py, fase prima): fermo su collo e spalle e con le punte sotto la cintura
-        dict(chiave="borgo_fazzoletto", stoffa="lino", sudd=2, perni=[(1.17, 9), (-9, 0.975)], dentro=["borgo_veste", "borgo_grembiule"], forma="spinta"),
+        dict(chiave="borgo_fazzoletto", stoffa="lino", sudd=2, perni=[(1.17, 9), (-9, 0.975)], dentro=["borgo_veste", "borgo_grembiule"], forma="spinta",
+             infila="borgo_veste"),
     ],
 }
 RAMPA = 0.03                                     # i perni sfumano in 3 cm fuori dalla fascia
@@ -58,6 +59,8 @@ LEVIGA = 1                                       # giri di levigatura dello spos
 MARGINE_CORPO, MARGINE_CAPI = 0.001, 0.008     # distanza minima della stoffa dal corpo e dai capi sotto (m)
 # (dal corpo si spinge fuori solo quello che ci sta dentro: con 4 mm si gonfiavano spalle e cuffia)
 RIL_MIN = 0.40                                   # rilievo: sotto questa componente z (inclinazione > 66 gradi) e' un errore
+BRACCIO_SFUMA = 0.15                             # busto fermo: a zero con questo peso sulle ossa del braccio (come mpfb_strati.py)
+RIL_BUSTO = 0.55                                 # rilievo tolto sul busto fermo (lana spessa e tesa: niente pieghe fini)
 
 t0 = time.time()
 def log(*x): print("REALISMO %5.0fs" % (time.time() - t0), *x, flush=True)
@@ -205,7 +208,13 @@ for C in CAPI[nome]:
         kd.balance()
         dm = np.array([kd.find(P0[i])[2] for i in range(n)])
         d = np.maximum(lo - z, z - hi)
-        w = np.maximum(w, np.clip(1 - d / RAMPA, 0, 1) * np.clip((dm - 0.02) / 0.03, 0, 1) * (wb < 0.05))
+        # (sul peso del braccio una sfumatura: con il taglio "wb < 0,05" un vertice fermo stava accanto a uno libero,
+        # a 13 mm, e la stoffa libera si pizzicava fra quelli fermi: la tacca scura sul fianco del seno in R)
+        wbu = np.clip(1 - d / RAMPA, 0, 1) * np.clip((dm - 0.02) / 0.03, 0, 1) * np.clip(1 - wb / BRACCIO_SFUMA, 0, 1)
+        w = np.maximum(w, wbu)
+        # il peso del busto viaggia con la mesh (attributo: la suddivisione lo interpola) fino alla cottura del rilievo
+        at = me.attributes.get("busto_fermo") or me.attributes.new("busto_fermo", "FLOAT", "POINT")
+        at.data.foreach_set("value", wbu.astype(np.float32))
         log("  busto fermo: %d vertici" % int((w > 0.5).sum()))
     lab = parti(me)
     if C.get("parti_ferme"):
@@ -260,18 +269,26 @@ for C in CAPI[nome]:
                 if m[j] * cala > m[i]: Q[i] = P[j] * cala
             P = Q
         return P
+    # gamurra: le bande del fazzoletto che davanti scendono nello scollo restano sotto il corpetto (mpfb_strati.py,
+    # fase dopo, le infila a 3 mm sotto la veste). Spinte fuori, con il corpetto teso (fino a 5 cm sopra il corpo)
+    # si aprivano a vela davanti al petto (versione S, prima prova)
+    infila = None
+    if C.get("infila") and capo(C["infila"]) is not None and capo(C["infila"]).get("gamurra"):
+        z_sp = (rig.matrix_world @ rig.data.bones["neck_01"].head_local).z - 0.02
+        infila = (tmp[C["dentro"].index(C["infila"])], (basso_v[:, 1] < -0.02) & (basso_v[:, 2] < z_sp))
     for c, marg in [(corpo, MARGINE_CORPO)] + [(t, MARGINE_CAPI) for t in tmp]:
         ev = c.evaluated_get(bpy.context.evaluated_depsgraph_get()); mc = ev.to_mesh(); Mc = ev.matrix_world
         bvh = BVHTree.FromPolygons([Mc @ v.co for v in mc.vertices], [tuple(q.vertices) for q in mc.polygons])
-        ev.to_mesh_clear(); spinti = 0; P = np.zeros((n, 3))
+        ev.to_mesh_clear(); spinti = 0; P = np.zeros((n, 3)); lasciati = 0
         for i in range(n):
             q, nr, _, _ = bvh.find_nearest(Vector(nuovo[i]))
             if q is None: continue
             d = (Vector(nuovo[i]) - q).dot(nr)
+            if infila and c is infila[0] and infila[1][i] and d < 0: lasciati += 1; continue
             if d < marg and d > -0.05:
                 P[i] = (marg - d) * np.array(nr); spinti += 1
         nuovo += allarga(P) if c is not corpo else P   # dal corpo niente allargamento (squadrava le spalle della veste)
-        log("  spinti fuori da %s: %d vertici" % (c.name, spinti))
+        log("  spinti fuori da %s: %d vertici" % (c.name, spinti) + (" (%d lasciati sotto, nello scollo)" % lasciati if lasciati else ""))
     spost = nuovo - basso_v
     # le parti staccate ferme (cintura, fibbia, sottogola) si spostano come la stoffa vicina, se no restano fuori o dentro
     if C.get("parti_ferme"):
@@ -437,6 +454,17 @@ for C in CAPI[nome]:
     alto.hide_render = False
     # rilievo (normal map, spazio tangente), calcolato per angolo e steso sulla texture con le UV
     ril = rilievo_per_angolo(alto.data, liscio.data)
+    ab = liscio.data.attributes.get("busto_fermo")
+    if C.get("busto"):
+        if ab is None: log("  ATTENZIONE: manca l'attributo busto_fermo sul liscio, rilievo del busto non ridotto")
+        else:
+            # busto fermo (corpetto di lana tesa): le pieghe fini della simulazione li' non ci sono, il rilievo si riduce
+            wv = np.empty(len(liscio.data.vertices), np.float32); ab.data.foreach_get("value", wv)
+            vi = np.empty(len(liscio.data.loops), np.int64); liscio.data.loops.foreach_get("vertex_index", vi)
+            k = (RIL_BUSTO * np.clip(wv[vi], 0, 1))[:, None]
+            ril = ril * (1 - k) + np.array([0.0, 0.0, 1.0]) * k
+            ril /= np.linalg.norm(ril, axis=1, keepdims=True) + 1e-9
+            log("  rilievo del busto fermo ridotto: %d angoli (peso medio %.2f)" % (int((k[:, 0] > 0.05).sum()), float(k[k > 0.05].mean() / RIL_BUSTO) if (k > 0.05).any() else 0))
     at = liscio.data.color_attributes.new("rilievo", "FLOAT_COLOR", "CORNER")
     at.data.foreach_set("color", np.c_[ril * 0.5 + 0.5, np.ones(len(ril))].astype(np.float32).ravel())
     i_ril = nuova_img(f"{nome}_{chiave}_rilievo", PX)
@@ -581,6 +609,7 @@ for C in CAPI[nome]:
         if nd.type == "TEX_IMAGE" and nd.image == src: nd.image = i_col
     if "perno" in o.vertex_groups: o.vertex_groups.remove(o.vertex_groups["perno"])
     if "autocoll" in o.vertex_groups: o.vertex_groups.remove(o.vertex_groups["autocoll"])
+    if o.data.attributes.get("busto_fermo"): o.data.attributes.remove(o.data.attributes["busto_fermo"])
     i_ril.colorspace_settings.name = "Non-Color"
     nr = nt.nodes.new("ShaderNodeTexImage"); nr.name = nr.label = "Rilievo"; nr.image = i_ril; nr.interpolation = "Linear"
     nm = nt.nodes.new("ShaderNodeNormalMap"); nm.space = "TANGENT"; nm.inputs["Strength"].default_value = 1.0

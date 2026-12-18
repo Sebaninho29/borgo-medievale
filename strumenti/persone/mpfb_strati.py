@@ -34,13 +34,15 @@ sc = bpy.context.scene; vl = bpy.context.view_layer
 rig = next(o for o in sc.objects if o.type == "ARMATURE" and o.name.endswith("_rig") and o.name != "UAL_rig")
 nome = rig.name[:-4]
 corpo = bpy.data.objects[nome + "_corpo"]          # corpo visibile (proxy), con i pesi delle ossa
-# gamurra trecentesca (popolana): corpetto aderente al busto che segue il seno, allacciatura incrociata davanti,
+# gamurra trecentesca (popolana): corpetto di lana tesa sul busto (un'unica forma piena), allacciatura incrociata davanti,
 # scollo tondo piu' basso, gonna svasata come la veste; fazzoletto stretto sulle spalle e infilato nello scollo.
 # (nella folla diventera' un parametro della tabella delle persone)
 GAMURRA = nome == "popolana"
 SCOLLO_DAVANTI = 0.085   # m: quanto scende lo scollo davanti, al centro, sotto l'attacco del collo (osso neck_01)
-CORPETTO_STACCO = 0.006  # m: distanza minima del corpetto dal corpo
-CORPETTO_LISCIA = 14     # giri di lisciatura del corpetto: la lana tesa fa da ponte fra i seni e sotto il seno
+CORPETTO_STACCO = 0.006  # m: distanza minima del corpetto dal corpo (e dall'inviluppo teso)
+CORPETTO_LISCIA = 6      # giri di lisciatura del corpetto teso (arrotonda gli spigoli dell'inviluppo)
+CORPETTO_CEDE = 0.003    # m: quanto la lisciatura puo' rientrare dentro l'inviluppo teso (0 = ponte piatto)
+BRACCIO_SFUMA = 0.15     # peso sulle ossa del braccio a cui il corpetto (e il busto fermo) arrivano a zero
 DIR_TEX = os.path.join(os.path.dirname(OUT_BLEND), "textures", "strati")
 os.makedirs(DIR_TEX, exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND)    # da qui i percorsi relativi sono rispetto al nuovo file
@@ -579,36 +581,77 @@ def abbassa_scollo(veste):
     bm.to_mesh(veste.data); bm.free(); veste.data.update()
     log("  gamurra: scollo davanti abbassato da z %.3f a %.3f (semilarghezza %.3f), %d facce tolte" % (z0, zb, L, len(via)))
 
-def corpetto_aderente(veste, SZ):
-    """corpetto della gamurra: dalla vita allo scollo la veste segue il corpo a CORPETTO_STACCO, lisciata (fra i seni
-    la stoffa tesa fa da ponte, non entra nell'incavo); sfuma nella gonna sotto la vita e nelle maniche"""
+def inviluppo_busto(Pc, wc, z0, z1):
+    """inviluppo convesso del busto (braccia escluse) fra z0 e z1, con le normali verso fuori: e' la forma della lana
+    tesa, che passa dritta da un seno all'altro e dal seno alla vita senza entrare negli incavi"""
+    bm = bmesh.new()
+    for x in Pc[(wc < 0.3) & (Pc[:, 2] > z0) & (Pc[:, 2] < z1)]: bm.verts.new(Vector(x))
+    r = bmesh.ops.convex_hull(bm, input=list(bm.verts))
+    via = {v for v in r["geom_interior"] + r["geom_unused"] if isinstance(v, bmesh.types.BMVert)}
+    via |= {v for v in bm.verts if not v.link_faces}
+    bmesh.ops.delete(bm, geom=list(via), context="VERTS")
+    bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+    c = sum((v.co for v in bm.verts), Vector()) / len(bm.verts)
+    if sum((f.calc_center_median() - c).dot(f.normal) for f in bm.faces) < 0: bmesh.ops.reverse_faces(bm, faces=list(bm.faces))
+    bvh = BVHTree.FromBMesh(bm); nf = len(bm.faces); bm.free()
+    return bvh, nf
+
+def corpetto_teso(veste, SZ):
+    """corpetto della gamurra: dalla vita allo scollo la veste prende la forma della lana tesa sul busto, cioe'
+    l'inviluppo convesso del corpo staccato di CORPETTO_STACCO: un'unica forma piena, la stoffa passa dritta sopra
+    l'incavo fra i seni e sotto il seno (nessuna separazione visibile), il volume resta (l'inviluppo sta solo fuori dal
+    corpo). Poi una lisciatura leggera arrotonda gli spigoli (al massimo CORPETTO_CEDE dentro l'inviluppo); sfuma nella
+    gonna sotto la vita, verso le spalle e nelle maniche.
+    (prima, R: seguiva il corpo a 6 mm, lisciata 14 giri: una pellicola elastica che separava i seni con l'incavo in
+    mezzo; e il taglio netto sul peso del braccio, < 0,05, lasciava un vertice fermo accanto a uno libero: spigolo di
+    41 gradi sul fianco del seno, la tacca scura nel rilievo cotto)"""
     P = coords(veste); adj = vicini(veste.data); wb = peso_braccia(veste)
     Pc = coords(corpo); wc = peso_braccia(corpo)
     bc = BVHTree.FromPolygons([Vector(x) for x in Pc], [tuple(p.vertices) for p in corpo.data.polygons if wc[list(p.vertices)].max() < 0.3])
+    Nz = osso("neck_01").z
+    bh, nf = inviluppo_busto(Pc, wc, SZ - 0.04, Nz + 0.02)
+    # l'inviluppo conta pieno sotto il petto alto e sopra la vita; verso le spalle e il collo sfuma (li' il coperchio
+    # dell'inviluppo farebbe da spallina), e sotto la vita c'e' il coperchio di fondo
+    h = np.clip((Nz - 0.03 - P[:, 2]) / 0.04, 0, 1) * np.clip((P[:, 2] - (SZ - 0.02)) / 0.03, 0, 1)
+    def teso(i, x, quota):
+        q, n, _, _ = bh.find_nearest(Vector(x), 0.30)
+        if q is None: return x
+        s = (Vector(x) - q).dot(n)
+        return x + h[i] * (np.array(q + n * quota) - x) if s < quota else x
     # lontano dalle maniche: entro 2-5 cm dalla stoffa della manica (peso del braccio > 0,3) il corpetto sfuma a zero;
     # aderente fino al giro manica, la manica si stringeva all'attaccatura e nella simulazione si appiattiva in strisce
     kd = KDTree(int((wb > 0.3).sum()))
     for k, i in enumerate(np.nonzero(wb > 0.3)[0]): kd.insert(P[i], k)
     kd.balance()
     dm = np.array([kd.find(P[i])[2] for i in range(len(P))])
-    f = np.clip((P[:, 2] - (SZ - 0.05)) / 0.07, 0, 1) * np.clip((dm - 0.02) / 0.03, 0, 1) * (wb < 0.05)
+    # (sul peso del braccio una sfumatura, non un taglio: con "wb < 0,05" due vertici vicini, uno a 0,04 e uno a 0,06,
+    # finivano uno spostato e uno no)
+    f = np.clip((P[:, 2] - (SZ - 0.05)) / 0.07, 0, 1) * np.clip((dm - 0.02) / 0.03, 0, 1) * np.clip(1 - wb / BRACCIO_SFUMA, 0, 1)
     sel = np.nonzero(f > 0)[0]
     T = P.copy()
     for i in sel:
         q, n, _, _ = bc.find_nearest(Vector(P[i]), 0.25)
         if q is not None: T[i] = np.array(q + n * CORPETTO_STACCO)
-    for _ in range(CORPETTO_LISCIA):   # (6 giri: aderente come una maglia, con la piega sotto il seno; la lana fa ponte)
+        T[i] = teso(i, T[i], CORPETTO_STACCO)
+    sporg = np.array([(lambda r: r[3] if r[0] is not None else 0.0)(bc.find_nearest(Vector(T[i]), 0.25)) for i in sel])
+    for _ in range(CORPETTO_LISCIA):
         L = T.copy()
         for i in sel:
             if adj[i]: L[i] = 0.5 * T[i] + 0.5 * T[adj[i]].mean(0)
         T = L
         for i in sel:
+            T[i] = teso(i, T[i], CORPETTO_STACCO - CORPETTO_CEDE)
             q, n, _, _ = bc.find_nearest(Vector(T[i]), 0.25)
             if q is not None and (Vector(T[i]) - q).dot(n) < CORPETTO_STACCO - 0.001: T[i] = np.array(q + n * (CORPETTO_STACCO - 0.001))
     Pn = P + f[:, None] * (T - P)
     veste.data.vertices.foreach_set("co", Pn.ravel()); veste.data.update()
+    veste["gamurra"] = 1   # (mpfb_realismo_vestiti.py: le bande del fazzoletto nello scollo restano sotto il corpetto)
     d = np.linalg.norm(Pn - P, axis=1)
-    log("  gamurra: corpetto aderente, %d vertici, spostamento medio %.1f mm, massimo %.1f mm" % (len(sel), d[sel].mean() * 1000, d.max() * 1000))
+    dc = np.array([(lambda r: r[3] if r[0] is not None else 0.0)(bc.find_nearest(Vector(Pn[i]), 0.25)) for i in sel])
+    log("  gamurra: corpetto teso (inviluppo del busto, %d facce), %d vertici, spostamento medio %.1f mm, massimo %.1f mm;"
+        " distanza dal corpo: mediana %.1f mm, massima %.1f mm (prima della lisciatura %.1f)"
+        % (nf, len(sel), d[sel].mean() * 1000, d.max() * 1000, np.median(dc) * 1000, dc.max() * 1000, sporg.max() * 1000))
+    return f
 
 def scopri_corpo(veste):
     """la pelle che lo scollo nuovo scopre torna visibile: dalla maschera della veste escono i vertici del corpo che la
@@ -760,7 +803,7 @@ if FASE == "prima":
         ve = capo("borgo_veste")
         if GAMURRA: abbassa_scollo(ve)
         liscia_scollo(ve)
-        if GAMURRA: corpetto_aderente(ve, float(coords(capo("borgo_grembiule"))[:, 2].max()) - 0.021)
+        if GAMURRA: corpetto_teso(ve, float(coords(capo("borgo_grembiule"))[:, 2].max()) - 0.021)
         cuffia_morbida()
         estendi_maschere()       # dopo la cuffia: il collo sotto la stoffa nuova si nasconde
         if GAMURRA: scopri_corpo(ve)
@@ -1136,7 +1179,8 @@ def popolana_dopo():
             meta = {}; dentro = sopra = 0
             for i in range(len(Pf)):
                 for verso in (-1, 1):
-                    h = bvh_v.ray_cast(Vector(Pf[i]), Vector(Nf[i]) * verso, 0.03)
+                    # (6 cm: sotto il corpetto teso le bande nello scollo stanno anche a qualche cm dalla veste)
+                    h = bvh_v.ray_cast(Vector(Pf[i]), Vector(Nf[i]) * verso, 0.06)
                     if h[0] is not None: break
                 if h[0] is None: continue
                 nv = h[1] if h[1].dot(Vector(Nf[i])) > 0 else -h[1]

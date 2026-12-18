@@ -14,10 +14,10 @@ const PERSONE = [
   // angolo e' nell'ombra del telo), oltre i sacchi a terra
   { file: 'popolano', versione: 'K', pos: [8.93, 3.57], sguardo: [-0.55, -1.0], fase: 0.0 },
   // lei: vicino alla fontana (vasca entro 3,33 m dal centro), lato est, rivolta verso chi arriva dalla Via Maestra;
-  // versione R (seno 1,00 come Q): gamurra trecentesca, corpetto aderente al busto fino alla vita con allacciatura
-  // incrociata davanti, scollo tondo; fazzoletto stretto sulle spalle con le punte infilate nello scollo;
-  // come N: borsellino davanti sul fianco, cordino corto e chiuso, cintura stretta alla vita
-  { file: 'popolana', versione: 'R', pos: [3.62, 1.55], sguardo: [1.0, -0.35], fase: 0.45 },
+  // versione S (seno 1,00 come Q): gamurra trecentesca, corpetto di lana tesa fino alla vita (un'unica forma piena,
+  // niente incavo fra i seni) con allacciatura incrociata davanti, scollo tondo; fazzoletto stretto sulle spalle con
+  // le punte infilate nello scollo; come N: borsellino davanti sul fianco, cordino corto e chiuso, cintura stretta alla vita
+  { file: 'popolana', versione: 'S', pos: [3.62, 1.55], sguardo: [1.0, -0.35], fase: 0.45 },
 ];
 const CARTE = /eyebrow|eyelashes|low-poly|short02|braid01|beard/;   // capelli, ciglia, occhi: trasparenza a taglio
 // =======================================================================
