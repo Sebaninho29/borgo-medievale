@@ -1,0 +1,252 @@
+{
+  "nota": "Tabella della folla (lettura: strumenti/persone/folla.py). Una riga per persona; 'id' = nome degli oggetti nel .blend. Capi: nomi MPFB (pacchetti CC0) o 'capi:<nome>' = persone/capi/<nome>. 'simula': capi da simulare, dal piu' interno, con i parametri del 'guardaroba' (quote dei perni tarate sul corpo alto 'statura_rif' m, si scalano sulla statura della persona). 'strati': operazioni di mpfb_strati.py nell'ordine (fase prima e fase dopo), quote tarate su 'statura_rif'. Popolano e popolana sono le prove approvate (K e S): la catena generalizzata deve rifarle identiche.",
+  "guardaroba": {
+    "viking_pants": {
+      "stoffa": "lana",
+      "sudd": 1,
+      "perni": [[0.93, 9], [-9, 0.35]],
+      "forma": false,
+      "statura_rif": 1.6836,
+      "nota": "braghe di lana (Rehman Polanski, CC0); forma invariata: pieghe solo nel rilievo"
+    },
+    "viking_tunic": {
+      "stoffa": "lana",
+      "sudd": 1,
+      "perni": [[0.9, 0.95], [1.4, 9]],
+      "parti_ferme": true,
+      "dentro": ["viking_pants"],
+      "forma": false,
+      "statura_rif": 1.6836,
+      "nota": "tunica corta (Rehman Polanski, CC0): strati doppi a scollo, polsini e orlo, forma invariata"
+    },
+    "borgo_veste": {
+      "stoffa": "lana_pesante",
+      "sudd": 2,
+      "perni": [[0.86, 0.95], [1.28, 9]],
+      "busto": [0.9, 9],
+      "autocoll": 0.8,
+      "statura_rif": 1.5811,
+      "nota": "veste di lana (sartoria); con la gamurra il corpetto resta fermo (busto) dalla vita in su",
+      "appiattisci_pizzichi": true
+    },
+    "borgo_grembiule": {
+      "stoffa": "lino",
+      "sudd": 3,
+      "perni": [[0.88, 9]],
+      "parti_ferme": true,
+      "dentro": ["borgo_veste"],
+      "statura_rif": 1.5811,
+      "nota": "grembiule di lino (sartoria)",
+      "appiattisci_pizzichi": true
+    },
+    "borgo_cuffia": {
+      "stoffa": "lino",
+      "sudd": 1,
+      "perni": [[1.5, 9]],
+      "parti_ferme": true,
+      "dentro": ["borgo_chignon"],
+      "forma": "spinta",
+      "statura_rif": 1.5811,
+      "nota": "cuffia di lino: forma costruita (gonfia sui capelli raccolti), tolta solo dove buca i capi sotto",
+      "appiattisci_pizzichi": true
+    },
+    "borgo_fazzoletto": {
+      "stoffa": "lino",
+      "sudd": 2,
+      "perni": [[1.17, 9], [-9, 0.975]],
+      "dentro": ["borgo_veste", "borgo_grembiule"],
+      "forma": "spinta",
+      "infila": "borgo_veste",
+      "statura_rif": 1.5811,
+      "nota": "fazzoletto di lino (mpfb_strati.py): fermo su collo e spalle, punte sotto la cintura",
+      "appiattisci_pizzichi": true
+    }
+  },
+  "persone": [
+    {
+      "id": "popolano",
+      "fase": 0,
+      "nota": "popolano di prova (versione K): 1,68 m di corpo, mezza eta', robusto, barba",
+      "corpo": {
+        "macro": {"gender": 1.0, "age": 0.62, "muscle": 0.62, "weight": 0.62, "height": 0.4, "proportions": 0.5},
+        "pelle": "middleage_caucasian_male",
+        "proxy": "male_generic",
+        "capelli": "short02",
+        "sopracciglia": "eyebrow001"
+      },
+      "vestiti": [
+        "rehmanpolanski_viking_tunic",
+        "rehmanpolanski_viking_pants",
+        "rehmanpolanski_viking_boots",
+        "rehmanpolanski_beard_viking"
+      ],
+      "simula": ["viking_pants", "viking_tunic"],
+      "posa": {"clip": "Idle_Loop", "apertura": 0.18},
+      "strati": {
+        "statura_rif": 1.6836,
+        "gamurra": false,
+        "prima": ["estendi_maschere", "togli_cintura_tunica"],
+        "dopo": ["cintura_cuoio", "gambali"]
+      },
+      "volti": {
+        "forma": {
+          "nose-hump-incr": 0.4,
+          "nose-scale-vert-incr": 0.15,
+          "nose-point-width-incr": 0.25,
+          "nose-flaring-incr": 0.15,
+          "nose-point-down": 0.15,
+          "l-cheek-bones-incr": 0.3,
+          "r-cheek-bones-incr": 0.22,
+          "l-cheek-volume-decr": 0.2,
+          "r-cheek-volume-decr": 0.25,
+          "chin-width-incr": 0.2,
+          "chin-bones-incr": 0.2,
+          "chin-prominent-incr": 0.1,
+          "l-eye-bag-incr": 0.35,
+          "r-eye-bag-incr": 0.3,
+          "l-eye-eyefold-down": 0.25,
+          "r-eye-eyefold-down": 0.3,
+          "l-eye-scale-decr": 0.1,
+          "r-eye-scale-decr": 0.06,
+          "eyebrows-trans-down": 0.15,
+          "mouth-upperlip-volume-decr": 0.2,
+          "mouth-lowerlip-volume-incr": 0.1,
+          "mouth-scale-horiz-incr": 0.1,
+          "l-ear-scale-incr": 0.25,
+          "r-ear-scale-incr": 0.18,
+          "l-ear-flap-incr": 0.3,
+          "r-ear-flap-incr": 0.15,
+          "l-ear-lobe-incr": 0.2,
+          "r-ear-lobe-incr": 0.2,
+          "head-age-incr": 0.25,
+          "asym-nose-1-l": 0.35,
+          "asym-eye-2-r": 0.25,
+          "asym-brown-1-r": 0.3,
+          "asym-mouth-1-l": 0.2,
+          "asym-jaw-1-l": 0.15,
+          "asym-cheek-1-r": 0.15
+        },
+        "espressione": {"eye-left-slit": 0.2, "eye-right-slit": 0.15, "eyebrows-right-extern-up": 0.12, "mouth-corner-puller": 0.1},
+        "ciglia": "eyelashes01",
+        "iride": [0.34, 0.21, 0.12],
+        "iride_luce": 1.0,
+        "sguardo": [3.0, -3.5],
+        "rughe": true,
+        "lentiggini": 0,
+        "bordo": [0.38, 0.14],
+        "sopracciglia": {"tinta": [0.2, 0.13, 0.08], "testa": 4.6, "coda": 1.9, "peli": 1500, "pelo": 0.3},
+        "attaccatura": {"tinta": [0.22, 0.16, 0.11], "peli": 2600},
+        "seme": 29
+      },
+      "pelle": {
+        "base": null,
+        "sole": [0.84, 0.75, 0.64],
+        "rossore": 0.45,
+        "macchie": 0.1,
+        "grana": 0.045,
+        "pori": 0.07,
+        "irregolare": 0.06,
+        "nocche": 0.07,
+        "sporco_mani": 0.32,
+        "collo": 0.0,
+        "collo_viso": true,
+        "sporco_unghie": 0.55,
+        "lentiggini": null,
+        "seme": 41
+      },
+      "esporta": {"px": [1024, 512], "tetto": 15000}
+    },
+    {
+      "id": "popolana",
+      "fase": 0,
+      "nota": "popolana di prova (versione S): gamurra trecentesca, seno 1,00 (cupsize; Q, R, S)",
+      "corpo": {
+        "macro": {"gender": 0.0, "age": 0.45, "muscle": 0.4, "weight": 0.42, "height": 0.545, "proportions": 0.5},
+        "pelle": "young_caucasian_female",
+        "proxy": "female_generic",
+        "capelli": null,
+        "sopracciglia": "eyebrow010",
+        "seno": {"cupsize": 1.0, "firmness": 0.48}
+      },
+      "vestiti": [
+        "capi:borgo_veste_lana",
+        "capi:borgo_grembiule",
+        "capi:borgo_cuffia_lino",
+        "capi:borgo_treccia",
+        "toigo_mj_cloth_shoes"
+      ],
+      "simula": ["borgo_veste", "borgo_grembiule", "borgo_cuffia", "borgo_fazzoletto"],
+      "posa": {"clip": "Idle_Loop", "apertura": 0.18},
+      "strati": {
+        "statura_rif": 1.5811,
+        "gamurra": true,
+        "prima": [
+          "abbassa_scollo",
+          "liscia_scollo",
+          "corpetto_teso",
+          "cuffia_morbida",
+          "estendi_maschere",
+          "scopri_corpo",
+          "fazzoletto"
+        ],
+        "dopo": ["fazzoletto_dopo", "pelle_scollo", "cintura_stoffa", "risvolti"]
+      },
+      "volti": {
+        "forma": {
+          "nose-hump-incr": 0.12,
+          "nose-point-width-incr": 0.15,
+          "nose-point-up": 0.1,
+          "nose-scale-horiz-incr": 0.08,
+          "l-cheek-volume-incr": 0.18,
+          "r-cheek-volume-incr": 0.12,
+          "l-cheek-bones-incr": 0.1,
+          "r-cheek-bones-incr": 0.14,
+          "chin-width-incr": 0.1,
+          "chin-height-decr": 0.1,
+          "mouth-lowerlip-volume-incr": 0.2,
+          "mouth-cupidsbow-incr": 0.25,
+          "mouth-upperlip-volume-incr": 0.05,
+          "mouth-scale-horiz-decr": 0.08,
+          "l-eye-scale-incr": 0.04,
+          "l-eye-eyefold-down": 0.1,
+          "r-eye-eyefold-down": 0.14,
+          "l-eye-bag-incr": 0.1,
+          "r-eye-bag-incr": 0.1,
+          "asym-eye-1-l": 0.18,
+          "asym-nose-2-l": 0.15,
+          "asym-mouth-2-r": 0.15,
+          "asym-cheek-1-r": 0.15,
+          "asym-brown-2-l": 0.15
+        },
+        "espressione": {"eye-left-slit": 0.1, "eye-right-slit": 0.12, "mouth-corner-puller": 0.12, "eyebrows-left-inner-up": 0.08},
+        "ciglia": "eyelashes01",
+        "iride": [0.3, 0.31, 0.21],
+        "iride_luce": 1.9,
+        "sguardo": [2.5, 4.0],
+        "rughe": false,
+        "lentiggini": 110,
+        "bordo": [0.22, 0.08],
+        "sopracciglia": {"tinta": [0.36, 0.25, 0.16], "testa": 3.8, "coda": 1.5, "peli": 1100, "pelo": 0.25},
+        "attaccatura": null,
+        "seme": 31
+      },
+      "pelle": {
+        "base": [0.93, 0.83, 0.73],
+        "sole": [0.96, 0.91, 0.84],
+        "rossore": 0.32,
+        "macchie": 0.06,
+        "grana": 0.025,
+        "pori": 0.035,
+        "irregolare": 0.03,
+        "nocche": 0.04,
+        "sporco_mani": 0.16,
+        "collo": 0.04,
+        "collo_viso": false,
+        "sporco_unghie": 0.35,
+        "lentiggini": {"n": 460, "nuvola": 0.09},
+        "seme": 43
+      },
+      "esporta": {"px": [1024, 512], "tetto": 15000}
+    }
+  ]
+}

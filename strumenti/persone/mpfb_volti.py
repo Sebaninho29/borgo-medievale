@@ -28,59 +28,16 @@ import bl_ext.user_default.mpfb as MPFB
 UNITA = os.path.join(os.path.dirname(MPFB.__file__), "data", "targets", "expression", "units", "caucasian")
 
 # ---------------------------------------------------------------------------------------------------------------
-# PARAMETRI DEI VOLTI (valori dei cursori MPFB: 0-1; tutto discreto)
-VOLTI = {
-    # popolano: mezza eta', viso segnato dal lavoro all'aperto; naso con la gobba e un po' storto, zigomi marcati,
-    # palpebre piu' pesanti e borse sotto gli occhi, orecchie un po' grandi e non uguali
-    "popolano": {
-        "forma": {"nose-hump-incr": 0.40, "nose-scale-vert-incr": 0.15, "nose-point-width-incr": 0.25,
-                  "nose-flaring-incr": 0.15, "nose-point-down": 0.15,
-                  "l-cheek-bones-incr": 0.30, "r-cheek-bones-incr": 0.22, "l-cheek-volume-decr": 0.20, "r-cheek-volume-decr": 0.25,
-                  "chin-width-incr": 0.20, "chin-bones-incr": 0.20, "chin-prominent-incr": 0.10,
-                  "l-eye-bag-incr": 0.35, "r-eye-bag-incr": 0.30, "l-eye-eyefold-down": 0.25, "r-eye-eyefold-down": 0.30,
-                  "l-eye-scale-decr": 0.10, "r-eye-scale-decr": 0.06, "eyebrows-trans-down": 0.15,
-                  "mouth-upperlip-volume-decr": 0.20, "mouth-lowerlip-volume-incr": 0.10, "mouth-scale-horiz-incr": 0.10,
-                  "l-ear-scale-incr": 0.25, "r-ear-scale-incr": 0.18, "l-ear-flap-incr": 0.30, "r-ear-flap-incr": 0.15,
-                  "l-ear-lobe-incr": 0.20, "r-ear-lobe-incr": 0.20, "head-age-incr": 0.25,
-                  # asimmetria
-                  "asym-nose-1-l": 0.35, "asym-eye-2-r": 0.25, "asym-brown-1-r": 0.30, "asym-mouth-1-l": 0.20,
-                  "asym-jaw-1-l": 0.15, "asym-cheek-1-r": 0.15},
-        # espressione rilassata: occhi appena socchiusi, un sopracciglio piu' alto, angoli della bocca appena su
-        "espressione": {"eye-left-slit": 0.20, "eye-right-slit": 0.15, "eyebrows-right-extern-up": 0.12,
-                        "mouth-corner-puller": 0.10},
-        "ciglia": "eyelashes01", "iride": (0.34, 0.21, 0.12), "iride_luce": 1.0,      # bruno scuro
-        "sguardo": (3.0, -3.5),      # gradi: in basso, di lato (+ verso la sua sinistra)
-        "rughe": True, "lentiggini": 0, "bordo": (0.38, 0.14),     # contorno delle palpebre: sopra, sotto
-        # sopracciglia dipinte (al posto delle carte di MakeHuman): colore sRGB, mezza altezza alla testa e alla coda (mm),
-        # numero di peli per lato, larghezza del pelo (mm)
-        "sopracciglia": {"tinta": (0.20, 0.13, 0.08), "testa": 4.6, "coda": 1.9, "peli": 1500, "pelo": 0.30},
-        # attaccatura dei capelli: pelle scurita sotto i capelli e peli corti dipinti dove nascono
-        "attaccatura": {"tinta": (0.22, 0.16, 0.11), "peli": 2600},
-    },
-    # popolana: giovane, viso di campagna non "di porcellana": naso con un po' di carattere, guance piene,
-    # labbro inferiore pieno, piccola asimmetria
-    "popolana": {
-        "forma": {"nose-hump-incr": 0.12, "nose-point-width-incr": 0.15, "nose-point-up": 0.10, "nose-scale-horiz-incr": 0.08,
-                  "l-cheek-volume-incr": 0.18, "r-cheek-volume-incr": 0.12, "l-cheek-bones-incr": 0.10, "r-cheek-bones-incr": 0.14,
-                  "chin-width-incr": 0.10, "chin-height-decr": 0.10,
-                  "mouth-lowerlip-volume-incr": 0.20, "mouth-cupidsbow-incr": 0.25, "mouth-upperlip-volume-incr": 0.05,
-                  "mouth-scale-horiz-decr": 0.08,
-                  "l-eye-scale-incr": 0.04, "l-eye-eyefold-down": 0.10, "r-eye-eyefold-down": 0.14,
-                  "l-eye-bag-incr": 0.10, "r-eye-bag-incr": 0.10,
-                  # asimmetria
-                  "asym-eye-1-l": 0.18, "asym-nose-2-l": 0.15, "asym-mouth-2-r": 0.15, "asym-cheek-1-r": 0.15,
-                  "asym-brown-2-l": 0.15},
-        "espressione": {"eye-left-slit": 0.10, "eye-right-slit": 0.12, "mouth-corner-puller": 0.12,
-                        "eyebrows-left-inner-up": 0.08},
-        "ciglia": "eyelashes01", "iride": (0.30, 0.31, 0.21), "iride_luce": 1.9,      # nocciola verde, piu' chiara
-        "sguardo": (2.5, 4.0),
-        "rughe": False, "lentiggini": 110, "bordo": (0.22, 0.08),
-        "sopracciglia": {"tinta": (0.36, 0.25, 0.16), "testa": 3.8, "coda": 1.5, "peli": 1100, "pelo": 0.25},
-        "attaccatura": None,
-    },
-}
-P = VOLTI[NOME]
-rng = np.random.default_rng(29 if NOME == "popolano" else 31)
+# PARAMETRI DEI VOLTI: riga della persona in persone/folla.json, voce "volti" (valori dei cursori MPFB: 0-1; tutto
+# discreto). forma: cursori del viso e asimmetria ("asym-..."); espressione: unita' d'espressione di MPFB (poco);
+# ciglia (MakeHuman, CC0); iride (sRGB) e iride_luce; sguardo: gradi in basso e di lato (+ verso la sua sinistra);
+# rughe, lentiggini (numero), bordo: contorno delle palpebre (sopra, sotto); sopracciglia dipinte: colore sRGB, mezza
+# altezza alla testa e alla coda (mm), peli per lato, larghezza del pelo (mm); attaccatura dei capelli: pelle scurita
+# sotto i capelli e peli corti dipinti dove nascono (null = niente); seme: numeri casuali della persona
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import folla
+P = folla.riga(NOME)["volti"]
+rng = np.random.default_rng(P["seme"])
 
 sc = bpy.context.scene
 base = bpy.data.objects[NOME]
@@ -649,6 +606,7 @@ for o in [x for x in bpy.data.objects if x.type == "MESH" and x.parent == rig an
     cen = Vector(np.mean([v.co[:] for v in bm.verts], 0))
     verso = 1 if np.mean([v.normal.dot(v.co - cen) for v in bm.verts]) > 0 else -1   # normali verso l'esterno?
     bordo = [e for e in bm.edges if e.is_boundary]
+    nf0 = len(bm.faces)
     vb = {v for e in bordo for v in e.verts}
     nrm = {v: v.normal * verso for v in vb}
     dentro = {}
@@ -671,6 +629,13 @@ for o in [x for x in bpy.data.objects if x.type == "MESH" and x.parent == rig an
     for nv in n2:
         base_v = o1[o2[nv]]
         nv.co = o2[nv].co + dentro[base_v] * 0.007
+    # la seconda estrusione crea le facce in un ordine che cambia da un'esecuzione all'altra (i vertici no): le facce
+    # nuove si mettono in ordine per i loro vertici, cosi' la stessa persona esce sempre uguale (prima, nel .glb,
+    # cambiava l'ordine dei triangoli della cuffia e di poco qualche normale)
+    bm.verts.index_update(); bm.faces.index_update()
+    nuove = sorted((f for f in bm.faces if f.index >= nf0), key=lambda f: tuple(sorted(v.index for v in f.verts)))
+    posto = {f.index: nf0 + r for r, f in enumerate(nuove)}
+    bm.faces.sort(key=lambda f: posto.get(f.index, f.index))
     idx_bordo = [v.index for v in vb]
     bm.to_mesh(o.data); bm.free(); o.data.update()
     gp = o.vertex_groups.get("proteggi") or o.vertex_groups.new(name="proteggi")

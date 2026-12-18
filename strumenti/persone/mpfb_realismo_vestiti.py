@@ -16,6 +16,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from stoffe import tinta_di, tingi
+import folla   # tabella della folla (persone/folla.json)
 
 a = sys.argv[sys.argv.index("--") + 1:]
 OUT_BLEND = os.path.abspath(a[0])
@@ -29,31 +30,14 @@ STOFFE = {
     "lana_pesante": dict(massa=0.45, trazione=20, taglio=8, flessione=4.0),
     "lino":         dict(massa=0.15, trazione=15, taglio=5, flessione=0.6),
 }
-# capi da simulare, in ordine (dal piu' interno). perni: fasce di altezza (z a riposo, m) in cui la stoffa segue il
+# capi da simulare: elenco "simula" della riga della persona (persone/folla.json), dal piu' interno; i parametri di
+# ogni capo stanno nel "guardaroba" della tabella. perni: fasce di altezza (z a riposo, m) in cui la stoffa segue il
 # corpo (cintura, vita, scollo, dentro gli stivali); parti_ferme: le parti staccate piu' piccole (cintura, fibbia,
-# sottogola) seguono il corpo; dentro: capi gia' simulati contro cui urta
-CAPI = {
-    "popolano": [
-        # forma=False: la mesh resta com'e' e le pieghe vanno solo nel rilievo (si spostano in media di 1 cm; la tunica
-        # ha strati doppi a scollo, polsini e orlo e la cintura staccata, che con la forma nuova si bucherebbero)
-        dict(chiave="viking_pants", stoffa="lana", sudd=1, perni=[(0.93, 9), (-9, 0.35)], forma=False),
-        dict(chiave="viking_tunic", stoffa="lana", sudd=1, perni=[(0.90, 0.95), (1.40, 9)], parti_ferme=True,
-             dentro=["viking_pants"], forma=False),
-    ],
-    "popolana": [
-        # busto: la gamurra (mpfb_strati.py) ha il corpetto di lana tesa: dalla vita in su la stoffa resta ferma nella
-        # forma costruita (braccia escluse: le maniche cadono come prima); libera, cadeva e si afflosciava sul seno
-        dict(chiave="borgo_veste", stoffa="lana_pesante", sudd=2, perni=[(0.86, 0.95), (1.28, 9)], busto=(0.90, 9), autocoll=0.80),
-        dict(chiave="borgo_grembiule", stoffa="lino", sudd=3, perni=[(0.88, 9)], parti_ferme=True, dentro=["borgo_veste"]),
-        # forma="spinta": la forma resta quella costruita (cuffia gonfia sui capelli raccolti, fazzoletto incrociato),
-        # si toglie solo dove buca i capi sotto; le pieghe della simulazione vanno nel rilievo (lasciata libera, la
-        # cuffia si gonfiava come un sacco e lo scialle di prova scivolava su una spalla)
-        dict(chiave="borgo_cuffia", stoffa="lino", sudd=1, perni=[(1.50, 9)], parti_ferme=True, dentro=["borgo_chignon"], forma="spinta"),
-        # fazzoletto (da mpfb_strati.py, fase prima): fermo su collo e spalle e con le punte sotto la cintura
-        dict(chiave="borgo_fazzoletto", stoffa="lino", sudd=2, perni=[(1.17, 9), (-9, 0.975)], dentro=["borgo_veste", "borgo_grembiule"], forma="spinta",
-             infila="borgo_veste"),
-    ],
-}
+# sottogola) seguono il corpo; dentro: capi gia' simulati contro cui urta; busto: fascia del corpetto fermo (gamurra);
+# autocoll: autocollisione sotto questa quota; forma: False = mesh invariata (pieghe solo nel rilievo), "spinta" =
+# forma costruita, tolta solo dove buca i capi sotto; infila: capo sotto cui restano le bande nello scollo (gamurra);
+# appiattisci_pizzichi: rilievo appiattito dove la stoffa si pizzica (tacca scura nel sito).
+# Le quote (perni, busto, autocoll) sono tarate sul corpo alto "statura_rif" e si scalano sulla statura della persona.
 RAMPA = 0.03                                     # i perni sfumano in 3 cm fuori dalla fascia
 LEVIGA = 1                                       # giri di levigatura dello spostamento passato alla mesh
 MARGINE_CORPO, MARGINE_CAPI = 0.001, 0.008     # distanza minima della stoffa dal corpo e dai capi sotto (m)
@@ -69,6 +53,16 @@ sc = bpy.context.scene
 vl = bpy.context.view_layer
 rig = next(o for o in sc.objects if o.type == "ARMATURE" and o.name.endswith("_rig") and o.name != "UAL_rig")
 nome = rig.name[:-4]
+STATURA = folla.statura(bpy.data.objects[nome + "_corpo"])
+def capo_simulato(chiave):
+    """parametri di simulazione del capo, con le quote scalate sulla statura della persona"""
+    C = folla.capo_guardaroba(chiave); k = folla.scala(STATURA, C.pop("statura_rif")); C.pop("nota", None)
+    C["perni"] = [tuple(folla.quota(z, k) for z in p) for p in C["perni"]]
+    if "busto" in C: C["busto"] = tuple(folla.quota(z, k) for z in C["busto"])
+    if "autocoll" in C: C["autocoll"] = folla.quota(C["autocoll"], k)
+    log("capo %s: quote scalate x%.3f (statura %.4f m)" % (chiave, k, STATURA))
+    return dict(chiave=chiave, **C)
+CAPI = {nome: [capo_simulato(k) for k in folla.riga(nome)["simula"]]}
 DIR_TEX = os.path.join(os.path.dirname(OUT_BLEND), "textures", "realismo")
 os.makedirs(DIR_TEX, exist_ok=True)
 bpy.ops.wm.save_as_mainfile(filepath=OUT_BLEND)   # da qui in poi i percorsi relativi sono rispetto al nuovo file
@@ -569,10 +563,12 @@ for C in CAPI[nome]:
     ao = riempi(np.clip(ao_c, 0, 1) * se, buono, 64, 1.0)
     # lo stesso errore nel rilievo: dove la stoffa si pizzica (per esempio sotto il bordo della striscia del fazzoletto
     # sui busti piu' pieni) la normal map piega di colpo e nel sito si vede una tacca scura. Li' il rilievo si
-    # appiattisce, con un passaggio sfumato; fuori dalle isole della texture non si tocca niente
+    # appiattisce, con un passaggio sfumato; fuori dalle isole della texture non si tocca niente. Solo per i capi
+    # con "appiattisci_pizzichi" nel guardaroba (aggiunto con la popolana S: tunica e braghe del popolano K, approvati
+    # prima, non l'hanno)
     dentro = (ao_c[..., 0] > 0.02) | (ao_t[..., 0] > 0.02)
     errore = (dentro & ~buono).astype(np.float32)[..., None]
-    if errore.any():
+    if C.get("appiattisci_pizzichi") and errore.any():
         w_err = np.clip(sfoca(ingrandisci(errore, PX), 3)[..., 0] * 1.6, 0, 1)[..., None]
         rp = pixel(i_ril); piatto = np.array([0.5, 0.5, 1.0], np.float32)
         rp[..., :3] = rp[..., :3] * (1 - w_err) + piatto * w_err

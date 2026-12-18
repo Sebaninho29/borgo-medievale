@@ -1,17 +1,26 @@
 # Strati dei vestiti (aggiunta alla voce 1 del "passaggio di realismo"): capi e accessori sopra i vestiti, fatti
 # per script (geometria e texture generate qui: CC0). Non tocca il borgo ne' il generatore.
 # Due fasi, prima e dopo la simulazione della stoffa (mpfb_realismo_vestiti.py):
+# Le operazioni di ogni fase, nell'ordine, sono nella riga della persona (persone/folla.json, voce "strati"):
 #   prima (dal .blend della persona): correzioni e capi che si simulano
-#     - corpo nascosto anche dove spuntava dai vestiti (macchie chiare sulla schiena della tunica)
-#     - popolano: via la vecchia cintura di stoffa della tunica (la sostituisce quella di cuoio, nella fase dopo)
-#     - popolana: scollo della veste lisciato (era a dentini), via la treccia: capelli raccolti sotto la cuffia, che
-#       scende sulla nuca, si gonfia sulla crocchia e si arriccia; fazzoletto di lino incrociato sul petto
+#     - estendi_maschere: corpo nascosto anche dove spuntava dai vestiti (macchie chiare sulla schiena della tunica)
+#     - togli_cintura_tunica: via la vecchia cintura di stoffa della tunica (la sostituisce quella di cuoio, dopo)
+#     - abbassa_scollo, corpetto_teso, scopri_corpo (gamurra): scollo tondo piu' basso, corpetto di lana tesa
+#     - liscia_scollo: scollo della veste lisciato (era a dentini)
+#     - cuffia_morbida: via la treccia, capelli raccolti sotto la cuffia, che scende sulla nuca, si gonfia sulla
+#       crocchia e si arriccia
+#     - fazzoletto: fazzoletto di lino incrociato sul petto (con la gamurra: stretto e infilato nello scollo)
 #   dopo (dal .blend uscito dal realismo): accessori rigidi, adattati alla forma finale dei vestiti
-#     - popolano: cintura di cuoio con fibbia e puntale, borsa con patta, coltello nel fodero, gambali fasciati
-#       con lacci incrociati
-#     - popolana: cintura di lana (robbia spenta) annodata con le code sopra le punte del fazzoletto, borsellino,
-#       risvolti delle maniche; veste nascosta sotto il fazzoletto
-#     - popolano: braghe e stivali nascosti sotto i gambali (spuntavano: segnetti scuri)
+#     - cintura_cuoio: cintura di cuoio con fibbia e puntale, borsa con patta, coltello nel fodero
+#     - gambali: gambali fasciati con lacci incrociati; braghe e stivali nascosti sotto (spuntavano: segnetti scuri)
+#     - fazzoletto_dopo: fazzoletto appoggiato a veste e grembiule simulati, veste nascosta sotto
+#     - pelle_scollo (gamurra): pelle nascosta sotto il corpetto vicino allo scollo
+#     - cintura_stoffa: cintura di lana (robbia spenta) annodata con le code sopra le punte del fazzoletto,
+#       borsellino; con la gamurra anche l'allacciatura davanti
+#     - risvolti: risvolti delle maniche
+# Misure: le quote prese dal corpo (scollo, crocchia, stazioni del fazzoletto, fasce dello scollo...) sono tarate sul
+# corpo alto "statura_rif" e si scalano sulla statura (KS, 1 per il corpo di riferimento); gli oggetti (cinture,
+# borse, coltello, occhielli) e gli spessori restano della loro misura.
 # Ogni oggetto nuovo: legato allo scheletro (pesi presi dal corpo o dal capo sotto), una texture di colore e una di
 # rilievo (normal map), proprieta' "fisso" (l'esportazione non lo riduce e non lo conta nel tetto dei triangoli).
 # Uso: blender -b <in.blend> --python-exit-code 1 --python mpfb_strati.py -- <prima|dopo> <out.blend> [px=1024]
@@ -34,11 +43,14 @@ sc = bpy.context.scene; vl = bpy.context.view_layer
 rig = next(o for o in sc.objects if o.type == "ARMATURE" and o.name.endswith("_rig") and o.name != "UAL_rig")
 nome = rig.name[:-4]
 corpo = bpy.data.objects[nome + "_corpo"]          # corpo visibile (proxy), con i pesi delle ossa
-# gamurra trecentesca (popolana): corpetto di lana tesa sul busto (un'unica forma piena), allacciatura incrociata davanti,
-# scollo tondo piu' basso, gonna svasata come la veste; fazzoletto stretto sulle spalle e infilato nello scollo.
-# (nella folla diventera' un parametro della tabella delle persone)
-GAMURRA = nome == "popolana"
-SCOLLO_DAVANTI = 0.085   # m: quanto scende lo scollo davanti, al centro, sotto l'attacco del collo (osso neck_01)
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import folla
+STRATI = folla.riga(nome)["strati"]
+# gamurra trecentesca: corpetto di lana tesa sul busto (un'unica forma piena), allacciatura incrociata davanti,
+# scollo tondo piu' basso, gonna svasata come la veste; fazzoletto stretto sulle spalle e infilato nello scollo
+GAMURRA = bool(STRATI.get("gamurra", False))
+KS = folla.scala(folla.statura(corpo), STRATI["statura_rif"])   # scala delle quote prese dal corpo
+SCOLLO_DAVANTI = 0.085 * KS   # m: quanto scende lo scollo davanti, al centro, sotto l'attacco del collo (osso neck_01)
 CORPETTO_STACCO = 0.006  # m: distanza minima del corpetto dal corpo (e dall'inviluppo teso)
 CORPETTO_LISCIA = 6      # giri di lisciatura del corpetto teso (arrotonda gli spigoli dell'inviluppo)
 CORPETTO_CEDE = 0.003    # m: quanto la lisciatura puo' rientrare dentro l'inviluppo teso (0 = ponte piatto)
@@ -455,7 +467,7 @@ def cuffia_morbida():
         if o:
             for m in [m for m in o.modifiers if m.type == "MASK" and "treccia" in m.name]: o.modifiers.remove(m)
     V = coords(corpo)
-    collo = osso("neck_01"); zc = collo.z + 0.048
+    collo = osso("neck_01"); zc = collo.z + 0.048 * KS
     # nuca: il punto piu' indietro del corpo all'altezza della crocchia
     sel = (np.abs(V[:, 0]) < 0.02) & (np.abs(V[:, 2] - zc) < 0.012)
     yb = V[sel, 1].max()
@@ -572,7 +584,7 @@ def abbassa_scollo(veste):
     dove resta quello della sartoria; dietro non cambia"""
     Nz = osso("neck_01").z
     bm = bmesh.new(); bm.from_mesh(veste.data)
-    alti = [v.co.copy() for v in bm.verts if v.is_boundary and v.co.z > Nz - 0.06 and v.co.y < 0]
+    alti = [v.co.copy() for v in bm.verts if v.is_boundary and v.co.z > Nz - 0.06 * KS and v.co.y < 0]
     L = max(abs(c.x) for c in alti); z0 = min(c.z for c in alti); zb = Nz - SCOLLO_DAVANTI
     def taglio(x): return zb + (z0 + 0.01 - zb) * min(1.0, abs(x) / L) ** 2.2
     via = [f for f in bm.faces if (lambda c: c.y < -0.02 and abs(c.x) < L * 1.05 and zb - 0.03 < c.z and c.z > taglio(c.x))(f.calc_center_median())]
@@ -666,7 +678,7 @@ def scopri_corpo(veste):
         cop = np.array([bvh.ray_cast(Vector(V[i]) - Vector(NV[i]) * 0.002, Vector(NV[i]), 0.10)[0] is not None for i in range(len(V))])
         for _ in range(2):
             cop = np.array([cop[i] and all(cop[j] for j in adj[i]) for i in range(len(V))])
-        fuori = [int(i) for i in np.nonzero(nel & ~cop & (V[:, 2] > osso("neck_01").z - SCOLLO_DAVANTI - 0.06) & (V[:, 1] < 0))[0]]
+        fuori = [int(i) for i in np.nonzero(nel & ~cop & (V[:, 2] > osso("neck_01").z - SCOLLO_DAVANTI - 0.06 * KS) & (V[:, 1] < 0))[0]]
         if fuori: g.remove(fuori)
         log("  gamurra: %d vertici del corpo di nuovo visibili nello scollo (maschera %s)" % (len(fuori), m.name))
 
@@ -675,13 +687,15 @@ def fazzoletto():
     spalle, si incrociano sul petto (la sinistra sopra) e le punte finiscono sotto la cintura. Costruito come una striscia
     (colonne lungo il fazzoletto, righe di traverso) appoggiata al corpo lisciato, staccata di 1,4 cm; poi si simula."""
     Nz = osso("neck_01").z
-    SZ = float(coords(capo("borgo_grembiule"))[:, 2].max()) - 0.021      # quota della cintura (come nella fase dopo)
+    SZ = float(coords(capo("borgo_grembiule"))[:, 2].max()) - 0.021 * KS      # quota della cintura (come nella fase dopo)
     bvh = corpo_liscio()
     def tocca(m, a_, b_):
         if m == "F": h = bvh.ray_cast(Vector((a_, -0.6, b_)), Vector((0, 1, 0)), 1.2)
         elif m == "B": h = bvh.ray_cast(Vector((a_, 0.6, b_)), Vector((0, -1, 0)), 1.2)
         else: h = bvh.ray_cast(Vector((a_, b_, Nz + 0.03)), Vector((0, 0, -1)), 0.5)   # dall'alto, sotto le orecchie
         assert h[0] is not None, (m, a_, b_); return h[0]
+    def nz(d): return Nz - d * KS          # quote scalate (KS = 1: come prima)
+    def sz(d): return SZ + d * KS
     # stazioni (lato sinistro, x > 0; il destro e' lo specchio): bordo piegato (verso il collo) e bordo libero
     if GAMURRA:
         # stretto e leggero: attorno al collo e sulle spalle, le punte davanti si infilano nello scollo (finiscono
@@ -689,19 +703,19 @@ def fazzoletto():
         zs = Nz - SCOLLO_DAVANTI
         # (davanti il bordo esterno resta dentro l'apertura dello scollo, sopra la pelle: passa sotto la gamurra solo
         # al fondo dello scollo; se attraversasse la stoffa piu' in alto si vedrebbe una fessura)
-        I = [("B", 0.0, Nz - 0.028), ("B", 0.035, Nz - 0.024), ("T", 0.062, 0.010), ("F", 0.050, Nz - 0.030),
-             ("F", 0.030, zs + 0.030), ("F", 0.012, zs + 0.002), ("F", 0.004, zs - 0.035)]
-        O = [("B", 0.0, Nz - 0.115), ("B", 0.070, Nz - 0.075), ("T", 0.112, 0.010), ("F", 0.092, Nz - 0.025),
-             ("F", 0.066, zs + 0.045), ("F", 0.045, zs + 0.016), ("F", 0.026, zs - 0.030)]
+        I = [("B", 0.0, nz(0.028)), ("B", 0.035, nz(0.024)), ("T", 0.062, 0.010), ("F", 0.050, nz(0.030)),
+             ("F", 0.030, zs + 0.030 * KS), ("F", 0.012, zs + 0.002 * KS), ("F", 0.004, zs - 0.035 * KS)]
+        O = [("B", 0.0, nz(0.115)), ("B", 0.070, nz(0.075)), ("T", 0.112, 0.010), ("F", 0.092, nz(0.025)),
+             ("F", 0.066, zs + 0.045 * KS), ("F", 0.045, zs + 0.016 * KS), ("F", 0.026, zs - 0.030 * KS)]
     else:
-        I = [("B", 0.0, Nz - 0.028), ("B", 0.035, Nz - 0.024), ("T", 0.070, 0.010), ("F", 0.052, Nz - 0.050),
-             ("F", 0.012, Nz - 0.115), ("F", -0.025, Nz - 0.185), ("F", -0.055, Nz - 0.265), ("F", -0.075, SZ + 0.045),
-             ("F", -0.082, SZ - 0.008)]
-        O = [("B", 0.0, Nz - 0.27), ("B", 0.082, Nz - 0.160), ("T", 0.138, 0.010), ("F", 0.122, Nz - 0.090),
-             ("F", 0.095, Nz - 0.160), ("F", 0.050, Nz - 0.228), ("F", 0.008, Nz - 0.295), ("F", -0.022, SZ + 0.035),
-             ("F", -0.038, SZ - 0.008)]
+        I = [("B", 0.0, nz(0.028)), ("B", 0.035, nz(0.024)), ("T", 0.070, 0.010), ("F", 0.052, nz(0.050)),
+             ("F", 0.012, nz(0.115)), ("F", -0.025, nz(0.185)), ("F", -0.055, nz(0.265)), ("F", -0.075, sz(0.045)),
+             ("F", -0.082, sz(-0.008))]
+        O = [("B", 0.0, nz(0.27)), ("B", 0.082, nz(0.160)), ("T", 0.138, 0.010), ("F", 0.122, nz(0.090)),
+             ("F", 0.095, nz(0.160)), ("F", 0.050, nz(0.228)), ("F", 0.008, nz(0.295)), ("F", -0.022, sz(0.035)),
+             ("F", -0.038, sz(-0.008))]
     def curva(st, s):
-        P = [tocca(m, s * x, z) if m != "T" else tocca(m, s * x, z) for m, x, z in st]
+        P = [tocca(m, s * x * KS, z) for m, x, z in st]   # (le x si scalano come le quote)
         return P
     def catmull(P, nseg):
         out = []
@@ -793,21 +807,25 @@ def fazzoletto():
         % (NC, K2, len(me.vertices), tri(o), G[0, :, 2].mean(), SZ))
     riepilogo["oggetti"]["borgo_fazzoletto"] = tri(o)
 
+def togli_cintura_tunica():
+    tu = capo("viking_tunic"); via = togli_parti_piccole(tu)
+    rig["cintura_z"] = float(np.median(via[:, 2]))
+    log("  tunica: tolta la vecchia cintura di stoffa (%d vertici), centro a z %.3f" % (len(via), rig["cintura_z"]))
+def quota_grembiule():   # quota della cintura di stoffa: poco sotto l'orlo alto del grembiule
+    return float(coords(capo("borgo_grembiule"))[:, 2].max()) - 0.021 * KS
+PRIMA = {
+    "estendi_maschere": estendi_maschere,          # (dopo la cuffia: il collo sotto la stoffa nuova si nasconde)
+    "togli_cintura_tunica": togli_cintura_tunica,
+    "abbassa_scollo": lambda: abbassa_scollo(capo("borgo_veste")),
+    "liscia_scollo": lambda: liscia_scollo(capo("borgo_veste")),
+    "corpetto_teso": lambda: corpetto_teso(capo("borgo_veste"), quota_grembiule()),
+    "cuffia_morbida": cuffia_morbida,
+    "scopri_corpo": lambda: scopri_corpo(capo("borgo_veste")),
+    "fazzoletto": fazzoletto,
+}
 if FASE == "prima":
-    if nome == "popolano":
-        estendi_maschere()
-        tu = capo("viking_tunic"); via = togli_parti_piccole(tu)
-        rig["cintura_z"] = float(np.median(via[:, 2]))
-        log("  tunica: tolta la vecchia cintura di stoffa (%d vertici), centro a z %.3f" % (len(via), rig["cintura_z"]))
-    else:
-        ve = capo("borgo_veste")
-        if GAMURRA: abbassa_scollo(ve)
-        liscia_scollo(ve)
-        if GAMURRA: corpetto_teso(ve, float(coords(capo("borgo_grembiule"))[:, 2].max()) - 0.021)
-        cuffia_morbida()
-        estendi_maschere()       # dopo la cuffia: il collo sotto la stoffa nuova si nasconde
-        if GAMURRA: scopri_corpo(ve)
-        fazzoletto()
+    log("operazioni prima:", ", ".join(STRATI["prima"]), "(quote x%.3f)" % KS)
+    for op in STRATI["prima"]: PRIMA[op]()
 
 # ================================================================ FASE DOPO
 def centro_vita(o, z, larg=0.25):
@@ -955,8 +973,8 @@ def nascondi_sotto(c, sopra, chiave, giro=0.08, margine=2, bordo=None, zona=None
     m = c.modifiers.new(f"Delete.{chiave}", "MASK"); m.vertex_group = g.name; m.invert_vertex_group = True
     log("  %s: %d vertici nascosti sotto %s" % (c.name, cop.sum(), sopra.name))
 
-def popolano_dopo():
-    tu = capo("viking_tunic"); pa = capo("viking_pants"); st = capo("viking_boots")
+def cintura_cuoio():
+    tu = capo("viking_tunic"); pa = capo("viking_pants")
     BZ = float(rig.get("cintura_z", 0.955)); ALT, SP = 0.046, 0.005
     bvh_t = bvh_di(tu); bvh_tp = bvh_di(tu, pa)
     c = centro_vita(tu, BZ); pt = Pesi(tu)
@@ -1055,7 +1073,9 @@ def popolano_dopo():
                 for z in (BZ + ALT / 2 + 0.003, S0.z - 0.006)], Wk, at.rett["passanti"], chiuso=True, spigoli_colonne=True)
     o = crea_oggetto("cintura_cuoio", pz, at.materiale("cintura_cuoio")); riepilogo["oggetti"]["cintura_cuoio"] = tri(o)
 
+def gambali():
     # gambali: fascia di lana a spirale dalla bocca degli stivali al ginocchio, lacci di cuoio incrociati
+    pa = capo("viking_pants"); st = capo("viking_boots")
     ag = Atlante(PX // 2)
     ginocchio = osso("calf_l").z
     P_pa = coords(pa); P_st = coords(st); bvh_ps = bvh_di(pa, st); bvh_p = bvh_di(pa); pg = Pesi(pa)
@@ -1111,9 +1131,8 @@ def popolano_dopo():
     # segnetti scuri sui gambali = braca e stivale che spuntavano in posa: sotto le fasce si nascondono
     nascondi_sotto(pa, o, "gambali", margine=1); nascondi_sotto(st, o, "gambali", margine=1)
 
-def popolana_dopo():
+def fazzoletto_dopo():
     ve = capo("borgo_veste"); gr = capo("borgo_grembiule"); fz = capo("borgo_fazzoletto")
-    P_gr = coords(gr); SZ = float(P_gr[:, 2].max()) - 0.021; ALT, SP = 0.050, 0.006
     if fz:
         # fazzoletto sopra veste e grembiule simulati: staccato di almeno 1 cm; la banda sinistra resta sopra la destra
         # (almeno 6 mm); la veste coperta si nasconde (dove sporgeva, bucava la stoffa)
@@ -1175,7 +1194,7 @@ def popolana_dopo():
             # bordo dello scollo la copre); su spalle e schiena resta sopra, a 4 mm. Si cerca la veste lungo la normale
             # del fazzoletto (non il punto piu' vicino, che nello scollo e' il bordo); lo spostamento sfuma sui vicini
             # (4 anelli, i vertici sulla veste restano al loro posto): niente denti di sega fra un vertice e l'altro
-            Pf = coords(fz); Nf = normali(fz); bvh_v = bvh_di(ve); z_spalla = osso("neck_01").z - 0.02
+            Pf = coords(fz); Nf = normali(fz); bvh_v = bvh_di(ve); z_spalla = osso("neck_01").z - 0.02 * KS
             meta = {}; dentro = sopra = 0
             for i in range(len(Pf)):
                 for verso in (-1, 1):
@@ -1200,18 +1219,22 @@ def popolana_dopo():
         # vertici e, semplificata l'esportazione, la veste spuntava in mezzo alle bande (puntino blu, versione O)
         # sul petto (davanti, sotto le clavicole) a distanza dal bordo; su spalle e schiena 4 anelli: li' la striscia e'
         # stretta e staccata, e di sbieco si vedrebbero i ritagli della veste nascosta
-        z_petto = osso("neck_01").z - 0.07
+        z_petto = osso("neck_01").z - 0.07 * KS
         # giro 2,5 cm: si nasconde solo dove il fazzoletto sta addosso alla veste; con 8 cm, sui busti piu' pieni (P, Q)
         # la veste spariva anche dove il fazzoletto passa a ponte fra i seni e di sbieco si vedeva il ritaglio
         nascondi_sotto(ve, fz, "borgo_fazzoletto", giro=0.025, margine=4, bordo=0.025, zona=lambda p: p[1] < -0.02 and p[2] < z_petto)
-    if GAMURRA:
-        # pelle sotto il corpetto vicino allo scollo: i due anelli di margine la lasciavano visibile e, semplificata
-        # l'esportazione, sulla spalla spuntava dalla veste (triangolino chiaro); qui si nasconde fino a 4 mm (piu' il
-        # lato del corpo) dal bordo libero della veste, solo sul busto alto (altrove restano le maschere di prima)
-        z_sc = osso("neck_01").z - SCOLLO_DAVANTI - 0.06
-        nascondi_sotto(corpo, ve, "gamurra_scollo", giro=0.03, margine=2, bordo=0.004, zona=lambda p: p[2] > z_sc)
+def pelle_scollo():
+    # pelle sotto il corpetto vicino allo scollo: i due anelli di margine la lasciavano visibile e, semplificata
+    # l'esportazione, sulla spalla spuntava dalla veste (triangolino chiaro); qui si nasconde fino a 4 mm (piu' il
+    # lato del corpo) dal bordo libero della veste, solo sul busto alto (altrove restano le maschere di prima)
+    ve = capo("borgo_veste")
+    z_sc = osso("neck_01").z - SCOLLO_DAVANTI - 0.06 * KS
+    nascondi_sotto(corpo, ve, "gamurra_scollo", giro=0.03, margine=2, bordo=0.004, zona=lambda p: p[2] > z_sc)
+def cintura_stoffa():
     # cintura stretta alla vita (non un anello rigido largo quanto lo strato piu' sporgente): veste, grembiule e punte
     # del fazzoletto si raccolgono sotto, la fascia segue il corpo davanti e dietro
+    ve = capo("borgo_veste"); gr = capo("borgo_grembiule"); fz = capo("borgo_fazzoletto")
+    SZ = quota_grembiule(); ALT, SP = 0.050, 0.006
     c = centro_vita(ve, SZ)
     raggi = stringi_vita([(ve, 0), (gr, 1)] + ([(fz, 2)] if fz else []), c, SZ, ALT, 56)
     bvh = bvh_di(ve, gr, fz) if fz else bvh_di(ve, gr)    # la cintura passa sopra le punte del fazzoletto
@@ -1269,7 +1292,7 @@ def popolana_dopo():
         # allacciatura della gamurra, dal fondo dello scollo alla cintura: lo spacco del corpetto con la camicia di
         # lino sotto, due file di occhielli cuciti e un laccio di cuoio incrociato (due tratti a X fra le file)
         bvh_ve = bvh_di(ve); zs = osso("neck_01").z - SCOLLO_DAVANTI
-        z_a, z_b = zs - 0.012, SZ + ALT / 2 + 0.002
+        z_a, z_b = zs - 0.012 * KS, SZ + ALT / 2 + 0.002
         NL, XL = 7, 0.011
         zk = [z_a + (z_b - z_a) * k / NL for k in range(NL + 1)]
         su = lambda x, z, st: davanti_a(bvh_ve, x, z, st)
@@ -1304,7 +1327,9 @@ def popolana_dopo():
         log("  gamurra: allacciatura da z %.3f a %.3f, %d occhielli, laccio incrociato %d volte" % (z_a, z_b, n_occ, NL))
     o = crea_oggetto("cintura_stoffa", pz, at.materiale("cintura_stoffa")); riepilogo["oggetti"]["cintura_stoffa"] = tri(o)
 
+def risvolti():
     # risvolti delle maniche (foderati di lino chiaro)
+    ve = capo("borgo_veste"); pv = Pesi(ve, capo("borgo_grembiule"))
     ar = Atlante(PX // 4)
     ar.zona("lino", (0, 0, 1, 1), f_stoffa((0.72, 0.68, 0.58), 0.30, 0.08, 300, 61, bordo="v"))
     bm = bmesh.new(); bm.from_mesh(ve.data); bm.verts.ensure_lookup_table()
@@ -1327,9 +1352,11 @@ def popolana_dopo():
     bm.free()
     o = crea_oggetto("risvolti", pz, ar.materiale("risvolti")); riepilogo["oggetti"]["risvolti"] = tri(o)
 
+DOPO = {"cintura_cuoio": cintura_cuoio, "gambali": gambali, "fazzoletto_dopo": fazzoletto_dopo,
+        "pelle_scollo": pelle_scollo, "cintura_stoffa": cintura_stoffa, "risvolti": risvolti}
 if FASE == "dopo":
-    if nome == "popolano": popolano_dopo()
-    else: popolana_dopo()
+    log("operazioni dopo:", ", ".join(STRATI["dopo"]), "(quote x%.3f)" % KS)
+    for op in STRATI["dopo"]: DOPO[op]()
 
 for img in bpy.data.images:
     if img.filepath and not img.filepath.startswith("//") and img.source == "FILE":

@@ -20,19 +20,15 @@ from bl_ext.user_default.mpfb.entities.objectproperties import GeneralObjectProp
 from bl_ext.user_default.mpfb.entities.clothes.mhclo import Mhclo
 
 # ---------------------------------------------------------------------------------------------------------------
-# PARAMETRI DELLA PELLE (colori come moltiplicatori sRGB; ampiezze del rilievo in mm)
-PELLE = {
-    # popolano: piu' scuro e segnato dal sole, pori e irregolarita' marcati, rossore da vento e fatica
-    "popolano": {"base": None, "sole": (0.84, 0.75, 0.64), "rossore": 0.45, "macchie": 0.10, "grana": 0.045, "pori": 0.070,
-                 "irregolare": 0.060, "nocche": 0.07, "sporco_mani": 0.32, "collo": 0.0, "collo_viso": True, "sporco_unghie": 0.55, "lentiggini": None},
-    # popolana: abbronzatura leggera, rossore sulle guance, pelle piu' fine; lentiggini su naso e zigomi
-    # ("base": la tinta meno pallida che prima dava l'esportazione, ora data qui su tutta la pelle)
-    "popolana": {"base": (0.93, 0.83, 0.73), "sole": (0.96, 0.91, 0.84), "rossore": 0.32, "macchie": 0.06, "grana": 0.025, "pori": 0.035,
-                 "irregolare": 0.030, "nocche": 0.04, "sporco_mani": 0.16, "collo": 0.04, "collo_viso": False, "sporco_unghie": 0.35,
-                 "lentiggini": {"n": 460, "nuvola": 0.09}},
-}
-P = PELLE[NOME]
-rng = np.random.default_rng(41 if NOME == "popolano" else 43)
+# PARAMETRI DELLA PELLE: riga della persona in persone/folla.json, voce "pelle" (colori come moltiplicatori sRGB;
+# ampiezze del rilievo in mm). base: tinta su tutta la pelle (null = come MakeHuman); sole: abbronzatura di viso, collo
+# e mani; rossore, macchie, grana; pori, irregolare, nocche (rilievo); sporco_mani, sporco_unghie; collo: scurito solo
+# sul collo; collo_viso: il collo prende il tono del viso; lentiggini: {"n": puntini, "nuvola": velatura} o null;
+# seme: numeri casuali della persona
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import folla
+P = folla.riga(NOME)["pelle"]
+rng = np.random.default_rng(P["seme"])
 RUVIDEZZA_PX = 1024       # mappa della lucidita' (l'esportazione la riduce ancora)
 
 sc = bpy.context.scene

@@ -47,7 +47,9 @@ Borgo; animazioni Quaternius; tutto CC0".
 
 Ordine d'uso (Blender 5.2 in background, MPFB installato e pacchetti caricati con `mpfb_carica_pacchetti.py`):
 1. `sartoria_capi.py -- persone/capi` crea i capi;
-2. `mpfb_persone.py -- <popolano|popolana> <cartella>` costruisce la persona (.blend, texture copiate accanto);
+2. `mpfb_persone.py -- <id> <cartella>` costruisce la persona (.blend, texture copiate accanto) dalla sua riga in
+   `persone/folla.json` (corpo, vestiti, capi da simulare, posa, operazioni degli strati, volto, pelle, esportazione;
+   letta da `folla.py` in tutti gli script, nessun ramo per nome; le quote prese dal corpo si scalano sulla statura);
 3. `mpfb_trasferisci.py -- <nome>_rig UAL_rig Idle_Loop` trasferisce la clip Quaternius sullo scheletro MPFB;
 4. `mpfb_posa_ferma.py -- <nome>_rig` posa ferma naturale (gambe dritte, braccia lungo i fianchi, respiro);
 5. `mpfb_strati.py -- prima <nome>_G_prima.blend` correzioni (corpo nascosto sotto i vestiti, scollo della veste,
@@ -72,6 +74,8 @@ Ordine d'uso (Blender 5.2 in background, MPFB installato e pacchetti caricati co
 10. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max> [rilievo_px]` esporta per il telefono
    (gli strati restano interi e non contano nel tetto dei triangoli; il viso, gruppo "volto", si semplifica al 60%;
    gli orli, gruppo "proteggi", non si semplificano; la mappa della lucidita' della pelle va nel .glb a 512 px).
+Tutti i passi da 2 a 10, a lotti: `python strumenti/persone/folla_lotti.py [id ...] [--fase N] [--da passo]` (Python di
+sistema; un Blender alla volta, una cartella per persona in `anteprime/prova_persone/folla/`, i passi fatti si saltano).
 Le tinte dei vestiti sono in `stoffe.py` (usato da 6 e 8).
 Controllo: `mpfb_render_persona.py`, `mpfb_render_testa.py`; prova nel browser: `persone_mpfb.js`.
 `controlla_zip.py` elenca e controlla uno zip scaricato prima di usarlo.

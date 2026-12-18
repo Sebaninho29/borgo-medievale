@@ -111,8 +111,11 @@ def nuova_img(src, nome_img, tinta, alfa, molt=None, lato=None, dati=False):
 
 ALFA = ("eyebrow", "eyelashes", "short02", "braid01", "beard", "low-poly")   # trasparenza a taglio (capelli, ciglia, occhi)
 tex = {}
-# pelle: moltiplicata (valori sRGB), per una pelle meno pallida (popolana al sole)
-MOLTIPLICA = {"popolana.body": (0.93, 0.83, 0.73)}
+# pelle: moltiplicata (valori sRGB) per la tinta "base" della pelle della persona (persone/folla.json), solo se la
+# pelle non e' passata da mpfb_pelle.py (che la da' gia')
+import folla
+_base = folla.riga(nome)["pelle"].get("base")
+MOLTIPLICA = {nome + ".body": tuple(_base)} if _base else {}
 for mat in {s.material for o in mesh for s in o.material_slots if s.material}:
     nt = mat.node_tree
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
