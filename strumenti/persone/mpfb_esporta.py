@@ -1,5 +1,6 @@
 # Esporta una persona MPFB per il telefono (non salva il .blend di partenza).
-# - toglie lo scheletro UAL e le sue animazioni, tiene solo MPFB_Idle_Loop (rinominata "Idle")
+# - toglie lo scheletro UAL e le sue animazioni, tiene MPFB_Idle_Loop (rinominata "Idle") e le pose di mpfb_pose.py
+#   (MPFB_Posa_<nome>, rinominate <Nome>: Chiacchiera, Conserte, Fianchi)
 # - toglie il corpo base nascosto, la suddivisione, applica le maschere (parti di corpo coperte dai vestiti)
 # - ricolora i vestiti in tinta unita (nuove immagini; i file originali non si toccano)
 # - riduce tutte le texture a <tex_px> e le impacchetta nel .glb
@@ -28,7 +29,9 @@ if ual: via += [ual] + list(ual.children_recursive)
 via.append(bpy.data.objects[nome])  # corpo base (nascosto dal proxy)
 for o in via: bpy.data.objects.remove(o, do_unlink=True)
 for az in list(bpy.data.actions):
-    if az.name != "MPFB_Idle_Loop": bpy.data.actions.remove(az)
+    if az.name != "MPFB_Idle_Loop" and not az.name.startswith("MPFB_Posa_"): bpy.data.actions.remove(az)
+for az in list(bpy.data.actions):
+    if az.name.startswith("MPFB_Posa_"): az.name = az.name[len("MPFB_Posa_"):].capitalize()
 az = bpy.data.actions["MPFB_Idle_Loop"]; az.name = "Idle"
 rig.animation_data.action = az
 

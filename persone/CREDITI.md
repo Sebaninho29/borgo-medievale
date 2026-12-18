@@ -71,6 +71,11 @@ Ordine d'uso (Blender 5.2 in background, MPFB installato e pacchetti caricati co
    sfumato solo sotto la stoffa), macchie e grana, rossore su naso, guance, orecchie e nocche, lentiggini della
    popolana, mani sporche e unghie corte; rilievo (pori, irregolarita', pieghe delle nocche) e mappa della lucidita'
    (texture in `textures/pelle/`; tutto generato dallo script, nessun materiale nuovo scaricato);
+9b. `mpfb_pose.py -- <id> <out.blend>` (sul .blend finito, solo se la persona ha pose oltre la ferma in
+   `esporta.pose`): pose della fase 1 come azioni `MPFB_Posa_<nome>` (chiacchiera: clip Quaternius Idle_Talking_Loop
+   smorzata, gambe della ferma; conserte, fianchi e giunte: braccia calcolate sul corpo della persona e ritoccate
+   finche' `pose_controllo.py` non trova compenetrazioni e le mani toccano dove la posa lo vuole, entro 1 cm, su
+   tutti i fotogrammi; poi la piega dito per dito); parametri nella sezione "pose" di folla.json;
 10. `mpfb_esporta.py -- <out.glb> <texture_px> <numeri.json> <triangoli_max> [rilievo_px]` esporta per il telefono
    (gli strati restano interi e non contano nel tetto dei triangoli; il viso, gruppo "volto", si semplifica al 60%;
    gli orli, gruppo "proteggi", non si semplificano; la mappa della lucidita' della pelle va nel .glb a 512 px).
@@ -78,4 +83,7 @@ Tutti i passi da 2 a 10, a lotti: `python strumenti/persone/folla_lotti.py [id .
 sistema; un Blender alla volta, una cartella per persona in `anteprime/prova_persone/folla/`, i passi fatti si saltano).
 Le tinte dei vestiti sono in `stoffe.py` (usato da 6 e 8).
 Controllo: `mpfb_render_persona.py`, `mpfb_render_testa.py`; prova nel browser: `persone_mpfb.js`.
+Compenetrazioni delle braccia (mani, maniche) nel resto della persona e nell'altro braccio, e contatti (distanza di
+mani, dita, avambracci dalla superficie su cui devono poggiare): `pose_controllo.py`
+(modulo, usato da `mpfb_pose.py`; mesh come nel .glb: suddivisione spenta, maschere applicate).
 `controlla_zip.py` elenca e controlla uno zip scaricato prima di usarlo.

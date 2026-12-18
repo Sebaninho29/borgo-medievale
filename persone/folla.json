@@ -62,6 +62,128 @@
       "appiattisci_pizzichi": true
     }
   },
+  "pose": {
+    "nota": "Pose della fase 1 (strumenti/persone/mpfb_pose.py), da elencare per persona in esporta.pose. ferma: mpfb_posa_ferma.py (azione Idle). chiacchiera: clip Quaternius, gesti = frazione del movimento delle braccia della clip (0 = braccia della posa ferma), testa = oscillazione di busto e testa tenuta, dita = frazione della clip. conserte e fianchi: braccia ferme calcolate sul corpo di ogni persona (misure in m, angoli in gradi; dita = piega delle dita rispetto alla posa ferma, 1 = uguale). conserte: avambraccio di sotto (lato opposto a 'sopra') appoggiato sopra la cintura, quello di sopra sotto il seno; quota = m rispetto al punto piu' sporgente del petto; avanti = gradi oltre la tangente al busto; spalle_avanti = clavicole in avanti (gradi). fianchi: palmo sul lato della vita sopra la cintura (sopra_cintura, m), dita in avanti e in basso (dita_giu) piegate attorno al fianco (piega, gradi), pollice dietro. giunte: mani una sull'altra appoggiate sul grembiule (quota = m rispetto alla cima della cintura), braccia rilassate. contatto: le parti che devono toccarsi (palmo e dita sulla vita; avambracci e mani sull'altro braccio; mano su mano e mano sul grembiule) entro 'contatto' m su tutti i fotogrammi; peso_contatto = peso dei millimetri mancanti rispetto alle compenetrazioni. respiro = frazione del respiro della posa ferma tenuta (busto, testa, clavicole). Per persona: 'pose_parametri' nella sua riga (sopra quelli comuni). adatta: {parametro: [min, max, passo]} ritoccati per ogni persona finche' le compenetrazioni (pose_controllo.py, su tutti i fotogrammi) spariscono, con penalita' per l'allontanarsi dai valori scritti; tornate = controlli su tutta l'animazione (ogni volta il fotogramma peggiore entra fra quelli di prova). Nel .glb: ferma = 'Idle', le altre con il loro nome (Chiacchiera, Conserte, Fianchi, Giunte).",
+    "ferma": {"azione": "MPFB_Idle_Loop"},
+    "chiacchiera": {"clip": "Idle_Talking_Loop", "gesti": 0.45, "testa": 0.6, "dita": 0.6},
+    "conserte": {
+      "sopra": "l",
+      "margine": 0.005,
+      "spalle_avanti": 22,
+      "omero_avanti_sopra": 38,
+      "omero_fuori_sopra": 12,
+      "quota_sopra": -0.055,
+      "avanti_sopra": 2,
+      "polso_sopra": 5,
+      "omero_avanti_sotto": 28,
+      "omero_fuori_sotto": 14,
+      "quota_sotto": -0.15,
+      "avanti_sotto": 2,
+      "polso_sotto": 10,
+      "dita": 1.0,
+      "adatta": {
+        "omero_avanti_sopra": [20, 50, 3],
+        "omero_fuori_sopra": [-5, 30, 3],
+        "quota_sopra": [-0.07, -0.035, 0.006],
+        "avanti_sopra": [0, 15, 3],
+        "polso_sopra": [0, 30, 6],
+        "omero_avanti_sotto": [15, 45, 3],
+        "omero_fuori_sotto": [-5, 30, 3],
+        "quota_sotto": [-0.175, -0.13, 0.008],
+        "avanti_sotto": [0, 15, 3],
+        "polso_sotto": [0, 30, 6],
+        "spalle_avanti": [0, 30, 4]
+      },
+      "penalita": 2.0,
+      "prove_max": 60,
+      "tornate": 3,
+      "passo_controllo": 3,
+      "contatto": 0.01,
+      "peso_contatto": 1.0,
+      "respiro": 0.35
+    },
+    "fianchi": {
+      "sopra_cintura": 0.045,
+      "indietro": 0.0,
+      "stacco": 0.004,
+      "dita_giu": 35,
+      "piega": 8,
+      "spessore_mano": 0.014,
+      "margine": 0.003,
+      "polso_palmo": 0.055,
+      "gomito_indietro": 0.2,
+      "torsione_quota": 0.5,
+      "pollice_indietro": 40,
+      "pollice_stacco": 12,
+      "dita": 1.0,
+      "contatto": 0.01,
+      "peso_contatto": 3.0,
+      "adatta": {
+        "stacco": [-0.004, 0.02, 0.002],
+        "sopra_cintura": [0.01, 0.07, 0.006],
+        "indietro": [-0.03, 0.03, 0.006],
+        "dita_giu": [20, 60, 5],
+        "piega": [-5, 40, 4],
+        "pollice_indietro": [10, 80, 10],
+        "pollice_stacco": [0, 40, 6],
+        "gomito_indietro": [-0.2, 0.6, 0.1]
+      },
+      "penalita": 1.0,
+      "prove_max": 60,
+      "tornate": 3,
+      "passo_controllo": 3,
+      "lungo_dita": 0.075,
+      "spessore_dita": 0.009,
+      "respiro": 0.35
+    },
+    "giunte": {
+      "sotto": "l",
+      "quota": -0.04,
+      "dita_giu": 15,
+      "spessore_mano": 0.014,
+      "spessore_dorso": 0.02,
+      "margine": 0.003,
+      "stacco_sotto": 0.004,
+      "stacco_sopra": 0.0,
+      "scosta_x_sotto": 0.1,
+      "scosta_x_sopra": 0.01,
+      "alza_sopra": 0.0,
+      "polso_palmo": 0.055,
+      "gomito_fuori": 1.6,
+      "gomito_fuori_sopra": 2.2,
+      "gomito_indietro": 0.0,
+      "gomito_indietro_sopra": 0.4,
+      "torsione_quota": 0.5,
+      "piega_sotto": 8,
+      "piega_sopra": 20,
+      "dita": 1.0,
+      "contatto": 0.01,
+      "peso_contatto": 2.0,
+      "adatta": {
+        "quota": [-0.11, -0.04, 0.008],
+        "stacco_sotto": [-0.004, 0.02, 0.002],
+        "stacco_sopra": [-0.004, 0.02, 0.002],
+        "scosta_x_sotto": [0.05, 0.11, 0.008],
+        "scosta_x_sopra": [-0.08, 0.1, 0.01],
+        "alza_sopra": [-0.02, 0.02, 0.005],
+        "piega_sotto": [0, 30, 4],
+        "piega_sopra": [0, 50, 6],
+        "pollice_stacco": [0, 50, 8],
+        "dita_giu": [0, 45, 5],
+        "gomito_fuori": [1.0, 3.2, 0.3],
+        "gomito_fuori_sopra": [1.6, 4.0, 0.3],
+        "gomito_indietro": [-0.2, 0.8, 0.2],
+        "gomito_indietro_sopra": [0.0, 1.2, 0.2]
+      },
+      "penalita": 2.0,
+      "prove_max": 60,
+      "tornate": 4,
+      "passo_controllo": 3,
+      "respiro": 0.35,
+      "pollice_indietro": 10,
+      "pollice_stacco": 25
+    }
+  },
   "persone": [
     {
       "id": "popolano",
@@ -81,7 +203,7 @@
         "rehmanpolanski_beard_viking"
       ],
       "simula": ["viking_pants", "viking_tunic"],
-      "posa": {"clip": "Idle_Loop", "apertura": 0.18},
+      "posa": {"nome": "ferma", "clip": "Idle_Loop", "apertura": 0.18},
       "strati": {
         "statura_rif": 1.6836,
         "gamurra": false,
@@ -154,7 +276,53 @@
         "lentiggini": null,
         "seme": 41
       },
-      "esporta": {"px": [1024, 512], "tetto": 15000}
+      "esporta": {"px": [1024, 512], "tetto": 15000, "pose": ["ferma", "chiacchiera", "conserte", "fianchi", "giunte"]},
+      "pose_parametri": {
+        "conserte": {
+          "quota_sopra": -0.006,
+          "quota_sotto": -0.033,
+          "adatta": {
+            "quota_sopra": [-0.03, 0.03, 0.006],
+            "quota_sotto": [-0.06, -0.02, 0.004],
+            "omero_avanti_sopra": [20, 65, 3],
+            "omero_avanti_sotto": [15, 60, 3]
+          },
+          "peso_contatto": 1.0,
+          "omero_avanti_sopra": 35,
+          "omero_avanti_sotto": 25,
+          "tornate": 4,
+          "omero_fuori_sopra": 21,
+          "polso_sopra": 17,
+          "omero_fuori_sotto": 8,
+          "polso_sotto": 28,
+          "spalle_avanti": 22
+        },
+        "giunte": {
+          "quota": -0.07,
+          "scosta_x_sotto": 0.05,
+          "scosta_x_sopra": -0.01,
+          "gomito_fuori": 0.8,
+          "gomito_fuori_sopra": 1.0,
+          "gomito_indietro": 0.4,
+          "gomito_indietro_sopra": 0.4,
+          "dita_giu": 10,
+          "adatta": {
+            "quota": [-0.2, -0.06, 0.01],
+            "scosta_x_sotto": [0.0, 0.08, 0.01],
+            "scosta_x_sopra": [-0.05, 0.04, 0.01],
+            "gomito_fuori": [0.3, 2.0, 0.3],
+            "gomito_fuori_sopra": [0.3, 2.5, 0.3],
+            "dita_giu": [0, 30, 5],
+            "stacco_sopra": [0.0, 0.02, 0.002],
+            "alza_sopra": [-0.04, 0.04, 0.008]
+          },
+          "spessore_dorso": 0.032,
+          "stacco_sopra": 0.004,
+          "piega_sopra": 30,
+          "tornate": 4,
+          "alza_sopra": 0.0
+        }
+      }
     },
     {
       "id": "popolana",
@@ -176,7 +344,7 @@
         "toigo_mj_cloth_shoes"
       ],
       "simula": ["borgo_veste", "borgo_grembiule", "borgo_cuffia", "borgo_fazzoletto"],
-      "posa": {"clip": "Idle_Loop", "apertura": 0.18},
+      "posa": {"nome": "ferma", "clip": "Idle_Loop", "apertura": 0.18},
       "strati": {
         "statura_rif": 1.5811,
         "gamurra": true,
@@ -246,7 +414,7 @@
         "lentiggini": {"n": 460, "nuvola": 0.09},
         "seme": 43
       },
-      "esporta": {"px": [1024, 512], "tetto": 15000}
+      "esporta": {"px": [1024, 512], "tetto": 15000, "pose": ["ferma", "chiacchiera", "giunte", "fianchi"]}
     }
   ]
 }

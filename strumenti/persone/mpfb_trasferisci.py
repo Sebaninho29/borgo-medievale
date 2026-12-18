@@ -4,9 +4,6 @@
 import bpy, sys
 from mathutils import Matrix, Quaternion
 
-argv = sys.argv[sys.argv.index("--") + 1:]
-NOME_T, NOME_S, CLIP = argv[0], argv[1], argv[2:]
-T, S = bpy.data.objects[NOME_T], bpy.data.objects[NOME_S]
 MAPPA = {"head": "Head", "Root": None}
 # dita: si tiene solo questa frazione della piega della clip (UAL chiude le mani a pugno): mani rilassate, semiaperte
 DITA = 0.30
@@ -21,19 +18,24 @@ def ordine(arm):
         if b.parent is None: giu(b)
     return out
 
-ORD = ordine(T)
-restT = {b.name: T.matrix_world @ b.matrix_local for b in T.data.bones}
-restS = {b.name: S.matrix_world @ b.matrix_local for b in S.data.bones}
-scala = (restT["pelvis"].translation.z) / (restS["pelvis"].translation.z)
-# correzione di riposo: ruota ogni osso MPFB perche' punti come il suo omologo UAL a riposo (posa ad A -> posa UAL)
-corr = {}
-for n in restT:
-    ns = MAPPA.get(n, n)
-    if ns and ns in restS:
-        dT = restT[n].to_3x3().col[1].normalized(); dS = restS[ns].to_3x3().col[1].normalized()
-        corr[n] = dT.rotation_difference(dS)
+def prepara(T, S):
+    """ordine delle ossa, matrici di riposo, scala del bacino e correzione di riposo per la coppia di scheletri"""
+    ORD = ordine(T)
+    restT = {b.name: T.matrix_world @ b.matrix_local for b in T.data.bones}
+    restS = {b.name: S.matrix_world @ b.matrix_local for b in S.data.bones}
+    scala = (restT["pelvis"].translation.z) / (restS["pelvis"].translation.z)
+    # correzione di riposo: ruota ogni osso MPFB perche' punti come il suo omologo UAL a riposo (posa ad A -> posa UAL)
+    corr = {}
+    for n in restT:
+        ns = MAPPA.get(n, n)
+        if ns and ns in restS:
+            dT = restT[n].to_3x3().col[1].normalized(); dS = restS[ns].to_3x3().col[1].normalized()
+            corr[n] = dT.rotation_difference(dS)
+    return ORD, restT, restS, scala, corr
 
-def trasferisci(clip):
+def trasferisci(clip, T, S):
+    """trasferisce la clip UAL <clip> sullo scheletro T: nuova azione "MPFB_<clip>" (restituita)"""
+    ORD, restT, restS, scala, corr = prepara(T, S)
     az = bpy.data.actions[clip]
     S.animation_data_create(); S.animation_data.action = az
     try:
@@ -80,7 +82,12 @@ def trasferisci(clip):
             if n == "pelvis": pb.keyframe_insert("location", frame=f, group=n)
     nuova.use_fake_user = True
     print("trasferita", clip, f0, f1)
+    return nuova
 
-for c in CLIP: trasferisci(c)
-T.animation_data.action = bpy.data.actions["MPFB_" + CLIP[0]]
-bpy.ops.wm.save_mainfile()
+if __name__ == "__main__":   # (importato da mpfb_pose.py: solo le funzioni)
+    argv = sys.argv[sys.argv.index("--") + 1:]
+    NOME_T, NOME_S, CLIP = argv[0], argv[1], argv[2:]
+    T, S = bpy.data.objects[NOME_T], bpy.data.objects[NOME_S]
+    for c in CLIP: trasferisci(c, T, S)
+    T.animation_data.action = bpy.data.actions["MPFB_" + CLIP[0]]
+    bpy.ops.wm.save_mainfile()

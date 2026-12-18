@@ -1,7 +1,8 @@
 # Catena delle persone a lotti: per ogni persona di persone/folla.json fa tutti i passi, dalla creazione con MPFB al
 # .glb per il telefono, in una cartella sua (le texture di ogni passo vanno in <cartella>/textures/...).
 # Passi: persona (mpfb_persone) -> animazione (mpfb_trasferisci + mpfb_posa_ferma, sul .blend della persona) ->
-# prima (mpfb_strati) -> realismo (mpfb_realismo_vestiti) -> dopo (mpfb_strati) -> volti -> pelle -> esporta (glb).
+# prima (mpfb_strati) -> realismo (mpfb_realismo_vestiti) -> dopo (mpfb_strati) -> volti -> pelle -> pose (mpfb_pose,
+# solo se la persona ha pose oltre la ferma: <id>_pose.blend) -> esporta (glb).
 # I passi gia' fatti (elenco in <cartella>/passi.json) si saltano; con --da <passo> si rifa' da quel passo in poi.
 # Si lancia con il Python di sistema (non quello di Blender): ogni passo e' un Blender in background, uno alla volta
 # (la simulazione della stoffa vuole un solo Blender aperto).
@@ -15,7 +16,7 @@ QUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(QUI)
 import folla
 CARTELLA = os.path.join(folla.RADICE, "anteprime", "prova_persone", "folla")   # una sottocartella per persona
-PASSI = ["persona", "animazione", "prima", "realismo", "dopo", "volti", "pelle", "esporta"]
+PASSI = ["persona", "animazione", "prima", "realismo", "dopo", "volti", "pelle", "pose", "esporta"]
 
 def comandi(R, D):
     """i Blender da lanciare per ogni passo della persona R nella cartella D: {passo: [(log, argomenti)]}"""
@@ -24,6 +25,8 @@ def comandi(R, D):
     def bl(blend, script, *arg): return [BLENDER, "-b"] + ([blend] if blend else []) + ["--python-exit-code", "1", "--python", s(script), "--"] + [str(x) for x in arg]
     po = R.get("posa", {})
     es = R.get("esporta", {})
+    pose = [x for x in es.get("pose", []) if x != "ferma"]
+    finale = b(f"{n}_pose.blend") if pose else b(f"{n}.blend")   # da qui si esporta
     return {
         "persona":    [("persona", bl(None, "mpfb_persone.py", n, D))],
         "animazione": [("trasferisci", bl(b(f"{n}_mpfb.blend"), "mpfb_trasferisci.py", f"{n}_rig", "UAL_rig", po.get("clip", "Idle_Loop"))),
@@ -33,7 +36,8 @@ def comandi(R, D):
         "dopo":       [("strati_dopo", bl(b(f"{n}_real.blend"), "mpfb_strati.py", "dopo", b(f"{n}_strati.blend")))],
         "volti":      [("volti", bl(b(f"{n}_strati.blend"), "mpfb_volti.py", n, b(f"{n}_volti.blend")))],
         "pelle":      [("pelle", bl(b(f"{n}_volti.blend"), "mpfb_pelle.py", n, b(f"{n}.blend")))],
-        "esporta":    [(f"esporta_{px}", bl(b(f"{n}.blend"), "mpfb_esporta.py", b(f"{n}_tel{px}.glb"), px, b(f"numeri_{n}_tel{px}.json"),
+        "pose":       [("pose", bl(b(f"{n}.blend"), "mpfb_pose.py", n, finale))] if pose else [],
+        "esporta":    [(f"esporta_{px}", bl(finale, "mpfb_esporta.py", b(f"{n}_tel{px}.glb"), px, b(f"numeri_{n}_tel{px}.json"),
                                             es.get("tetto", 15000))) for px in es.get("px", [1024, 512])],
     }
 
