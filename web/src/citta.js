@@ -16,7 +16,8 @@ THREE.Cache.enabled = true;   // la stessa immagine scaricata e decodificata una
 export const uniformiAO = { forza: { value: 1.0 }, sulDiretta: { value: 0.3 }, mostra: { value: 0 }, minima: { value: 0.1 } };
 
 // intonaco vissuto, in coordinate di mondo come in Cycles (genera_quartiere.py, intonaco_vecchio): tono a grandi
-// macchie, sporco alla base con il bordo irregolare, qualche crepa sottile
+// macchie, sporco alla base con il bordo irregolare, colature sotto i davanzali (dav: esporta_borgo.py,
+// colature_davanzali, canale G dell'AO), qualche crepa sottile
 // tono per pezzo, come la variazione per isola di Blender: tinta ruotata di t.y giri attorno al grigio (la rotazione
 // della tinta di HSV, senza passare per HSV: con la conversione HSV la GPU dava pelli e fiori viola) e valore per t.x
 const TONO_GLSL = `
@@ -41,10 +42,14 @@ vec3 sporcoBase(vec3 c, vec3 P, vec3 sporco, float forza) {
   float lim = 0.8 + 0.7 * fbm(P * 1.3 + 3.1);
   return mix(c, sporco, clamp(1.0 - (P.y / lim - 0.25) / 0.75, 0.0, 1.0) * forza);
 }
-vec3 intonacoVissuto(vec3 c, vec3 P) {
-  c *= mix(0.82, 1.12, smoothstep(0.35, 0.65, fbm(P * 0.22)));
-  c *= mix(vec3(0.97, 0.99, 1.03), vec3(1.03, 1.0, 0.96), smoothstep(0.35, 0.65, fbm(P * 0.11 + 7.3)));
+vec3 intonacoVissuto(vec3 c, vec3 P, float dav) {
+  c *= mix(0.92, 1.06, smoothstep(0.35, 0.65, fbm(P * 0.22)));
+  c *= mix(vec3(0.985, 0.995, 1.015), vec3(1.015, 1.0, 0.98), smoothstep(0.35, 0.65, fbm(P * 0.11 + 7.3)));
   c = sporcoBase(c, P, vec3(0.16, 0.135, 0.1), 0.6);
+  if (dav > 0.0) {   // strisce verticali, piu' corte e piu' lunghe a caso
+    float st = fbm(vec3(P.x * 7.0, P.y * 0.5, P.z * 7.0));
+    c = mix(c, vec3(0.2, 0.17, 0.125), clamp(dav * 1.35 - (1.0 - smoothstep(0.35, 0.6, st)) * 0.75, 0.0, 1.0) * 0.72);
+  }
   float n = fbm(P * 1.4 + 11.0), w = max(0.012, fwidth(n));
   float linea = (1.0 - smoothstep(0.0, w, abs(n - 0.5))) * 0.012 / w;   // da lontano sbiadisce invece di sfarfallare
   float dove = clamp((fbm(P * 0.3 + 5.0) - 0.6) / 0.08, 0.0, 1.0) * 0.6;
@@ -163,7 +168,7 @@ function conAO(mat) {
   if (mat.userData.conAO) return;
   mat.userData.conAO = true;
   const intonaco = (mat.name || '').startsWith('intonaco');
-  const pietra = /^pietra_(muro|blocchi)/.test(mat.name || '');   // muri di pietra delle case: solo lo sporco alla base
+  const pietra = /^pietra_(muro|blocchi|chiesa|campanile)/.test(mat.name || '');   // muri di pietra (case, chiesa, campanile): solo lo sporco alla base
   const vento = VENTO_MAT.test(mat.name || '') || mat.name === 'tinta_unita';
   mat.userData.vento = vento;
   const getto = (mat.name || '').startsWith('acqua_getto'), fossato = (mat.name || '').startsWith('acqua_fossato');
@@ -230,12 +235,12 @@ function conAO(mat) {
     }
     if (intonaco || pietra) {
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        .replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;\nvarying float vDavanzale;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDavanzale = ao.b < 0.03 ? ao.g : 0.0;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\n' + INTONACO_GLSL)
+        .replace('#include <common>', '#include <common>\nvarying float vDavanzale;\n' + INTONACO_GLSL)
         .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb = ' + (intonaco
-          ? 'intonacoVissuto(diffuseColor.rgb, vPosMondo);' : 'sporcoBase(diffuseColor.rgb, vPosMondo, vec3(0.12, 0.105, 0.08), 0.5);'));
+          ? 'intonacoVissuto(diffuseColor.rgb, vPosMondo, vDavanzale);' : 'sporcoBase(diffuseColor.rgb, vPosMondo, vec3(0.12, 0.105, 0.08), 0.5);'));
     }
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vAO;\nuniform float uForzaAO;\nuniform float uAODiretta;\nuniform float uMostraAO;\nuniform float uLuceMinima;')
@@ -289,7 +294,7 @@ function vetri(m) {
 
 // legni molto scuri (albedo media 0.04-0.06 contro 0.3 della pietra): senza la luce rimbalzata di Cycles in ombra
 // diventano neri. Il colore del materiale moltiplica la texture: li porto verso 0.09-0.1, come legno vecchio
-const SCHIARISCI = { tavole_web: 2.4, legno_travi_web: 1.9, assi_web: 1.7, vimini_web: 1.4, imposte_blu_web: 1.6,
+const SCHIARISCI = { tavole_web: 2.4, assi_web: 1.7, vimini_web: 1.4, imposte_blu_web: 1.6,
   imposte_rosse_web: 1.6, imposte_verdi_web: 1.6 };
 function schiarisci(m) {
   const k = SCHIARISCI[m.name]; if (k) m.color.multiplyScalar(k);

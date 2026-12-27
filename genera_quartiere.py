@@ -234,7 +234,7 @@ CORDOLI_BLOCCHI = ((0.424, 0.679, 0.617, 0.793), (0.757, 0.993, 0.617, 0.793), (
                               # blocchi interi di large_sandstone_blocks (u0, u1, v0, v1 nella texture): niente fughe
                               # dipinte a meta' di un concio
 SEPARATORI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'legno_travi',
-              'mattoni', 'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_cornici', 'legno_grezzo', 'assi')
+              'mattoni', 'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_campanile', 'pietra_cornici', 'legno_grezzo', 'assi')
                               # materiali di muri, facciate e steccati: un confine sotto di loro non vuole cordolo
 SEPARATORI_QUOTE = (0.3, 0.5) # quote (m) a cui si tagliano (le assi degli steccati degli orti stanno a 0,45)
 
@@ -347,7 +347,8 @@ def variazione(nt, col, var, isola, x=-650, y=300):
     return hs.outputs['Color']
 
 def pbr(nome, tex_id, tile=2.0, tinta=(1, 1, 1), var=0.08, sporco=0.35, rugo=0.0,
-        metallo=0.0, normale=1.0, colore=(0.5, 0.5, 0.5), isola=False, rilievo=0.0):
+        metallo=0.0, normale=1.0, colore=(0.5, 0.5, 0.5), isola=False, rilievo=0.0, tex_nor=None):
+    # tex_nor = texture da cui prendere la normale, se non e' quella del colore
     m, nt, b, out = nuovo_mat(nome)
     L = nt.links
     tc = _n(nt, 'ShaderNodeTexCoord', -1700, 0)
@@ -398,7 +399,7 @@ def pbr(nome, tex_id, tile=2.0, tinta=(1, 1, 1), var=0.08, sporco=0.35, rugo=0.0
     else:
         b.inputs['Roughness'].default_value = min(1.0, 0.75 + rugo)
     b.inputs['Metallic'].default_value = metallo
-    fn = _tex(tex_id, 'nor_gl')
+    fn = _tex(tex_nor or tex_id, 'nor_gl')
     nrm = None
     if fn:
         ni = _img(nt, fn, -1200, -300, False); L.new(mp.outputs[0], ni.inputs['Vector'])
@@ -556,8 +557,8 @@ def macchie(m, scala, ca, cb):
     L.new(_out(mx, 'Result', 'RGBA'), b.inputs['Base Color'])
 
 def intonaco_vecchio(m):
-    """Intonaco vissuto, in coordinate di mondo (il web fa lo stesso in citta.js): tono a grandi macchie,
-    sporco e umidita' alla base con il bordo irregolare, qualche crepa sottile."""
+    """Intonaco vissuto, in coordinate di mondo (il web fa lo stesso in citta.js): tono appena variato a grandi macchie,
+    sporco e umidita' alla base con il bordo irregolare, colature sotto i davanzali, qualche crepa sottile."""
     nt, b, col = _base(m); L = nt.links
     pos = _n(nt, 'ShaderNodeNewGeometry', -1300, 2600).outputs['Position']
     def rumore(scala, det, x, y):
@@ -573,8 +574,8 @@ def intonaco_vecchio(m):
         return mt.outputs[0]
     # tono: luminosita' e una punta di caldo/freddo a macchie di qualche metro
     hs = _n(nt, 'ShaderNodeHueSaturation', 300, 2600)
-    L.new(_intervallo(nt, rumore(0.22, 3, -700, 2600), 0.35, 0.65, 0.82, 1.12, 0, 2600), hs.inputs['Value'])
-    L.new(_intervallo(nt, rumore(0.11, 2, -700, 2800), 0.35, 0.65, 0.485, 0.515, 0, 2800), hs.inputs['Hue'])
+    L.new(_intervallo(nt, rumore(0.22, 3, -700, 2600), 0.35, 0.65, 0.92, 1.06, 0, 2600), hs.inputs['Value'])
+    L.new(_intervallo(nt, rumore(0.11, 2, -700, 2800), 0.35, 0.65, 0.495, 0.505, 0, 2800), hs.inputs['Hue'])
     L.new(col, hs.inputs['Color']); col = hs.outputs['Color']
     # sporco alla base: fino a 0,8-1,5 m, piu' scuro in basso
     sx = _n(nt, 'ShaderNodeSeparateXYZ', -700, 3000); L.new(pos, sx.inputs[0])
@@ -582,6 +583,22 @@ def intonaco_vecchio(m):
     sp = _intervallo(nt, calcolo('DIVIDE', sx.outputs['Z'], lim, -100, 3000), 0.25, 1.0, 0.6, 0.0, 100, 3000)
     mx = _mix(nt, 500, 2600, 'MIX'); L.new(sp, _in(mx, 'Factor', 'VALUE'))
     L.new(col, _in(mx, 'A', 'RGBA')); _in(mx, 'B', 'RGBA').default_value = (0.16, 0.135, 0.1, 1)
+    col = _out(mx, 'Result', 'RGBA')
+    # colature sotto i davanzali: occlusione guardando in su lungo il muro (muro libero ~0,5 o piu', sotto una sporgenza
+    # molto meno), spezzata in strisce verticali
+    ao = _n(nt, 'ShaderNodeAmbientOcclusion', -700, 4300); ao.samples = 6
+    _in(ao, 'Distance').default_value = 0.7
+    va = _n(nt, 'ShaderNodeVectorMath', -900, 4300); va.operation = 'ADD'; va.inputs[1].default_value = (0.0, 0.0, 2.0)
+    L.new(_n(nt, 'ShaderNodeNewGeometry', -1300, 4300).outputs['Normal'], va.inputs[0])
+    vn = _n(nt, 'ShaderNodeVectorMath', -800, 4300); vn.operation = 'NORMALIZE'; L.new(va.outputs[0], vn.inputs[0])
+    L.new(vn.outputs[0], ao.inputs['Normal'])
+    mp = _n(nt, 'ShaderNodeMapping', -900, 4500); mp.inputs['Scale'].default_value = (7.0, 7.0, 0.5)
+    L.new(pos, mp.inputs['Vector']); st = _n(nt, 'ShaderNodeTexNoise', -700, 4500)
+    _in(st, 'Scale').default_value = 1.0; _in(st, 'Detail').default_value = 3; L.new(mp.outputs[0], st.inputs['Vector'])
+    cola = calcolo('MULTIPLY', _intervallo(nt, _out(ao, 'AO'), 0.5, 0.2, 0.0, 0.85, -500, 4300),
+                   _intervallo(nt, st.outputs['Fac'], 0.35, 0.6, 0.25, 1.0, -500, 4500), -300, 4300)
+    mx = _mix(nt, 600, 2800, 'MIX'); L.new(cola, _in(mx, 'Factor', 'VALUE'))
+    L.new(col, _in(mx, 'A', 'RGBA')); _in(mx, 'B', 'RGBA').default_value = (0.2, 0.17, 0.125, 1)
     col = _out(mx, 'Result', 'RGBA')
     # crepe: linee di livello di un rumore, solo dove un secondo rumore lo permette
     linea = _intervallo(nt, calcolo('ABSOLUTE', calcolo('SUBTRACT', rumore(1.4, 2, -700, 3500), 0.5, -500, 3500),
@@ -692,14 +709,21 @@ def crea_materiali():
                                      # del rapporto fra il colore medio del selciato e quello dei blocchi usati (caldo, chiaro)
     m = pbr('mattoni', 'castle_brick_07', tile=1.8, tinta=(0.92, 0.8, 0.7), sporco=0.5)   # bruni, sporchi
     desatura(m, 0.5); invecchia(m, fasce=False)
-    invecchia(pbr('pietra_chiesa', 'large_sandstone_blocks', tile=4.0, tinta=(1.45, 1.35, 1.12), var=0.0,
-                  sporco=0.0, rilievo=0.4, normale=1.2), fasce=False)
-    intonaco_vecchio(pbr('intonaco_bianco', 'white_plaster_rough_01', tile=2.0, tinta=(0.95, 0.9, 0.8)))
-    # giallo e rosa: intonaco liscio tinto (yellow_plaster_02 ha due travi dipinte ogni 2,5 m: ora sono vere)
-    intonaco_vecchio(pbr('intonaco_giallo', 'white_plaster_rough_01', tile=2.0, tinta=(0.95, 0.74, 0.45)))
-    intonaco_vecchio(pbr('intonaco_rosa', 'white_plaster_rough_01', tile=2.0, tinta=(0.95, 0.66, 0.54)))
-    pbr('legno_travi', 'medieval_wood', tile=1.2, tinta=(0.42, 0.33, 0.27), var=0.12)
-    pbr('legno_grezzo', 'rough_wood', tile=1.0, var=0.12)
+    # chiesa: conci squadrati di arenaria chiara, corsi di ~43 cm (large_sandstone_blocks aveva una modanatura e bande
+    # nere dentro l'immagine, ripetute ogni 4 m); campanile: conci piu' grandi (56 cm) e piu' grigi
+    invecchia(pbr('pietra_chiesa', 'sandstone_blocks_05', tile=3.0, tinta=(0.875, 0.84, 0.77), var=0.0,
+                  sporco=0.0, rilievo=0.4), fasce=False)
+    invecchia(pbr('pietra_campanile', 'medieval_blocks_03', tile=2.8, tinta=(1.06, 1.03, 1.0), var=0.0,
+                  sporco=0.0, rilievo=0.4), fasce=False)
+    # intonaci: calce, ocra gialla e terra rosa (terre naturali spente nella calce). Colore da una texture neutra e
+    # pulita (white_plaster_rough_01 era verde di muffa e i tre colori si somigliavano), superficie tirata a mano da
+    # grey_plaster_03 (solo la normale); lo sporco lo mette intonaco_vecchio, solo dove cola l'acqua
+    for nome, t in (('intonaco_bianco', (1.08, 1.025, 0.89)), ('intonaco_giallo', (1.01, 0.73, 0.33)),
+                    ('intonaco_rosa', (0.99, 0.55, 0.43))):
+        intonaco_vecchio(pbr(nome, 'plastered_wall', tex_nor='grey_plaster_03', tile=2.0, tinta=t, sporco=0.0))
+    # travi, pali e telai: legno segato vero, venatura lungo il pezzo (_uv_legno), tono diverso per pezzo
+    pbr('legno_travi', 'rough_wood', tile=1.0, tinta=(0.72, 0.57, 0.46), var=0.2, isola=True)
+    pbr('legno_grezzo', 'rough_wood', tile=1.0, var=0.14, isola=True)
     # insegna della locanda: stesso legno delle travi ma piallato e schiarito dal sole, pirografia scura e opaca;
     # ferro battuto dell'insegna (braccio, catene, bandelle): grigio scuro con la ruggine appena accennata (la texture
     # rusty_metal desaturata; il 'ferro' del borgo, piu' rugginoso, non cambia). Materiali propri: nel web oscilla
@@ -916,6 +940,59 @@ def unisci(objs, nome):
 
 TETTI = {'coppi', 'ardesia', 'paglia', 'coppi_vecchi'}
 
+# legni con la venatura lungo il pezzo (_uv_legno): fascia della texture da usare (in larghezza, m) e larghezza massima
+# del pezzo. rough_wood: la parte senza teste di chiodo ne' tacche, i pezzi piu' stretti ci stanno per intero;
+# assi (weathered_planks): dentro una sola tavola, solo per i correnti sottili (traverse degli steccati)
+LEGNI = {'legno_travi': (0.46, 0.98, 99.0), 'legno_grezzo': (0.46, 0.98, 99.0), 'assi': (0.6, 0.745, 0.13)}
+LEGNO_LUNGO = 1.5             # un pezzo e' una trave se e' lungo almeno tanto rispetto alla sua larghezza
+
+def _caso_da_posizione(c, k=0):
+    """Numero 0-1 che dipende solo dalla posizione (niente RNG: la sequenza casuale del borgo non cambia)."""
+    return math.sin(round(c.x, 2) * 12.9898 + round(c.y, 2) * 78.233 + round(c.z, 2) * 37.719 + k * 4.1414) * 43758.5453 % 1.0
+
+def _uv_legno(bm, uv, nomi):
+    """Venatura nel senso della lunghezza: ogni pezzo di legno (isola di facce collegate) ha le UV in metri con la v lungo
+    il suo lato piu' lungo e la u di traverso, dentro la fascia di LEGNI; il punto di partenza dipende dalla posizione del
+    pezzo. I pezzi tozzi (botti, ruote, ceppi) tengono la proiezione a scatola, spostata."""
+    di_legno = [LEGNI.get(n) for n in nomi]
+    visti = set()
+    for f0 in bm.faces:
+        fascia = di_legno[f0.material_index] if f0.material_index < len(di_legno) else None
+        if fascia is None or f0 in visti:
+            continue
+        pezzo = [f0]; visti.add(f0); k = 0
+        while k < len(pezzo):
+            for v in pezzo[k].verts:
+                for g in v.link_faces:
+                    if g not in visti and g.material_index == f0.material_index:
+                        visti.add(g); pezzo.append(g)
+            k += 1
+        vs = list({v for f in pezzo for v in f.verts})
+        c = sum((v.co for v in vs), Vector()) / len(vs)
+        lato = max({e for f in pezzo for e in f.edges}, key=lambda e: round(e.calc_length(), 4))
+        asse = (lato.verts[1].co - lato.verts[0].co).normalized()
+        t = [(v.co - c).dot(asse) for v in vs]; lungo = max(t) - min(t)
+        largo = 2 * max(((v.co - c) - asse * q).length for v, q in zip(vs, t))
+        dv = _caso_da_posizione(c)
+        if largo > fascia[2]:
+            continue
+        if lungo < LEGNO_LUNGO * largo:
+            for f in pezzo:
+                for l in f.loops:
+                    l[uv].uv = (l[uv].uv.x + _caso_da_posizione(c, 1), l[uv].uv.y + dv)
+            continue
+        for q, f in enumerate(pezzo):
+            tr = f.normal.cross(asse)
+            if tr.length < 0.5:   # testata: il piano della faccia
+                tr = asse.orthogonal().normalized(); lu = asse.cross(tr)
+            else:
+                tr.normalize(); lu = asse
+            u = [(l.vert.co - c).dot(tr) for l in f.loops]
+            libero = max(0.0, fascia[1] - fascia[0] - (max(u) - min(u)))
+            u0 = fascia[0] + libero * _caso_da_posizione(c, 2 + q) - min(u)
+            for l, x in zip(f.loops, u):
+                l[uv].uv = (x + u0, (l.vert.co - c).dot(lu) + dv)
+
 def uv_finale(ob):
     """UV in metri: proiezione a scatola, e lungo la falda per i tetti."""
     me = ob.data
@@ -939,6 +1016,8 @@ def uv_finale(ob):
                 if ax == 0: l[uv].uv = (co.y, co.z)
                 elif ax == 1: l[uv].uv = (co.x, co.z)
                 else: l[uv].uv = (co.x, co.y)
+    if LEGNI.keys() & set(nomi):
+        _uv_legno(bm, uv, nomi)
     bm.to_mesh(me); bm.free()
 
 def smussa(ob, w=0.015):
@@ -1079,7 +1158,7 @@ MB = ['pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'in
       'juta', 'legno_grezzo', 'pietra_mura', 'coppi_vecchi', 'festone_rosso', 'festone_crema', 'festone_blu',
       'cavolo', 'zucca', 'terra', 'prato', 'tavole', 'pietra_chiesa', 'vimini', 'pane', 'acqua', 'terracotta',
       'brace', 'cuoio', 'calce', 'conciante', 'tintura_rossa', 'tintura_ocra', 'fieno',
-      'stemma_azzurro', 'stemma_rosso', 'stemma_oro', 'stemma_verde', 'stemma_argento', 'stemma_nero']
+      'stemma_azzurro', 'stemma_rosso', 'stemma_oro', 'stemma_verde', 'stemma_argento', 'stemma_nero', 'pietra_campanile']
 I = {n: i for i, n in enumerate(MB)}
 H0, HF = 3.3, 2.8
 FACCIATE = []   # (matrice, larghezza, stile, bottega) per piazzare oggetti davanti alle case
@@ -3987,7 +4066,8 @@ def percorsi(inn, correggi=True, cartella=None):
 # materiali che chiudono la vista davanti a una finestra: muri, tetti, infissi e imposte di altre case
 CHIUDONO = {'pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'legno_travi',
             'coppi', 'ardesia', 'paglia', 'vetro', 'assi', 'pietra_cornici', 'imposte_verdi', 'imposte_rosse',
-            'imposte_blu', 'mattoni', 'interno_buio', 'pietra_mura', 'coppi_vecchi', 'tavole', 'pietra_chiesa'}
+            'imposte_blu', 'mattoni', 'interno_buio', 'pietra_mura', 'coppi_vecchi', 'tavole', 'pietra_chiesa',
+            'pietra_campanile'}
 
 MANCA = object()   # segnaposto: oggetto non ancora letto nella memoria del controllo delle aperture
 
@@ -4397,9 +4477,9 @@ def palazzo(M, coll):
     occupa(rett_mondo(M, 0, 0, W, D))
     return ob
 
-def torre(M, coll, pietra='pietra_chiesa'):
+def torre(M, coll, pietra='pietra_campanile'):
     S, H, hb = 6.0, 24.0, 5.2
-    pb = pc = I[pietra]   # campanile: stessa pietra della chiesa
+    pb = I[pietra]; pc = I['pietra_chiesa']   # campanile: pietra sua, cornici e orologio nell'arenaria della chiesa
     det = nuovo_bm(); parti = []
     tg = []
     for z in (6.0, 11.5, 17.0):

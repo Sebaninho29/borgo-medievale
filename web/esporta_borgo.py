@@ -40,6 +40,7 @@ SUOLO = {'selciato', 'terra', 'terra_erbosa', 'pietra_cordoli'}   # 2k: strade, 
 CONTRASTO_TERRA = 0.6       # la terra battuta, schiarita, diventava troppo contrastata
 TETTI_WEB = {'coppi_web', 'ardesia_web', 'paglia_web', 'coppi_vecchi_web'}
 A_RIGHE = ('telo_', 'tenda', 'stendardo', 'festone')   # tessuti a righe: le UV hanno un verso, non riproiettarle
+LEGNI_WEB = {'legno_travi_web', 'legno_grezzo_web'}   # venatura lungo il pezzo (_uv_legno del generatore): idem
 AREA_PENDIO = 0.5           # m2: sotto questa area le facce inclinate tengono le UV del generatore
 CORSI_PAGLIA = 4            # corsi di paglia per ripetizione della texture (2,5 m): da lontano la falda si legge
 SEGMENTI_TRONCO = 32        # tronchi del falegname ricostruiti lisci, con UV cilindriche
@@ -69,8 +70,9 @@ CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.08, 'juta': 0.12, 'terracotta': 0.
                    'cuoio': 0.12, 'cavolo': 0.12, 'zucca': 0.12, 'pane': 0.12}
 # tono variabile per pezzo (come 'Random Per Island' di variazione() in Blender): valore 1 +- var e tinta +- var * 0,2
 # di giro, scritti nei canali liberi dell'AO dei vertici (G = tinta + 0,5; A = valore / 2) dove non c'e' una tela (B = 0)
-TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne')
-TONO_SENZA_TINTA = ('cuoio',)   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
+TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne',
+              'legno_travi', 'legno_grezzo')
+TONO_SENZA_TINTA = ('cuoio', 'legno_')   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
 # fibre cotte: fattori sulla scala del rumore lungo u (orizzontale) e v; il fieno era 6 volte piu' fitto in altezza
 # (macchie corte e tonde): fibre lunghe e sottili lungo la balla
 FIBRE_COTTE = {'fieno': (0.2, 1.5)}
@@ -79,6 +81,9 @@ NORMALE_FESTONI = 'juta'
 # il selciato delle strade ha sul web uno spostamento di profondita' forte (citta.js) per vincere sul suolo:
 # gli altri oggetti con lo stesso materiale (lastricato dei passaggi e dei cortili) usano una copia senza
 LASTRICATO_SPOSTATO = ('Selciato',)
+# colature sotto i davanzali degli intonaci (canale G dell'AO dove non c'e' una tela; citta.js, intonacoVissuto): quanto
+# scendono (m), quanto sbordano ai lati della finestra, sfumatura laterale, distanza massima fra vetro e filo del muro
+COLATURE = dict(alto=0.95, sbordo=0.1, sfuma=0.16, muro=0.4)
 # vento: tipo di tela nel canale B dell'AO (codice / 8); G = liberta', A = dondolio dei festoni (citta.js, VENTO_GLSL)
 TELE = {'stendardo': 1, 'banderuola': 2, 'telo': 3, 'tenda': 4, 'festone': 5, 'insegna': 6}
 # oggetti rigidi che dondolano a pendolo attorno all'asse Y locale passante per l'origine (tipo 'insegna')
@@ -1000,7 +1005,7 @@ def uv_pendii(ob):
         nz = f.normal.z
         nm = nomi[f.material_index]
         # solo le facce grandi: su cupole, tronchi e teli a righe la proiezione faccia per faccia spezzava la texture
-        if 0.15 < abs(nz) < 0.95 and nm not in TETTI_WEB and not nm.startswith(A_RIGHE) and f.calc_area() > AREA_PENDIO:
+        if 0.15 < abs(nz) < 0.95 and nm not in TETTI_WEB and nm not in LEGNI_WEB and not nm.startswith(A_RIGHE) and f.calc_area() > AREA_PENDIO:
             t = Vector((-f.normal.y, f.normal.x, 0.0)).normalized(); b = f.normal.cross(t)
             for l in f.loops:
                 l[uv].uv = (l.vert.co.dot(t), l.vert.co.dot(b))
@@ -1070,6 +1075,74 @@ def suddividi(ob, lato):
         bmesh.ops.subdivide_edges(bm, edges=lunghi, cuts=1, use_grid_fill=True)
     bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
     bm.to_mesh(me); bm.free()
+
+def _taglia(facce, co, no):
+    """Taglia le facce convesse lungo un piano (come bisect_plane, che pero' a ogni chiamata ripassa tutta la mesh).
+    Restituisce le facce nuove."""
+    nuove = []; d = lambda v: (v.co - co).dot(no)
+    for f in facce:
+        for e in list(f.edges):
+            a, b = e.verts; da, db = d(a), d(b)
+            if min(da, db) < -1e-4 and max(da, db) > 1e-4:
+                bmesh.utils.edge_split(e, a, da / (da - db))
+        sopra = [v for v in f.verts if abs(d(v)) <= 1e-4]
+        if len(sopra) == 2 and min(map(d, f.verts)) < -1e-4 and max(map(d, f.verts)) > 1e-4 \
+                and not any(set(e.verts) == set(sopra) for e in f.edges):
+            g, _ = bmesh.utils.face_split(f, sopra[0], sopra[1])
+            nuove.append(g)
+    return nuove
+
+def colature_davanzali(ob):
+    """Attributo 'davanzale' (per angolo di faccia) sugli intonaci: 1 subito sotto una finestra, 0 a COLATURE['alto'] m
+    piu' in basso e ai lati. Il muro e' fatto di facce grandi: qui, nella copia esportata, si taglia lungo i bordi della
+    colatura (la forma del muro non cambia). Le finestre sono i vetri verticali, il muro e' l'intonaco parallelo."""
+    t0 = time.time(); me = ob.data; bm = bmesh.new(); bm.from_mesh(me); bm.normal_update()
+    nomi = [s.material.name if s.material else '' for s in ob.material_slots]
+    lay = bm.loops.layers.float.new('davanzale')
+    muri = {}   # piano del muro (verso, distanza a passi di 5 cm) -> facce
+    chiave = lambda n, d: (round(n.x, 1) + 0.0, round(n.y, 1) + 0.0, round(d / 0.05))
+    vetri = [f for f in bm.faces if nomi[f.material_index].startswith('vetro') and abs(f.normal.z) < 0.1]
+    for f in bm.faces:
+        if nomi[f.material_index].startswith('intonaco') and abs(f.normal.z) < 0.1:
+            muri.setdefault(chiave(f.normal, f.normal.dot(f.verts[0].co)), set()).add(f)
+    n_f = 0
+    for isola in _isole_di(vetri):
+        f0 = max(isola, key=lambda f: f.calc_area()); vs = [v.co.copy() for f in isola for v in f.verts]
+        z1 = min(v.z for v in vs); alto = max(v.z for v in vs) - z1
+        if alto < 0.4 or z1 < 0.6:
+            continue
+        toccata = False
+        for n in (f0.normal.copy(), -f0.normal):   # il vetro ha due facce: il muro puo' stare da una parte o dall'altra
+            lu = Vector((-n.y, n.x, 0.0)).normalized(); us = [v.dot(lu) for v in vs]
+            u0, u1 = min(us) - COLATURE['sbordo'], max(us) + COLATURE['sbordo']; z0 = z1 - COLATURE['alto']; sf = COLATURE['sfuma']
+            if not 0.4 < u1 - u0 < 3.0:
+                continue
+            dv = n.dot(f0.calc_center_median())
+            for k in range(round((dv - 0.03) / 0.05), round((dv + COLATURE['muro']) / 0.05) + 1):
+                gruppi = {q for ax in (-0.1, 0.0, 0.1) for ay in (-0.1, 0.0, 0.1)
+                          for q in [(round(round(n.x, 1) + ax, 1) + 0.0, round(round(n.y, 1) + ay, 1) + 0.0, k)] if q in muri}
+                for q in gruppi:
+                    def dentro(f):
+                        if f.normal.dot(n) < 0.99:
+                            return False
+                        a = [v.co.dot(lu) for v in f.verts]; b = [v.co.z for v in f.verts]
+                        return min(a) < u1 - 1e-4 and max(a) > u0 + 1e-4 and min(b) < z1 - 1e-4 and max(b) > z0 + 1e-4
+                    for co, no in ((lu * u0, lu), (lu * u1, lu), (lu * (u0 + sf), lu), (lu * (u1 - sf), lu),
+                                   (Vector((0, 0, z0)), Vector((0, 0, 1))), (Vector((0, 0, z1)), Vector((0, 0, 1)))):
+                        sel = [f for f in muri[q] if dentro(f)]
+                        if not sel:
+                            break
+                        muri[q].update(_taglia(sel, co, no))
+                    for f in [f for f in muri[q] if dentro(f)]:
+                        toccata = True
+                        for l in f.loops:
+                            u, z = l.vert.co.dot(lu), l.vert.co.z
+                            lato = min(1.0, max(0.0, min(u - u0, u1 - u) / sf))
+                            l[lay] = max(l[lay], lato * min(1.0, max(0.0, (z - z0) / (z1 - z0))))
+        n_f += toccata
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+    prima = len(me.polygons); bm.to_mesh(me); bm.free()
+    print("  colature:", ob.name, n_f, "finestre su intonaco, facce", prima, "->", len(me.polygons), round(time.time() - t0, 1), "s")
 
 def _var_materiale(nome):
     """Ampiezza della variazione per isola di variazione() nel materiale di Blender (0 se non c'e')."""
@@ -1197,6 +1270,7 @@ def main():
                (not 'prato' in nomi[f.material_index] and zona_di(*(tutto.matrix_world @ f.calc_center_median()).xy) != z)]
         bmesh.ops.delete(bm, geom=via, context='FACES'); bm.to_mesh(me); bm.free()
         suddividi(ob, LATO_MAX_AO)
+        colature_davanzali(ob)
         uv_pendii(ob)
         zone[z] = ob
     bpy.data.objects.remove(tutto)
@@ -1314,6 +1388,10 @@ def main():
             val = np.empty(len(me.vertices), np.float32); a.data.foreach_get('value', val)
             dati[k::4] = val[vi] * scala
         tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi)
+        a = me.attributes.get('davanzale')   # colature sugli intonaci: canale G (B resta 0: niente tela)
+        if a is not None:
+            val = np.empty(len(me.loops), np.float32); a.data.foreach_get('value', val)
+            dati[1::4] = np.where(val > 0, val, dati[1::4])
         col.data.foreach_set('color', dati)
         print("  AO", z, "angoli corretti:", corretti)
     # esportazione: una .gltf per zona, divisa in riquadri, texture esterne condivise

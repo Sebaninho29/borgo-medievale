@@ -7,3 +7,13 @@ obbligo di attribuzione, qui per correttezza). Le persone hanno i loro crediti i
 
 - `kloofendal_48d_partly_cloudy_puresky` (Poly Haven, CC0): 1k su telefono e preset basso, 2k negli altri. Il file 2k ha la
   parte sotto l'orizzonte, sempre coperta dal terreno, ridotta a blocchi di colore medio (`strumenti/alleggerisci_cielo.py`).
+
+## Texture (Poly Haven, CC0)
+
+- Travi, pali, telai e legno grezzo: `rough_wood`. Insegna della locanda: `medieval_wood`.
+- Chiesa: `sandstone_blocks_05`. Campanile: `medieval_blocks_03`. Cordoli: `large_sandstone_blocks`.
+- Intonaci: colore da `plastered_wall`, superficie da `grey_plaster_03`. Cornici e stemmi: `white_plaster_rough_01`.
+- Muri: `stone_wall`, `medieval_blocks_02`, `castle_brick_07`. Tetti: `clay_roof_tiles_02`, `roof_slates_02`,
+  `thatch_roof_angled` (anche vimini).
+- Suoli: `cobblestone_floor_04`, `stony_dirt_path`, `sparse_grass`. Assi e imposte: `weathered_planks`.
+  Ferro: `rusty_metal`. Tessuti: `fabric_pattern_05`.
