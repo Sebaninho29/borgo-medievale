@@ -355,7 +355,7 @@ const MATERIALI_COLLISIONE = [];
 const _raggioSotto = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
 // materiale -> superficie (il primo che combacia); quelli non elencati non fanno passi (null)
 export const SUPERFICI = [
-  [/^(selciato|lastricato|pietra_|mattoni|intonaco_|coppi|ardesia|terracotta|ferro|bocca_forno)/, 'pietra'],
+  [/^(selciato|lastricato|pietra_|mattoni|intonaco_|coppi|ardesia|terracotta|ferro|bocca_forno|argilla_)/, 'pietra'],
   [/^(assi|tavole|legno_|imposte_|insegna_legno|vimini)/, 'legno'],
   [/^(terra_web|terra_fossato|fango)/, 'terra'],
   [/^terra_erbosa/, 'terra_erbosa'],   // passi misti terra ed erba (suoni.js, PASSI.misti)

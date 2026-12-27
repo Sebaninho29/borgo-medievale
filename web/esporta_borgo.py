@@ -40,7 +40,8 @@ SUOLO = {'selciato', 'terra', 'terra_erbosa', 'pietra_cordoli'}   # 2k: strade, 
 CONTRASTO_TERRA = 0.6       # la terra battuta, schiarita, diventava troppo contrastata
 TETTI_WEB = {'coppi_web', 'ardesia_web', 'paglia_web', 'coppi_vecchi_web'}
 A_RIGHE = ('telo_', 'tenda', 'stendardo', 'festone')   # tessuti a righe: le UV hanno un verso, non riproiettarle
-LEGNI_WEB = {'legno_travi_web', 'legno_grezzo_web'}   # venatura lungo il pezzo (_uv_legno del generatore): idem
+LEGNI_WEB = {'legno_travi_web', 'legno_grezzo_web', 'argilla_forno_web', 'legno_corteccia_web',
+             'legno_anelli_web'}   # venatura lungo il pezzo (_uv_legno del generatore): idem
 AREA_PENDIO = 0.5           # m2: sotto questa area le facce inclinate tengono le UV del generatore
 CORSI_PAGLIA = 4            # corsi di paglia per ripetizione della texture (2,5 m): da lontano la falda si legge
 SEGMENTI_TRONCO = 32        # tronchi del falegname ricostruiti lisci, con UV cilindriche
@@ -71,8 +72,8 @@ CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.08, 'juta': 0.12, 'terracotta': 0.
 # tono variabile per pezzo (come 'Random Per Island' di variazione() in Blender): valore 1 +- var e tinta +- var * 0,2
 # di giro, scritti nei canali liberi dell'AO dei vertici (G = tinta + 0,5; A = valore / 2) dove non c'e' una tela (B = 0)
 TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne',
-              'legno_travi', 'legno_grezzo')
-TONO_SENZA_TINTA = ('cuoio', 'legno_')   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
+              'legno_travi', 'legno_grezzo', 'pietra_cornici', 'legno_corteccia', 'legno_anelli')
+TONO_SENZA_TINTA = ('cuoio', 'legno_', 'pietra_cornici')   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
 # fibre cotte: fattori sulla scala del rumore lungo u (orizzontale) e v; il fieno era 6 volte piu' fitto in altezza
 # (macchie corte e tonde): fibre lunghe e sottili lungo la balla
 FIBRE_COTTE = {'fieno': (0.2, 1.5)}
@@ -648,7 +649,7 @@ def impostori():
 #  CASE INTERNE SEMPLIFICATE
 # ----------------------------------------------------------------------
 TOGLI_SEMPRE = ('vetro', 'imposte_verdi', 'imposte_rosse', 'imposte_blu', 'interno_buio')
-TOGLI_SE_PICCOLI = ('pietra_cornici', 'legno_travi', 'legno_grezzo')
+TOGLI_SE_PICCOLI = ('pietra_cornici', 'legno_travi', 'legno_grezzo', 'legno_corteccia', 'legno_anelli')
 
 def semplifica_interno(ob):
     """Via finestre finte e minuterie, finestre dipinte sui muri (UV in celle di facciata)."""
@@ -757,29 +758,13 @@ def cilindro_liscio(bm, a, b, r0, r1, seg, mi):
     bmesh.ops.recalc_face_normals(bm, faces=nuove)
 
 def correggi_forno(ob):
-    """Cupola con UV sferiche; bocca con un bagliore caldo invece del nero."""
+    """Cupola liscia; bocca con un bagliore caldo invece del nero."""
     bm = _in_mondo(ob)
     nomi = [s.material.name if s.material else '' for s in ob.material_slots]
     mat = lambda f: nomi[f.material_index]
     bocca = [f for f in bm.faces if mat(f) == 'interno_buio']
-    # cupola: UV sferiche (giro all'equatore x arco dal basamento)
-    cupola = [f for f in bm.faces if mat(f) == 'intonaco_bianco']
-    vs = {v for f in cupola for v in f.verts}
-    cc = Vector((sum(v.co.x for v in vs) / len(vs), sum(v.co.y for v in vs) / len(vs), min(v.co.z for v in vs)))
-    cc.x = (min(v.co.x for v in vs) + max(v.co.x for v in vs)) / 2; cc.y = (min(v.co.y for v in vs) + max(v.co.y for v in vs)) / 2
-    R = (max(v.co.x for v in vs) - min(v.co.x for v in vs)) / 2
-    uv = bm.loops.layers.uv.verify()
-    for f in cupola:
-        az = []
-        for l in f.loops:
-            d = l.vert.co - cc
-            az.append(math.atan2(d.y, d.x))
-        if max(az) - min(az) > math.pi:
-            az = [a + 2 * math.pi if a < 0 else a for a in az]
-        for l, a in zip(f.loops, az):
-            d = l.vert.co - cc
-            el = math.atan2(d.z, math.hypot(d.x, d.y))
-            l[uv].uv = (a * R, el * R)
+    for f in bm.faces:   # cupola: le UV sferiche ci sono gia' (_uv_cupola del generatore)
+        if mat(f) == 'argilla_forno':
             f.smooth = True
     # bocca: bagliore del fuoco
     ib = _slot(ob, 'bocca_forno', lambda n: _mat_semplice(n, (0.05, 0.02, 0.01), 0.9, emissione=((1.0, 0.36, 0.09), 0.9)))

@@ -234,7 +234,8 @@ CORDOLI_BLOCCHI = ((0.424, 0.679, 0.617, 0.793), (0.757, 0.993, 0.617, 0.793), (
                               # blocchi interi di large_sandstone_blocks (u0, u1, v0, v1 nella texture): niente fughe
                               # dipinte a meta' di un concio
 SEPARATORI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'legno_travi',
-              'mattoni', 'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_campanile', 'pietra_cornici', 'legno_grezzo', 'assi')
+              'mattoni', 'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_campanile', 'pietra_cornici', 'legno_grezzo', 'assi',
+              'legno_corteccia', 'legno_anelli')
                               # materiali di muri, facciate e steccati: un confine sotto di loro non vuole cordolo
 SEPARATORI_QUOTE = (0.3, 0.5) # quote (m) a cui si tagliano (le assi degli steccati degli orti stanno a 0,45)
 
@@ -703,7 +704,9 @@ def crea_materiali():
     m = pbr('pietra_blocchi', 'medieval_blocks_02', tile=1.4, tinta=(1.0, 0.95, 0.85))
     desatura(m, 0.62); sporco_base(m)
     sporco_base(pbr('pietra_muro', 'stone_wall', tile=2.2))
-    pbr('pietra_cornici', 'white_plaster_rough_01', tile=3.0, tinta=(0.78, 0.74, 0.66), var=0.05, normale=0.7)
+    # cantonali, architravi, davanzali e cornici: pietra a grana fine grigio-beige, senza giunti dipinti; ogni concio ha
+    # un tono un po' diverso (white_plaster_rough_01 era verde oliva)
+    pbr('pietra_cornici', 'granular_concrete', tile=2.0, tinta=(1.69, 1.45, 1.23), var=0.09, normale=0.8, isola=True)
     pbr('pietra_cordoli', 'large_sandstone_blocks', tile=CORDOLI['tile'], tinta=(2.1, 1.85, 1.45), var=0.06,
         sporco=0.15, isola=True)   # cordoli: arenaria da taglio, ogni concio un po' diverso; tinta = ~88%
                                      # del rapporto fra il colore medio del selciato e quello dei blocchi usati (caldo, chiaro)
@@ -721,13 +724,19 @@ def crea_materiali():
     for nome, t in (('intonaco_bianco', (1.08, 1.025, 0.89)), ('intonaco_giallo', (1.01, 0.73, 0.33)),
                     ('intonaco_rosa', (0.99, 0.55, 0.43))):
         intonaco_vecchio(pbr(nome, 'plastered_wall', tex_nor='grey_plaster_03', tile=2.0, tinta=t, sporco=0.0))
+    # cupola del forno: argilla cruda con la fuliggine attorno alla bocca (immagine della cupola srotolata, creata da
+    # strumenti/crea_texture_legna_forno.py; UV in _uv_cupola)
+    pbr('argilla_forno', 'forno_argilla', tile=1.0, tinta=(1.5, 1.42, 1.38), var=0.0, sporco=0.0, rugo=0.15)
     # travi, pali e telai: legno segato vero, venatura lungo il pezzo (_uv_legno), tono diverso per pezzo
     pbr('legno_travi', 'rough_wood', tile=1.0, tinta=(0.72, 0.57, 0.46), var=0.2, isola=True)
     pbr('legno_grezzo', 'rough_wood', tile=1.0, var=0.14, isola=True)
-    # insegna della locanda: stesso legno delle travi ma piallato e schiarito dal sole, pirografia scura e opaca;
+    # legna da ardere (catasta): corteccia sui lati, anelli sulle teste (strumenti/crea_texture_legna_forno.py); _uv_legna
+    pbr('legno_corteccia', 'bark_willow_02', tile=1.1, tinta=(0.95, 0.82, 0.7), var=0.16, sporco=0.0, isola=True)
+    pbr('legno_anelli', 'legna_anelli', tile=1.0, var=0.12, sporco=0.0, isola=True)
+    # insegna della locanda: stesso legno delle travi (rough_wood), piu' chiaro perche' si legga la scritta; pirografia scura e opaca;
     # ferro battuto dell'insegna (braccio, catene, bandelle): grigio scuro con la ruggine appena accennata (la texture
     # rusty_metal desaturata; il 'ferro' del borgo, piu' rugginoso, non cambia). Materiali propri: nel web oscilla
-    pbr('insegna_legno', 'medieval_wood', tile=1.2, tinta=(0.95, 0.8, 0.62), var=0.04, sporco=0.0)
+    pbr('insegna_legno', 'rough_wood', tile=1.0, tinta=(1.15, 0.91, 0.73), var=0.04, sporco=0.0)
     m = pbr('insegna_ferro', 'rusty_metal', tile=1.0, tinta=(0.24, 0.24, 0.25), metallo=0.75, sporco=0.0, var=0.03)
     next(n for n in m.node_tree.nodes if n.type == 'HUE_SAT').inputs['Saturation'].default_value = INSEGNA_RUGGINE
     m = semplice('insegna_bruciato', (0.03, 0.018, 0.011), 1.0, False, 0.04)   # legno carbonizzato: opaco
@@ -993,6 +1002,55 @@ def _uv_legno(bm, uv, nomi):
             for l, x in zip(f.loops, u):
                 l[uv].uv = (x + u0, (l.vert.co - c).dot(lu) + dv)
 
+def _uv_legna(bm, uv, nomi):
+    """Tronchi della catasta: corteccia avvolta attorno (v lungo il tronco), e su ogni testa uno dei quattro disegni di
+    anelli, girato a caso. Tutto dalla posizione del pezzo."""
+    nome = lambda f: nomi[f.material_index] if f.material_index < len(nomi) else ''
+    visti = set()
+    for f0 in bm.faces:
+        nm = nome(f0)
+        if nm == 'legno_anelli':
+            c = f0.calc_center_median(); r = max((v.co - c).length for v in f0.verts)
+            q = int(_caso_da_posizione(c) * 4) % 4; g = _caso_da_posizione(c, 1) * 2 * math.pi
+            e1 = f0.normal.orthogonal().normalized(); e2 = f0.normal.cross(e1)
+            for l in f0.loops:   # il disegno e' tondo e sta dentro l'esagono: negli angoli c'e' la corteccia
+                d = l.vert.co - c; a = math.atan2(d.dot(e2), d.dot(e1)) + g; k = 0.245 * d.length / r
+                l[uv].uv = (0.25 + 0.5 * (q % 2) + k * math.cos(a), 0.25 + 0.5 * (q // 2) + k * math.sin(a))
+        elif nm == 'legno_corteccia' and f0 not in visti:
+            pezzo = [f0]; visti.add(f0); k = 0
+            while k < len(pezzo):
+                for e in pezzo[k].edges:
+                    for g in e.link_faces:
+                        if g not in visti and g.material_index == f0.material_index:
+                            visti.add(g); pezzo.append(g)
+                k += 1
+            vs = list({v for f in pezzo for v in f.verts}); c = sum((v.co for v in vs), Vector()) / len(vs)
+            lato = max({e for f in pezzo for e in f.edges}, key=lambda e: round(e.calc_length(), 4))
+            asse = (lato.verts[1].co - lato.verts[0].co).normalized()
+            e1 = asse.orthogonal().normalized(); e2 = asse.cross(e1)
+            raggio = sum(((v.co - c) - asse * (v.co - c).dot(asse)).length for v in vs) / len(vs)
+            du, dv = _caso_da_posizione(c), _caso_da_posizione(c, 1)
+            for f in pezzo:
+                m = f.calc_center_median() - c; a0 = math.atan2(m.dot(e2), m.dot(e1))
+                for l in f.loops:
+                    d = l.vert.co - c; a = math.atan2(d.dot(e2), d.dot(e1))
+                    a = a0 + (a - a0 + math.pi) % (2 * math.pi) - math.pi
+                    l[uv].uv = (a * raggio + du, d.dot(asse) + dv)
+
+def _uv_cupola(ob, M, raggio, alto):
+    """UV della cupola del forno: u = giro (0,5 davanti alla bocca, verso -Y di M), v = dal basamento alla cima."""
+    me = ob.data; bm = bmesh.new(); bm.from_mesh(me); uv = bm.loops.layers.uv.verify(); Mi = M.inverted()
+    for f in bm.faces:
+        if ob.material_slots[f.material_index].name != 'argilla_forno':
+            continue
+        c = Mi @ f.calc_center_median(); a0 = math.atan2(c.x, -c.y)
+        for l in f.loops:
+            p = Mi @ l.vert.co; giro = math.hypot(p.x, p.y)
+            a = math.atan2(p.x, -p.y) if giro > 1e-4 else a0
+            a = a0 + (a - a0 + math.pi) % (2 * math.pi) - math.pi   # niente salto dietro la cupola
+            l[uv].uv = (0.5 + a / (2 * math.pi), math.atan2(max(0.0, p.z) / alto, giro / raggio) / (math.pi / 2))
+    bm.to_mesh(me); bm.free()
+
 def uv_finale(ob):
     """UV in metri: proiezione a scatola, e lungo la falda per i tetti."""
     me = ob.data
@@ -1018,6 +1076,8 @@ def uv_finale(ob):
                 else: l[uv].uv = (co.x, co.y)
     if LEGNI.keys() & set(nomi):
         _uv_legno(bm, uv, nomi)
+    if 'legno_corteccia' in nomi:
+        _uv_legna(bm, uv, nomi)
     bm.to_mesh(me); bm.free()
 
 def smussa(ob, w=0.015):
@@ -1158,7 +1218,8 @@ MB = ['pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'in
       'juta', 'legno_grezzo', 'pietra_mura', 'coppi_vecchi', 'festone_rosso', 'festone_crema', 'festone_blu',
       'cavolo', 'zucca', 'terra', 'prato', 'tavole', 'pietra_chiesa', 'vimini', 'pane', 'acqua', 'terracotta',
       'brace', 'cuoio', 'calce', 'conciante', 'tintura_rossa', 'tintura_ocra', 'fieno',
-      'stemma_azzurro', 'stemma_rosso', 'stemma_oro', 'stemma_verde', 'stemma_argento', 'stemma_nero', 'pietra_campanile']
+      'stemma_azzurro', 'stemma_rosso', 'stemma_oro', 'stemma_verde', 'stemma_argento', 'stemma_nero', 'pietra_campanile',
+      'argilla_forno', 'legno_corteccia', 'legno_anelli']
 I = {n: i for i, n in enumerate(MB)}
 H0, HF = 3.3, 2.8
 FACCIATE = []   # (matrice, larghezza, stile, bottega) per piazzare oggetti davanti alle case
@@ -2050,13 +2111,15 @@ def casa_semplice(det, W, D, n, M, Z=None, porta_extra=None):
         CM[0] = None
 
 def catasta(det, x0, x1, y0, y1, h, M):
-    """Catasta di tronchi distesi lungo x."""
+    """Catasta di tronchi distesi lungo x: corteccia sui lati, legno segato con gli anelli sulle due teste."""
     r = 0.09
     for riga in range(int(h / (2 * r))):
         for c in range(int((y1 - y0) / (2 * r))):
             y = y0 + r + c * 2 * r + (r if riga % 2 else 0) * 0.5
-            lathe(det, [(r * rr(0.8, 1.1), x0 + rr(0, 0.08)), (r, x1 - rr(0, 0.08))], 6, I['legno_grezzo'],
-                  M @ T(0, y, r + riga * 2 * r * 0.9) @ RY(math.pi / 2), liscio=False)
+            fs = lathe(det, [(r * rr(0.8, 1.1), x0 + rr(0, 0.08)), (r, x1 - rr(0, 0.08))], 6, I['legno_corteccia'],
+                       M @ T(0, y, r + riga * 2 * r * 0.9) @ RY(math.pi / 2), liscio=False)
+            for f in fs[-2:]:
+                f.material_index = I['legno_anelli']
 
 RIMESSE = []   # (matrice, larghezza, profondita') delle rimesse, per controlli e punti di vista
 
@@ -4839,11 +4902,10 @@ def carretto(det, M):
 # Y locale = braccio (dal muro verso la strada), X = normale della tavola, Z in alto. Nel web oscilla rigida attorno
 # a quell'asse (esporta_borgo.py la riconosce dal nome, citta.js la fa dondolare con le raffiche del vento);
 # il braccio di ferro battuto resta nei dettagli della locanda.
-# medieval_wood: assi con una scanalatura ogni ~43 px e chiodi vicino alle scanalature; per ogni asse dell'insegna
-# una striscia pulita fra due scanalature (u), ripetuta specchiata in INS_FASCE fasce lungo l'asse (le pieghe sono
-# parallele alla venatura e non si vedono) e allungata lungo la venatura (INS_VENA m per ripetizione)
-COLONNE_LEGNO = [(0.762, 0.789), (0.479, 0.502), (0.525, 0.545)]   # misurate: nessun chiodo dentro
-INS_VENA, INS_FASCE = 1.6, 3
+# legno: rough_wood come le travi, venatura lungo l'asse; ogni asse prende una striscia diversa della parte senza chiodi
+# (INS_LEGNO_U = dove comincia, in m; la fascia pulita e' quella di LEGNI)
+INS_LEGNO_U = (0.47, 0.70, 0.56)
+INS_VENA, INS_FASCE = 1.6, 3           # INS_VENA: ampiezza dello scarto casuale lungo l'asse; INS_FASCE: tagli orizzontali
 INS_T, INS_R = 0.04, 0.009             # spessore delle assi, raggio dei bordi arrotondati
 INS_MEZZA, INS_CATENE = 0.58, 0.53     # mezza larghezza della tavola, posizione delle catene (y)
 INS_FRECCIA, INS_ASSE_H, INS_FESSURA = 0.06, 0.236, 0.004   # freccia dell'arco in alto, altezza di un'asse, fessura
@@ -5098,10 +5160,10 @@ def insegna_cinghiale(det, M, x, y_muro, z, coll):
         pts = _contorno_asse(-INS_MEZZA + dy, INS_MEZZA + dy, za, zb, raggi, z_alto if k == 2 else None)
         pts = _consuma(pts, rng)
         chiusi += _asse_tonda(bm, pts, INS_T, INS_R, LG, None)
-        assi.append((za, COLONNE_LEGNO[k], rng.uniform(0.0, INS_VENA)))
+        assi.append((za, INS_LEGNO_U[k], rng.uniform(0.0, INS_VENA)))
         if k < 2:
             fessure.append((zb, zb + INS_FESSURA))
-    # UV delle assi: tagli alle pieghe delle fasce, poi u a dente di sega specchiato, v lungo l'asse
+    # assi divise in fasce (la geometria e' quella di sempre); UV in metri: u in altezza, v lungo l'asse
     hb = INS_ASSE_H / INS_FASCE
     for k, (za, _, _) in enumerate(assi):
         for i in range(1, INS_FASCE + (1 if k == 2 else 0)):
@@ -5113,10 +5175,9 @@ def insegna_cinghiale(det, M, x, y_muro, z, coll):
         if f.material_index != LG:
             continue
         zc = f.calc_center_median().z
-        za, (u0, u1), off = next((a for a in reversed(assi) if zc >= a[0] - 0.002), assi[0])
+        za, u0, off = next((a for a in reversed(assi) if zc >= a[0] - 0.002), assi[0])
         for l in f.loops:
-            s = ((l.vert.co.z - za) / hb) % 2.0
-            l[uvl].uv = (1.2 * (u0 + (u1 - u0) * (2.0 - s if s > 1.0 else s)), (l.vert.co.y + off) * 1.2 / INS_VENA)
+            l[uvl].uv = (u0 + l.vert.co.z - za, l.vert.co.y + off)
     # bandelle di ferro alle estremita' (girano sotto la tavola e sopra, fino all'occhiello), con i chiodi
     h, s = INS_T / 2, 0.003
     for yc in (-INS_CATENE, INS_CATENE):
@@ -5408,7 +5469,7 @@ def forno(coll, pav):
     _bx(det, M, (cx - 1.4, cy - 1.4, 0), (cx + 1.4, cy + 1.4, 0.95), 'pietra_muro')
     Mc = M @ T(cx, cy, 0.95)
     lathe(det, [(1.25, 0.0)] + [(1.25 * math.cos(a), 1.15 * math.sin(a)) for a in [math.pi / 2 * i / 8 for i in range(1, 9)]],
-          24, I['intonaco_bianco'], Mc, cap0=False)
+          24, I['argilla_forno'], Mc, cap0=False)
     prism(det, arco_pts(cx - 0.4, cx + 0.4, 0.95, 1.6), cy - 1.3, cy - 1.18, I['interno_buio'], 'y', M)
     arco_rilievo(det, cx, 1.2, 0.4, 0.55, cy - 1.32, cy - 1.1, I['mattoni'], M=M)
     for _ in range(10):
@@ -5431,7 +5492,7 @@ def forno(coll, pav):
         sfera(det, (0.85 + i * 0.3, 1.6 + rr(-0.1, 0.1), 0.92), 0.08, I['pane'], M, sc=(1.6, 0.9, 0.7), rotz=rr(-0.3, 0.3))
     for (x, y) in ((0.9, 0.5), (1.6, 0.45), (3.2, 1.6)):
         cesta(det, x, y, 'pane', I, M)
-    ob = oggetto("Forno_dettagli", det, MB, coll); uv_finale(ob); smussa(ob, 0.008)
+    ob = oggetto("Forno_dettagli", det, MB, coll); uv_finale(ob); _uv_cupola(ob, Mc, 1.25, 1.15); smussa(ob, 0.008)
 
 def conceria(coll, pav):
     M, W, D = lotto(LOTTO_CONCERIA, 'N')

@@ -10,10 +10,13 @@ obbligo di attribuzione, qui per correttezza). Le persone hanno i loro crediti i
 
 ## Texture (Poly Haven, CC0)
 
-- Travi, pali, telai e legno grezzo: `rough_wood`. Insegna della locanda: `medieval_wood`.
+- Travi, pali, telai, legno grezzo e insegna della locanda: `rough_wood`. Corteccia della legna: `bark_willow_02`.
 - Chiesa: `sandstone_blocks_05`. Campanile: `medieval_blocks_03`. Cordoli: `large_sandstone_blocks`.
-- Intonaci: colore da `plastered_wall`, superficie da `grey_plaster_03`. Cornici e stemmi: `white_plaster_rough_01`.
+- Intonaci: colore da `plastered_wall`, superficie da `grey_plaster_03`. Cantonali, architravi, davanzali e cornici:
+  `granular_concrete`. Stemmi: `white_plaster_rough_01`.
 - Muri: `stone_wall`, `medieval_blocks_02`, `castle_brick_07`. Tetti: `clay_roof_tiles_02`, `roof_slates_02`,
   `thatch_roof_angled` (anche vimini).
 - Suoli: `cobblestone_floor_04`, `stony_dirt_path`, `sparse_grass`. Assi e imposte: `weathered_planks`.
   Ferro: `rusty_metal`. Tessuti: `fabric_pattern_05`.
+- Cupola del forno: argilla da `clay_plaster`, con crepe e fuliggine aggiunte da `strumenti/crea_texture_legna_forno.py`.
+  Gli anelli sulle teste dei tronchi sono disegnati dallo stesso script, senza immagini di partenza.
