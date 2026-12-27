@@ -1224,6 +1224,9 @@ def main():
             ob.data = ob.data.copy()
         scelti.append(ob)
     # merce del mercato in due versioni (Merce_NN_pezzi e Merce_NN_lontano): il sito sceglie banco per banco (citta.js)
+    orti = []   # centro (x, z) di ogni pianta degli orti: il sito sceglie la versione da vicino o da lontano (citta.js)
+    for o in scelti:
+        c = list(o.get('centri', [])); orti += [[round(p[0], 2), round(p[2], 2)] for p in (b2t(Vector((x, y, 0))) for x, y in zip(c[::2], c[1::2]))]
     banchi = [b2t(o.matrix_world @ (sum((Vector(c) for c in o.bound_box), Vector()) / 8)) for o in scelti if o.name.startswith('Merce_') and o.name.endswith('_pezzi')]
     correzioni(scelti)
     liberta_tele(scelti)
@@ -1333,7 +1336,8 @@ def main():
     lontani = {}
     for z, ob in zone.items():
         me = ob.data; nomi = [m.name if m else '' for m in me.materials]
-        idx = {t: sorted({v for p in me.polygons if nomi[p.material_index].startswith(t) for v in p.vertices}) for t in ('merci_vicino', 'merci_lontano')}
+        idx = {t: sorted({v for p in me.polygons if nomi[p.material_index].startswith(n_) and ('lontano' in nomi[p.material_index]) == ('lontano' in t) for v in p.vertices})
+               for t, n_ in (('merci_vicino', ('merci_vicino', 'merci_orto')), ('merci_lontano', ('merci_lontano', 'merci_orto_lontano')))}
         lontani[z] = idx
         for i in idx['merci_lontano']:
             me.vertices[i].co.z -= 60.0
@@ -1374,7 +1378,7 @@ def main():
         co = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', co); zv = co[2::3]
         verticali = np.repeat(np.abs(nz) < 0.3, quanti)
         t = np.clip(zv[vi] / 3.0, 0.0, 1.0); t = t * t * (3 - 2 * t)
-        pezzi = np.repeat(np.array([n.startswith(('merci_vicino', 'merci_lontano', 'merci_pezzi')) for n in [m.name if m else '' for m in me.materials]] or [False])[_indici_mat(me)], quanti)
+        pezzi = np.repeat(np.array([n.startswith(('merci_vicino', 'merci_lontano', 'merci_pezzi', 'merci_orto')) for n in [m.name if m else '' for m in me.materials]] or [False])[_indici_mat(me)], quanti)
         verticali &= ~pezzi   # i pezzi di merce tengono l'occlusione cotta
         if lontani[z]['merci_lontano'] and lontani[z]['merci_vicino']:
             vic = np.array(lontani[z]['merci_vicino']); posto = np.full(len(me.vertices), -1); posto[vic] = np.arange(len(vic))
@@ -1430,7 +1434,7 @@ def main():
         voci.append(dict(nome=z, file=z + ".gltf", triangoli=tri,
                          min=b2t((min(p.x for p in pts), max(p.y for p in pts), min(p.z for p in pts))),
                          max=b2t((max(p.x for p in pts), min(p.y for p in pts), max(p.z for p in pts)))))
-    dati = dict(zone=voci, impostori=info_imp, alberi=alberi, camere=camere, insegne=insegne, banchi=banchi)
+    dati = dict(zone=voci, impostori=info_imp, alberi=alberi, camere=camere, insegne=insegne, banchi=banchi, orti=orti)
     with open(os.path.join(PUBBLICO, "citta.json"), "w", encoding="utf-8") as f:
         json.dump(dati, f, separators=(',', ':'))
     print("Triangoli per zona:", {v['nome']: v['triangoli'] for v in voci})

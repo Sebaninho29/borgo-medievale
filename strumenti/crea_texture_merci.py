@@ -210,8 +210,33 @@ def rilievo(chiaro, scuro, n, semi, allungati):
     return f
 def paglia(s, t):   # fondo di paglia in ombra
     a = morbido(s * 7 % 1, (t + .3 * s) * .5 % 1, 2, 4); b = morbido((s - .4 * t) * .5 % 1, t * 7 % 1, 2, 4); return misto((22, 17, 11), (84, 66, 40), 1.6 * (max(a, b) - .42))
-def lardo_avorio(s, t):
-    c = scala((204, 186, 150), .88 + .2 * morbido(s, t, 1)); return misto((150, 84, 72), c, .35 + .65 * sfuma(.02, .07, abs(t - .62 - .12 * (morbido(s, .3) - .5))))
+def lardo_avorio(s, t):   # taglio del lardo: grasso avorio, vena di magro irregolare che si assottiglia e si spezza, cotenna in alto
+    c = scala(misto((214, 198, 166), (198, 172, 134), .5 + 1.2 * (morbido(s, t) - .5)), .9 + .2 * morbido(s, t, 2))
+    for q, spesso, forza, k in ((.44, .075, .95, 0), (.68, .028, .75, .4), (.2, .016, .5, .7)):
+        d = abs(t - q - .3 * (morbido(s + k, .3 + k, 0, 3) - .5)); lar = spesso * max(0, 2.6 * morbido(s * 1.0 + k, .8, 1, 3) - .55)
+        c = misto(misto((132, 58, 50), (164, 92, 78), morbido(s, t, 3)), c, 1 - forza * (1 - sfuma(lar * .5, lar + .02, d)))
+    return misto(c, scala((134, 88, 50), .8 + .4 * morbido(s, t, 2)), sfuma(.87, .92, t + .03 * (morbido(s, t, 2) - .5)))
+def cotenna_del_lardo(s, t):   # cotenna: bruno ambrato, pori, qualche incisione e grani di sale
+    c = scala(misto((168, 118, 68), (120, 76, 44), .5 + 1.5 * (morbido(s, t) - .5)), .8 + .4 * morbido(s, t, 3))
+    if N4(s, t) > .88: c = scala(c, .7)
+    c = misto(scala(c, .62), c, sfuma(.0, .02, abs((s * 3 + .25 * t + .06 * morbido(s, t)) % 1 - .5) * .33)); return misto(c, (214, 204, 184), .5 * sfuma(.64, .76, morbido(t, s, 3)))
+def foglia_insalata(s, t):   # costa bianca larga in basso, lembo verde chiaro increspato, bordo piu' scuro
+    x = abs(s - .5); c = misto((150, 172, 92), (92, 128, 50), sfuma(.15, .95, t + .5 * x + .5 * (morbido(s, t, 1) - .5)))
+    c = scala(c, .72 + .56 * morbido(s, t, 3)); v = abs((t * 5 - x * 5 + .5 * morbido(s, t, 1)) % 1 - .5) * .2; c = misto((176, 190, 128), c, .45 + .55 * sfuma(.0, .03, v))
+    return misto((178, 192, 128), c, .25 + .75 * sfuma(.006 + .03 * max(0, 1 - t) ** 2, .02 + .11 * max(0, 1 - t) ** 1.5, x))
+def foglia_della_zucca(s, t):   # vista da sopra: nervature chiare che partono dal picciolo (s 0,35)
+    x, y = s - .35, t - .5; R = math.hypot(x, y); a = math.atan2(y, x); c = scala(misto((70, 98, 44), (98, 124, 60), .5 + 1.4 * (morbido(s, t, 1) - .5)), .74 + .5 * morbido(s, t, 3))
+    v = min(abs(math.sin(a - k)) * R if math.cos(a - k) > 0 else 9 for k in (0, .75, -.75, 1.6, -1.6, 2.5, -2.5)); r2 = abs((R * 9 - 2.2 * abs(((a / .78 + .5) % 1) - .5)) % 1 - .5) / 9
+    c = misto(misto((128, 148, 84), c, .5), c, sfuma(.002, .012, r2)); return misto((158, 172, 112), c, sfuma(.004, .02, v))
+def crosta_infarinata(casella, chiara, scura, farina):
+    """Crosta vista da sopra coi tagli nei punti di _taglio_crosta (genera_quartiere.py): mollica chiara nel taglio, orlo cotto, farina attorno."""
+    def f(s, t):
+        x, y = s - .5, t - .5; R = math.hypot(x, y); c = scala(misto(chiara, scura, sfuma(.1, .5, R + .35 * (morbido(s, t) - .5))), .78 + .44 * morbido(s, t, 2))
+        c = misto(c, (216, 204, 182), farina * sfuma(.4, .62, morbido(s + .2, t, 2)) * (1 - sfuma(.3, .48, R)))
+        d = (min(abs(x + .25 * y - k) for k in (-.2, 0, .2)) if abs(y) < .27 else 9) if casella == 'pane_b' else (abs(y - .25 * x * x) if abs(x) < .34 else 9)
+        d += .03 * sfuma(.55, 1, (abs(y) / .27) if casella == 'pane_b' else abs(x) / .34) + .012 * (morbido(s, t, 3) - .5)   # il taglio si stringe in punta
+        c = misto(scala(scura, .8), c, sfuma(.03, .06, d)); return misto(misto((204, 170, 120), (172, 128, 80), morbido(s, t, 3)), c, sfuma(.012, .034, d))
+    return f
 def cotenna_scura(s, t):   # prosciutto: cotenna bruna, grasso avorio che affiora, sale e pepe in basso
     c = misto((108, 62, 36), (72, 40, 26), .5 + 1.6 * (morbido(s, t) - .5)); c = misto(c, (186, 150, 108), .6 * sfuma(.5, .7, morbido(s + .2, t, 1)) * (1 - sfuma(.5, .8, t)))
     c = scala(c, .8 + .4 * morbido(s, t, 3)); return misto((58, 38, 28), c, sfuma(.05, .22, t + .1 * (morbido(s, t, 1) - .5)))
@@ -244,6 +269,8 @@ DISEGNI_P = dict(pane=crosta_pane('croce'), filone=crosta_pane('obliqui'), cavol
     paglia=paglia, picciolo=lambda s, t: scala((84, 62, 38), .7 + .6 * morbido(s, t, 1)), foglia=lambda s, t: scala(misto((66, 92, 44), (106, 126, 66), t), .75 + .5 * morbido(s, t, 1)),
     ombra=lambda s, t: scala((26, 20, 18), .8 + .4 * morbido(s, t)), formaggio_fresco=frutto((216, 206, 178), (196, 180, 142), None, cima=(204, 190, 156)),
     lagenaria=frutto((150, 164, 104), (112, 136, 76), (170, 180, 128), cima=(96, 104, 58)), farina=polvere((226, 218, 200), (196, 184, 162), .3), lardo=lardo_avorio, salume=salume_scuro,
+    insalata=foglia_insalata, foglia_zucca=foglia_della_zucca, cotenna_lardo=cotenna_del_lardo, pane_b=crosta_infarinata('pane_b', (180, 124, 70), (106, 62, 34), .5),
+    pane_c=crosta_infarinata('pane_c', (156, 104, 62), (84, 50, 32), .65),
     pasta=pasta)
 
 def atlante(CELLE=CELLE, DISEGNI=DISEGNI, uscita='merci_banchi_diff_1k.jpg'):

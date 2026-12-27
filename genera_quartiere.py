@@ -787,7 +787,7 @@ def crea_materiali():
     # merci dei banchi, sacchi aperti e interno del forno: un'immagine sola a caselle (CELLE_MERCI), creata da
     # strumenti/crea_texture_merci.py; il tono cambia da pezzo a pezzo
     pbr('merci', 'merci_banchi', tile=1.0, var=0.07, sporco=0.0, isola=True)
-    for n in ('merci_pezzi', 'merci_vicino', 'merci_lontano'):   # pezzi interi: sempre / solo da vicino / solo da lontano (sito)
+    for n in ('merci_pezzi', 'merci_vicino', 'merci_lontano', 'merci_orto', 'merci_orto_lontano'):   # pezzi interi: sempre / solo da vicino / solo da lontano (sito) / piante degli orti (foglie a due facce)
         pbr(n, 'merci_pezzi', tile=1.0, var=0.14, sporco=0.0, isola=True, rugo=0.05)
     m = pbr('brace_forno', 'brace_forno', tile=1.0, var=0.0, sporco=0.0)   # brace del forno: le crepe fanno luce
     b = next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
@@ -986,9 +986,9 @@ def _uv_legno(bm, uv, nomi):
                     if g not in visti and g.material_index == f0.material_index:
                         visti.add(g); pezzo.append(g)
             k += 1
-        vs = list({v for f in pezzo for v in f.verts})
+        vs = _in_ordine(v for f in pezzo for v in f.verts)
         c = sum((v.co for v in vs), Vector()) / len(vs)
-        lato = max({e for f in pezzo for e in f.edges}, key=lambda e: round(e.calc_length(), 4))
+        lato = max(_in_ordine(e for f in pezzo for e in f.edges), key=lambda e: round(e.calc_length(), 4))
         asse = (lato.verts[1].co - lato.verts[0].co).normalized()
         t = [(v.co - c).dot(asse) for v in vs]; lungo = max(t) - min(t)
         largo = 2 * max(((v.co - c) - asse * q).length for v, q in zip(vs, t))
@@ -1034,8 +1034,8 @@ def _uv_legna(bm, uv, nomi):
                         if g not in visti and g.material_index == f0.material_index:
                             visti.add(g); pezzo.append(g)
                 k += 1
-            vs = list({v for f in pezzo for v in f.verts}); c = sum((v.co for v in vs), Vector()) / len(vs)
-            lato = max({e for f in pezzo for e in f.edges}, key=lambda e: round(e.calc_length(), 4))
+            vs = _in_ordine(v for f in pezzo for v in f.verts); c = sum((v.co for v in vs), Vector()) / len(vs)
+            lato = max(_in_ordine(e for f in pezzo for e in f.edges), key=lambda e: round(e.calc_length(), 4))
             asse = (lato.verts[1].co - lato.verts[0].co).normalized()
             e1 = asse.orthogonal().normalized(); e2 = asse.cross(e1)
             raggio = sum(((v.co - c) - asse * (v.co - c).dot(asse)).length for v in vs) / len(vs)
@@ -2327,24 +2327,51 @@ def orto(det, W, D, M):
             else:
                 box(det, (min(ax, bx) - 0.02, min(ay, by) - 0.02, z), (max(ax, bx) + 0.02, max(ay, by) + 0.02, z + 0.08),
                     ass, M)
-    y = 0.9
+    y = 0.9; g = random.Random(repr((SEED, round(M.translation.x, 2), round(M.translation.y, 2)))); p = Pezzi(Merce(g, M=M)); p.centri = []   # g: generatore a parte
     while y < D - 0.6:
-        box(det, (0.5, y - 0.3, 0.0), (W - 0.5, y + 0.3, 0.12), I['terra'], M)
+        box(det, (0.5, y - 0.3, 0.0), (W - 0.5, y + 0.3, 0.12), I['terra'], M); fila_ = []
         pianta = rc(['cavolo', 'cavolo', 'foglie', 'foglie', 'zucca'])
         x = 0.7
         while x < W - 0.6:
             r = rr(0.13, 0.2) if pianta != 'zucca' else rr(0.15, 0.22)
             qx, qy = x + rr(-0.05, 0.05), y + rr(-0.05, 0.05)
-            sfera(det, (qx, qy, 0.12 + r * 0.6), r, I[pianta], M,
-                  sc=(1, 1, 0.8), sub=1) if pianta != 'zucca' else zucca_fiasco(det, qx, qy, r, M)
-            x += rr(0.42, 0.55)
-        y += 1.15
+            fila_.append((qx, qy, r)); x += rr(0.42, 0.55)
+        pianta_fila(det, p, pianta, fila_, y, M, W); y += 1.15
+    return p   # le piante: due oggetti a parte (da vicino e da lontano), creati in Interno.chiudi
 
-def zucca_fiasco(det, x, y, r, M):
-    """Zucca a fiasco coricata nell'aiuola; il verso dipende dalla posizione (nessun numero casuale)."""
-    s = r * 0.62; a = 6.2832 * _caso_da_posizione(Vector((x, y, r)))
-    prof = [(0.0, -1.5), (0.55, -1.4), (0.98, -0.9), (1.0, -0.4), (0.72, 0.05), (0.42, 0.42), (0.4, 0.7), (0.5, 1.0), (0.4, 1.3), (0.12, 1.55)]
-    lathe(det, [(max(0.02, q) * s, z * s) for q, z in prof], 12, I['zucca'], M @ T(x, y, 0.12 + s * 0.92) @ RZ(a) @ RX(math.radians(84)))
+ORTO_VUOTI = 0.12   # quota di posti rimasti vuoti nelle file degli orti
+def pianta_fila(det, p, pianta, posti, y, M, W):
+    """Una fila dell'orto: cavoli con le foglie aperte, insalate a cespo o zucche a fiasco coi tralci. Le piante escono da un
+    monticello di terra; misure e distanze irregolari (generatore a parte)."""
+    g = p.m.rng; metti = lambda tipo, cella, Mp, q=1: p.metti(tipo, cella, Mp, q, False)
+    if pianta != 'zucca':
+        for x, yy, r in posti:
+            x += g.uniform(-.06, .06); yy += g.uniform(-.06, .06); s = r * g.uniform(.72, 1.12); a = g.uniform(0, 6.28); vuoto = g.random() < ORTO_VUOTI; k = g.randrange(3)
+            if vuoto: continue
+            lathe(det, [(s * 1.15 + .05, .117), (s * .35, .16)], 7, I['terra'], M @ T(x, yy, 0) @ RZ(a), cap0=False, cap1=False)   # in cima c'e' la pianta
+            p.centri.append((M @ Vector((x, yy, 0))).xy); Mp = T(x, yy, .125) @ RX(g.uniform(-.12, .12)) @ RY(g.uniform(-.12, .12)) @ RZ(a)
+            if pianta == 'cavolo': metti(f'cavolo_orto_{k}', 'cavolo', Mp @ Matrix.Scale(s * .72, 4))
+            else: metti(f'insalata_{k}', 'insalata', Mp @ Matrix.Diagonal((s, s, s * g.uniform(.85, 1.1), 1)))
+        return
+    # tralcio che serpeggia per tutta la fila, con le foglie sui piccioli e i frutti posati a terra
+    n = max(4, round((W - 1.3) / .2)); f1, f2 = g.uniform(0, 6), g.uniform(0, 6)
+    asse = [Vector((.65 + (W - 1.3) * k / n, y + .13 * math.sin(k * .9 + f1) + .05 * math.sin(k * 2.3 + f2), .128 + .012 * (k % 2))) for k in range(n + 1)]
+    f, f0 = (Forma().filo(asse, [.009 - .004 * k / n for k in range(n + 1)], 'foglia', lati) for lati in (4, 3)); p.grezza(f, Matrix.Identity(4), False, f0)
+    frutti = []
+    for x, yy, r in posti:
+        s = r * g.uniform(.46, .7); a = g.uniform(0, 6.28); vuoto = g.random() < ORTO_VUOTI * 1.6
+        if vuoto: continue
+        yy += g.uniform(-.08, .08); Mz = T(x, yy, .112 + s) @ RZ(a) @ RX(math.radians(g.uniform(82, 92))); frutti.append((x, yy, s)); p.centri.append((M @ Vector((x, yy, 0))).xy)
+        metti('lagenaria', 'lagenaria', Mz @ Matrix.Scale(s, 4))
+        capo = Mz @ Vector((0, 0, 1.52 * s)); q = min(asse, key=lambda v: (v - capo).length); meta = (capo + q) / 2; meta.z = max(capo.z, q.z) + .02
+        p.grezza(Forma().filo([capo, meta, q], [.007, .006, .006], 'foglia', 4), Matrix.Identity(4), False, Forma().filo([capo, q], [.007, .006], 'foglia', 3))
+    for k, c in enumerate(asse):   # foglie grandi, a destra e a sinistra del tralcio
+        for lato in ((1, -1) if g.random() < .55 else (g.choice((1, -1)),)):
+            r = g.uniform(.085, .15); d = lato * g.uniform(.07, .17); e = g.uniform(-.09, .09); cima = Vector((c.x + e, min(y + .36, max(y - .36, c.y + d)), g.uniform(.17, .25)))
+            for x, yy, s in frutti:   # sopra il frutto, non dentro
+                if math.hypot(cima.x - x, cima.y - yy) < s * 1.1: cima.z = max(cima.z, .13 + 2.05 * s)
+            p.grezza(Forma().filo([c, (c + cima) / 2 + Vector((0, 0, .03)), cima], [.005, .004, .004], 'foglia', 3), Matrix.Identity(4), False, Forma().filo([c, cima], [.005, .004], 'foglia', 3))
+            metti('foglia_zucca', 'foglia_zucca', T(*cima) @ RZ(math.atan2(d, e) + g.uniform(-.5, .5)) @ RY(g.uniform(.05, .5)) @ RX(g.uniform(-.3, .3)) @ T(.3 * r, 0, 0) @ Matrix.Scale(r, 4))
 
 def varchi_giardini():
     """Varchi aperti da giardino() nei muri dei GIARDINI: (centro sul filo esterno del muro, verso lungo il muro,
@@ -2457,7 +2484,7 @@ class Interno:
 
     def orto(self, W, D, M):
         v = self._voce('orto', W, D, M)
-        orto(self.det, W, D, M); self._registra(v); self._conta()
+        v['pezzi'] = orto(self.det, W, D, M); self._registra(v); self._conta()
 
     def giardino(self, W, D, M):
         giardino(self.det, W, D, M); self._conta()
@@ -2465,6 +2492,9 @@ class Interno:
     def chiudi(self):
         """Toglie dai blocchi gli elementi tolti o cambiati dal controllo dei percorsi, ci aggiunge quelli
         ricostruiti e crea gli oggetti (stessi nomi e stessi gruppi di prima)."""
+        for k, v in enumerate(v for v in self.voci if v.get('pezzi') and v['pezzi'].L and not v['tolto']):
+            nome = f"Orto_{self.prefisso}_{k:02d}"; v['pezzi'].oggetti(nome, self.coll, Matrix.Identity(4), ('merci_orto',), ('merci_orto_lontano',))
+            bpy.data.objects[nome + '_pezzi']['centri'] = [round(q, 3) for c in v['pezzi'].centri for q in c]   # letti da esporta_borgo.py
         for b, bm in enumerate(self.blocchi):
             cambiati = [v for v in self.voci if v['blocco'] == b and (v['tolto'] or v['nuovo'] is not None)]
             if cambiati:
@@ -3446,7 +3476,7 @@ def ricostruisci(v):
         elif v['tipo'] == 'rimessa':
             rimessa(bm, v['W'], v['D'], v['M'])
         else:
-            orto(bm, v['W'], v['D'], v['M'])
+            v['pezzi'] = orto(bm, v['W'], v['D'], v['M'])
         v['nuovo'] = bm
     finally:
         RNG = vecchio; RNG_D = vecchio_d
@@ -3642,7 +3672,7 @@ def sovrapposizioni_terreno(taglia=False):
         per_bm = {}; sciolti = {}
         for f, _, _, bf, *_ in dati:
             per_bm.setdefault(int(Fk[f]), []).append(bf)
-            sciolti.setdefault(int(Fk[f]), set()).update(bf.edges)
+            sciolti.setdefault(int(Fk[f]), {}).update(dict.fromkeys(bf.edges))
         for k, fs in per_bm.items():
             bmesh.ops.delete(bms[k], geom=fs, context='FACES_ONLY')
         nvs = {}   # vertici nuovi per oggetto (posizione al micron): condivisi fra le facce rifatte accanto
@@ -3675,7 +3705,7 @@ def sovrapposizioni_terreno(taglia=False):
                         l[lay].uv = (M[0, 0] * p.x + M[1, 0] * p.y + M[2, 0], M[0, 1] * p.x + M[1, 1] * p.y + M[2, 1])
         for k, bm in bms.items():   # lati e vertici delle facce tolte rimasti senza facce
             el = [e for e in sciolti.get(k, ()) if e.is_valid and not e.link_faces]
-            vl = {v for e in el for v in e.verts}
+            vl = _in_ordine(v for e in el for v in e.verts)
             bmesh.ops.delete(bm, geom=el, context='EDGES')
             bmesh.ops.delete(bm, geom=[v for v in vl if v.is_valid and not v.link_edges], context='VERTS')
             bm.to_mesh(fonti[k].data); fonti[k].data.update(); bm.free()
@@ -3972,7 +4002,7 @@ def suolo_dei_luoghi(coll, *interni):
                 break
             bmesh.ops.subdivide_edges(bm, edges=lunghi, cuts=1, use_grid_fill=True)
         bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 3])
-        in_su(bm); ob = oggetto(nome, bm, [mb], coll, ricalcola=False); uv_finale(ob)
+        in_su(bm); ob = oggetto(nome, _ordine_fisso(bm), [mb], coll, ricalcola=False); uv_finale(ob)
         return ob
     proprio = np.isin(cod, [TIPI.index(t) for t in TIPI if t not in ('strada', 'ronda', 'giardino')])
     orto = cod == TIPI.index('orto')
@@ -5097,6 +5127,21 @@ def _in_ordine(elementi):
     """Senza doppioni, nell'ordine in cui arrivano. Un insieme {...} di vertici o lati segue gli indirizzi di memoria, che
     cambiano a ogni avvio: bisect_plane e remove_doubles numeravano i vertici dell'insegna ogni volta in modo diverso."""
     return list(dict.fromkeys(elementi))
+
+def _ordine_fisso(bm):
+    """Copia del suolo coi punti e le facce in ordine di posizione: subdivide_edges e triangulate a volte (una generazione
+    su venti) numeravano i punti nuovi del fondo degli orti in modo diverso, a parita' di forma."""
+    posto = lambda v: (round(v.co.x, 5), round(v.co.y, 5), round(v.co.z, 5)); nuovo = nuovo_bm()
+    punti = {v: nuovo.verts.new(v.co) for v in sorted(bm.verts, key=posto)}; numero = {v: i for i, v in enumerate(punti)}; facce = []
+    for f in bm.faces:
+        n = [numero[v] for v in f.verts]; k = n.index(min(n)); facce.append((n[k:] + n[:k], f.material_index, f.smooth))
+    lista = list(punti.values())
+    for n, m, liscia in sorted(facce):
+        try:
+            g = nuovo.faces.new([lista[i] for i in n]); g.material_index = m; g.smooth = liscia
+        except ValueError:   # faccia doppia (stessi punti): ne basta una
+            pass
+    bm.free(); return nuovo
 
 def _font_insegna():
     for p in INSEGNA_FONT:
@@ -6397,6 +6442,7 @@ CELLE_PEZZI = {
     'rapa': (0, 5, 1, 1), 'cipolla': (1, 5, 1, 1), 'cipolla_b': (2, 5, 1, 1), 'aglio': (3, 5, 1, 1), 'grasso': (4, 5, 1, 1), 'osso': (5, 5, 1, 1),
     'paglia': (6, 5, 2, 1), 'picciolo': (0, 6, 1, 1), 'foglia': (1, 6, 1, 1), 'ombra': (2, 6, 1, 1), 'formaggio_fresco': (3, 6, 1, 1),
     'lagenaria': (4, 6, 1, 1), 'farina': (5, 6, 1, 1), 'lardo': (6, 6, 2, 1), 'salume': (0, 7, 1, 1), 'pasta': (1, 7, 1, 1),
+    'insalata': (2, 7, 1, 1), 'foglia_zucca': (3, 7, 1, 1), 'pane_b': (4, 7, 2, 1), 'pane_c': (6, 7, 1, 1), 'cotenna_lardo': (7, 7, 1, 1),
 }
 # merce di ogni banco, da Bancarella_00 in poi (il giro parte dal banco a est e va in senso antiorario)
 MERCE_BANCHI = ('frutta', 'terrecotte', 'spezie', 'formaggi', 'stoffe', 'verdura', 'ceste', 'pane', 'pesce', 'carne')
@@ -6566,6 +6612,27 @@ PROFILI = {   # (raggio, quota) dal basso in alto, misura 1 = raggio del pezzo
     'lagenaria': [(0, -1.5), (.5, -1.42), (.95, -.95), (1.02, -.45), (.78, .02), (.42, .38), (.36, .62), (.5, .95), (.44, 1.25), (.2, 1.42), (.1, 1.55), (0, 1.56)],
 }
 _FORME = {}
+def _foglia(f, cella, a, via, largo, nu, nv, coppa=.2, onda=.06, fase=0.0):
+    """Foglia aperta (una faccia sola, il dritto in alto): via = tre punti (distanza, quota) della costa, largo = mezza larghezza."""
+    P = np.zeros((nv, nu, 3)); (r0, z0), (r1, z1), (r2, z2) = via
+    for j in range(nv):
+        t = j / (nv - 1); R = (1 - t) ** 2 * r0 + 2 * t * (1 - t) * r1 + t * t * r2; Z = (1 - t) ** 2 * z0 + 2 * t * (1 - t) * z1 + t * t * z2
+        dr, dz = (1 - t) * (r1 - r0) + t * (r2 - r1), (1 - t) * (z1 - z0) + t * (z2 - z1); l = math.hypot(dr, dz) + 1e-9; w = largo * math.sin(math.pi * (.1 + .74 * t)) ** .7
+        for h in range(nu):
+            u = h / (nu - 1) * 2 - 1; su = coppa * u * u * w + onda * abs(u) * math.sin(5.1 * h + 2.7 * j + fase) + (.5 * onda * math.sin(3 * h + fase) if j == nv - 1 else 0)
+            x, y, z = R - su * dz / l - .3 * largo * u * u * t * t, u * w, Z + su * dr / l; P[j, h] = (x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a), z)
+    b = len(f.V); f.V = np.vstack([f.V, P.reshape(-1, 3)]); giro_ = ((0, 0), (1, 0), (1, 1), (0, 1)); celle = [(j, h) for j in range(nv - 1) for h in range(nu - 1)]
+    f.F = np.vstack([f.F, [[b + (j + dj) * nu + h + dh for dj, dh in giro_] for j, h in celle]])
+    f.UV = np.concatenate([f.UV, _uv_pezzo(cella, np.array([[((h + dh) / (nu - 1), (j + dj) / (nv - 1)) for dj, dh in giro_] for j, h in celle], float))])
+
+# pagnotte: (casella, larghezza, profondita', altezza, storture); i tagli stanno negli stessi punti dell'immagine della crosta
+PAGNOTTE = {'pagnotta_0': ('pane', 1, .96, 1, .03), 'pagnotta_1': ('pane_b', 1.16, .8, .95, .035), 'pagnotta_2': ('pane_c', 1.02, .9, 1.22, .05), 'pagnotta_3': ('pane_b', 1.02, .97, .72, .045), 'pagnotta_4': ('pane_c', 1.24, .74, .98, .04)}
+def _taglio_crosta(cella, s, t):
+    """Distanza (0-1 dentro il taglio) dai tagli della crosta nel punto (s, t) della casella."""
+    x, y = s - .5, t - .5
+    if cella == 'pane': return np.where(np.hypot(x, y) < .32, np.minimum(np.abs(x), np.abs(y)), 9)
+    if cella == 'pane_b': return np.where(np.abs(y) < .27, np.min([np.abs(x + .25 * y - c) for c in (-.2, 0, .2)], 0), 9)
+    return np.where(np.abs(x) < .34, np.abs(y - .25 * x * x), 9)
 def forma_pezzo(tipo, cella, q):
     """Modello di un pezzo: q = 2 da vicino, 1 pezzi piccoli o in secondo piano, 0 da lontano."""
     k = (tipo, cella, q)
@@ -6587,6 +6654,25 @@ def forma_pezzo(tipo, cella, q):
         f.giro(PROFILI[tipo], cella, *((14, 11) if q == 2 else (10, 9) if q else (6, 6)), lobi=onde(8, .05) if tipo == 'aglio' and q else onde(3, .025))
         if tipo == 'rapa':
             for i in range(4 if q else 2): a = i * 1.7; f.filo([(.1 * math.cos(a), .1 * math.sin(a), .55), (.22 * math.cos(a), .22 * math.sin(a), .95), (.5 * math.cos(a), .5 * math.sin(a), 1.3)], [.07, .05, .02], 'foglia', 4 if q else 3)
+    elif tipo in PAGNOTTE:   # pagnotte tutte diverse: storte, coi tagli che si aprono sulla crosta
+        _, lx, ly, lz, st = PAGNOTTE[tipo]; f1, f2, f3 = (r.uniform(0, 6) for _ in range(3))
+        f.giro(PROFILI['pane'], cella, *((24, 12) if q else (9, 6)), lobi=lambda a, z: 1 + st * np.cos(2 * a + f1) + st * np.cos(3 * a + f2) + .6 * st * np.cos(5 * a + f3), sc=(lx, ly), alto=True)
+        e = np.abs(f.V[:, :2]).max(0); d = _taglio_crosta(cella, .5 + .5 * f.V[:, 0] / e[0], .5 + .5 * f.V[:, 1] / e[1]); alto_ = f.V[:, 2] > .1
+        f.V[:, 2] = f.V[:, 2] * lz * (1 + .1 * np.cos(np.arctan2(f.V[:, 1], f.V[:, 0]) + f3) * np.hypot(f.V[:, 0], f.V[:, 1])) + (np.where(alto_, .045 * np.exp(-((d - .085) / .04) ** 2) - .025 * np.exp(-(d / .035) ** 2), 0) if q else 0)
+    elif tipo.startswith('cavolo_orto'):   # la palla di quello del banco, con le foglie esterne aperte fino a terra
+        b_ = forma_pezzo('cavolo', 'cavolo', 1) if q else Forma().giro([(0, -.6), (.8, -.45), (1.0, .1), (.72, .66), (0, .95)], 'cavolo', 8, 5, alto=True); f.V = b_.V + (0, 0, .78); f.F = b_.F; f.UV = b_.UV; n = 7 + int(tipo[-1]) % 2
+        for i in range(n):
+            a = 2 * math.pi * i / n + r.uniform(-.2, .2); L = r.uniform(1.75, 2.35); su = r.uniform(.55, 1.15)
+            _foglia(f, 'cavolo', a, ((.3, .12), (L * .62, su * 1.25), (L, su * (.35 if i % 2 else .8))), r.uniform(.72, .95), *((5, 5) if q else (3, 3)), .3, .07 if q else .03, r.uniform(0, 6))
+    elif tipo.startswith('insalata'):   # cespo: foglie piccole dritte al centro, larghe e arricciate fuori
+        for quante, via, largo in ((5, ((.03, 0), (.46, .55), (-.02, .84)), .36), (6, ((.06, 0), (.55, .5), (.62, .9)), .44), (8, ((.08, .03), (.75, .55), (1.22, .3)), .5)):
+            quante -= 0 if q else 2; largo *= 1 if q else 1.3
+            for i in range(quante):
+                k = r.uniform(.86, 1.14); _foglia(f, 'insalata', 2 * math.pi * i / quante + quante + r.uniform(-.2, .2), [(a * k, b * r.uniform(.85, 1.12)) for a, b in via], largo * r.uniform(.9, 1.1), *((5, 5) if q else (3, 3)), .25, .075 if q else .03, r.uniform(0, 6))
+    elif tipo == 'foglia_zucca':   # grande foglia a cinque lobi larghi, incavata al picciolo (x = -0,3)
+        lati = 25 if q else 10; a = np.arange(lati) * 2 * math.pi / lati; R = 1 + .1 * np.cos(5 * a) - .5 * np.exp(-((a - math.pi) / .3) ** 2); an = [[(-.3, 0, 0)] * lati]
+        for q_ in (.5, 1) if q else (1,): an.append(np.stack([-.3 * (1 - q_) + q_ * R * np.cos(a), q_ * R * np.sin(a), .16 * q_ * np.cos(5 * a) * .6 + (.14 if q_ < 1 else -.05) + .05 * np.sin(3 * a)], -1).tolist())
+        f.rete(np.array(an), cella, alto=True)
     elif tipo in ('pane', 'filone', 'panino'):
         f.giro(PROFILI['pane'], cella, *((22, 12) if q == 2 else (9, 6)), lobi=lambda a, z: 1 + .025 * np.cos(2 * a + 1) + .02 * np.cos(3 * a + 5 * z), alto=True)
         if tipo == 'filone': f.V = np.stack([f.V[:, 0] * 3.4, f.V[:, 1] * (1 - .25 * f.V[:, 0] ** 2), f.V[:, 2] * 1.3 * (1 - .3 * f.V[:, 0] ** 2)], -1)
@@ -6595,7 +6681,7 @@ def forma_pezzo(tipo, cella, q):
         f.giro(PROFILI[tipo], cella, *((22, 20) if q else (9, 9)), sc=(1, .66) if tipo == 'prosciutto' else (1, 1), lobi=(lambda a, z: 1 + .07 * np.cos(a + .8 * z) + .03 * np.cos(3 * a + 2 * z)) if tipo == 'prosciutto' else onde(4, .02))
     elif tipo == 'salsiccia': f.giro([(a, b * 1.7) for a, b in PROFILI[tipo]], cella, *((16, 15) if q else (6, 5)))
     elif tipo == 'granello': f.giro([(a * .62, b) for a, b in PROFILI[tipo]], cella, 5, 4)
-    elif tipo == 'lagenaria': f.giro(PROFILI[tipo], cella, *((18, 18) if q else (8, 9)))
+    elif tipo == 'lagenaria': f.giro(PROFILI[tipo], cella, *((18, 18) if q == 2 else (14, 11) if q else (8, 9)))
     elif tipo == 'ciambella':
         A, B = (20, 10) if q else (9, 5); a = np.arange(A) * 2 * math.pi / A; b = np.arange(B + 1) * 2 * math.pi / B - math.pi / 2
         R = .72 + .3 * np.cos(b)[:, None]; f.rete(np.stack([R * np.cos(a), R * np.sin(a), np.repeat(.3 * np.sin(b)[:, None], A, 1)], -1), cella, alto=True)
@@ -6603,9 +6689,9 @@ def forma_pezzo(tipo, cella, q):
         n = 9; a = np.arange(n) * 2 * math.pi / n; b = np.linspace(-math.pi / 2, math.pi / 2, 7); R = np.array([[r.uniform(.82, 1.06) for _ in a] for _ in b])
         R[0] = R[-1] = .85; C = np.cos(b)[:, None]; C[0] = C[-1] = 0; f.rete(np.stack([R * C * np.cos(a), R * C * np.sin(a), R * np.sin(b)[:, None] * .8], -1), None)
     elif tipo == 'cavolo':
-        s = 18 if q == 2 else 8; f.giro([(0, -.8), (.5, -.7), (.8, -.2), (.82, .2), (.6, .6), (.3, .78), (0, .84)], 'cavolo', s, 9 if q == 2 else 5, alto=True, lobi=onde(5, .03))
-        for strato, (quante, raggio, su, apre) in enumerate(((4, .88, 1.45, .0), (4, .95, 1.05, .08), (5, 1.02, .5, .35)) if q == 2 else ((4, .92, .95, .1),)):
-            nu, nv = (9, 8) if q == 2 else (4, 3)   # foglie avvolte: dal torso in su, bordo ondulato che si stacca
+        s = 18 if q == 2 else 12 if q else 8; f.giro([(0, -.8), (.5, -.7), (.8, -.2), (.82, .2), (.6, .6), (.3, .78), (0, .84)], 'cavolo', s, 9 if q == 2 else 6 if q else 5, alto=True, lobi=onde(5, .03))
+        for strato, (quante, raggio, su, apre) in enumerate(((4, .88, 1.45, .0), (4, .95, 1.05, .08), (5, 1.02, .5, .35)) if q == 2 else ((4, .9, 1.3, .03), (4, .98, .8, .2)) if q else ((4, .92, .95, .1),)):
+            nu, nv = (9, 8) if q == 2 else (6, 5) if q else (4, 3)   # foglie avvolte: dal torso in su, bordo ondulato che si stacca
             for i in range(quante):
                 a0 = 2 * math.pi * i / quante + strato * .6 + r.uniform(-.15, .15); P = np.zeros((nv, nu, 3)); f0 = r.uniform(0, 6)
                 for j in range(nv):
@@ -6640,7 +6726,7 @@ class Pezzi:
             f = (sempl if lontano else tipo) if isinstance(tipo, Forma) else forma_pezzo(tipo, cella, 0 if lontano else q)
             V.append(f.V @ M[:3, :3].T + M[:3, 3]); F.append(np.where(f.F < 0, -1, f.F + b)); UV.append(f.UV); b += len(f.V)
             K.append(np.full(len(f.F), (math.sin(float(M[:3, 3] @ (12.9898, 78.233, 37.719))) * 43758.5453) % 1 * .98 + .01))   # tono del pezzo: uguale da vicino e da lontano
-            B.append(np.full(len(f.F), tipo in ('pane', 'filone', 'ciambella', 'cavolo', 'formaggetta')))
+            B.append(np.full(len(f.F), tipo in ('pane', 'filone', 'ciambella', 'cavolo', 'formaggetta') or tipo in PAGNOTTE if isinstance(tipo, str) else False))
             S.append(np.full(len(f.F), sempre)); Q.append(np.full(len(f.F), mucchio))
         if not V: return None
         V, F, UV, S, Q, K = np.vstack(V), np.vstack(F), np.concatenate(UV), np.concatenate(S), np.concatenate(Q), np.concatenate(K)
@@ -6667,7 +6753,7 @@ class Pezzi:
             print('   facce', 'lontano' if lontano else 'vicino', per, 'pezzi visti', len(set(T_[tieni].tolist())), 'su', len(self.L))
         F, UV, S = F[tieni], UV[tieni], S[tieni]; usati, inv = np.unique(F[F >= 0], return_inverse=True); G = F.copy(); G[F >= 0] = inv
         return V[usati], G, UV, S, K[tieni]
-    def oggetti(self, nome, coll, Mw):
+    def oggetti(self, nome, coll, Mw, vicino=('merci_vicino', 'merci_pezzi'), lontano_=('merci_lontano',)):
         """Due oggetti: NOME_pezzi (da vicino) e NOME_lontano (non si vede nei render; il sito sceglie quale disegnare)."""
         if not self.L: return
         ost = BVHTree.FromBMesh(self.m.bm) if len(self.m.bm.faces) else None; conta = []
@@ -6677,7 +6763,7 @@ class Pezzi:
             V, F, UV, S, K = r; me = bpy.data.meshes.new(nome + ('_lontano' if lontano else '_pezzi'))
             me.from_pydata(V.tolist(), [], [f[:3] if f[3] < 0 else f for f in F.tolist()])
             me.uv_layers.new(name='Float2').data.foreach_set('uv', UV[F >= 0].astype(np.float32).ravel())
-            for n in (('merci_lontano',) if lontano else ('merci_vicino', 'merci_pezzi')): me.materials.append(MAT[n])
+            for n in (lontano_ if lontano else vicino): me.materials.append(MAT[n])
             me.attributes.new('tono_pezzo', 'FLOAT', 'FACE').data.foreach_set('value', K.astype(np.float32))   # letto da esporta_borgo.py
             me.polygons.foreach_set('material_index', (S & (not lontano)).astype(np.int32)); me.polygons.foreach_set('use_smooth', np.ones(len(F), bool)); me.update()
             ob = bpy.data.objects.new(me.name, me); coll.objects.link(ob); ob.matrix_world = Mw; ob.hide_render = lontano
@@ -6777,10 +6863,34 @@ def banco_verdura(m):
 
 def _pane(p, M, r, g, cella='pane', q=2): p.metti('pane', cella, M @ RZ(g.uniform(0, 6.28)) @ Matrix.Diagonal((r * g.uniform(.94, 1.08), r * g.uniform(.9, 1.0), r * g.uniform(.76, .92), 1)), q)
 def pani_impilati(p, M, r, rx, ry, alto, tondo=True, n=60):
-    """Pagnotte coricate una sull'altra: impilate come dischi bassi (quota a meta')."""
-    g = p.m.rng; f = .45
-    for (c, r_) in impila(g, [r * g.uniform(.9, 1.1) for _ in range(n)], rx, ry, lambda h: alto / f * (1 - .7 * h * h), tondo, .93):
-        _pane(p, M @ T(c[0], c[1], c[2] * f) @ RX(g.uniform(-.28, .28) * min(1, c[2] / r_ - .8)) @ RY(g.uniform(-.28, .28) * min(1, c[2] / r_ - .8)), r_, g)
+    """Pagnotte di forme e misure diverse, posate davvero una sull'altra: ogni pane, dove sta in equilibrio, scende dall'alto sulla superficie di
+    quelli gia' posati (mappa delle quote, passo 6 mm) e s'inclina finche' il suo centro non puo' scendere di piu'."""
+    g = p.m.rng; passo = .006; nx, ny = (int(2 * (e + .1) / passo) for e in (rx, ry)); H = np.zeros((nx, ny)); w = (np.arange(4) + .5) / 4
+    def quota(P, x, y):
+        i = np.clip(((P[:, 0] + x + rx + .1) / passo).astype(int), 0, nx - 1); k = np.clip(((P[:, 1] + y + ry + .1) / passo).astype(int), 0, ny - 1); return float((H[i, k] - P[:, 2]).max()), i, k
+    for _ in range(n):
+        tipo = g.choice(('pagnotta_0', 'pagnotta_1', 'pagnotta_1', 'pagnotta_2', 'pagnotta_3', 'pagnotta_4')); cella = PAGNOTTE[tipo][0]; r_ = r * g.uniform(.74, 1.12)
+        S = np.array(RZ(g.uniform(0, 6.28)) @ Matrix.Diagonal((r_, r_ * g.uniform(.94, 1.04), r_ * g.uniform(.92, 1.08), 1))); f = forma_pezzo(tipo, cella, 2); V = f.V @ S[:3, :3].T
+        Q = V[np.where(f.F < 0, f.F[:, [2]], f.F)]; a, b = np.meshgrid(w, w); a, b = a.ravel()[None, :, None], b.ravel()[None, :, None]   # punti fitti sulla crosta
+        P = ((1 - a) * (1 - b) * Q[:, None, 0] + a * (1 - b) * Q[:, None, 1] + a * b * Q[:, None, 2] + (1 - a) * b * Q[:, None, 3]).reshape(-1, 3); posti = []
+        for _ in range(70):
+            u, v = g.random(), g.random(); x, y = ((rx - r_) * math.sqrt(u) * math.cos(6.2832 * v), (ry - r_) * math.sqrt(u) * math.sin(6.2832 * v)) if tondo else ((2 * u - 1) * (rx - r_), (2 * v - 1) * (ry - r_))
+            z = quota(P, x, y)[0]; h = math.hypot(x / rx, y / ry) if tondo else max(abs(x) / rx, abs(y) / ry)
+            if z <= alto * (1 - .7 * h * h) + .5 * r_: posti.append((z, x, y))
+        meglio = None
+        for z, x, y in sorted(posti)[:9]:
+            tx = ty = 0.0; giro_ = .16
+            while giro_ > .015:   # il centro scende finche' puo': allora poggia su almeno tre punti
+                z1, a1, b1 = min((quota(P @ np.array((RX(tx + da) @ RY(ty + db)).to_3x3()).T, x, y)[0], tx + da, ty + db) for da, db in ((giro_, 0), (-giro_, 0), (0, giro_), (0, -giro_)))
+                if z1 < z - 1e-5 and max(abs(a1), abs(b1)) < .6: z, tx, ty = z1, a1, b1
+                else: giro_ /= 2
+            if meglio is not None and z >= meglio[0]: continue
+            Pr = P @ np.array((RX(tx) @ RY(ty)).to_3x3()).T; _, i, k = quota(Pr, x, y); tocca = Pr[z + Pr[:, 2] - H[i, k] < .005]
+            giri = np.sort(np.arctan2(tocca[:, 1], tocca[:, 0]))   # in equilibrio solo se gli appoggi stanno tutt'intorno al centro
+            if len(giri) > 5 and np.diff(np.r_[giri, giri[0] + 2 * math.pi]).max() < 2.95: meglio = (z, x, y, tx, ty)
+        if meglio is None: break
+        z, x, y, tx, ty = meglio; R = RX(tx) @ RY(ty); P = P @ np.array(R.to_3x3()).T; _, i, k = quota(P, x, y); z -= .003   # crosta che cede appena
+        np.maximum.at(H, (i, k), P[:, 2] + z); p.metti(tipo, cella, M @ T(x, y, z) @ R @ Matrix(S.tolist()), 2)
 def banco_pane(m):
     g = m.rng; p = m.pezzi; m.piano(0.12, 2.48)
     pani_impilati(p, T(.52, .47, 0), .125, .37, .42, .17, False)
@@ -6931,11 +7041,19 @@ def _forma_taglio(n, l, w, h, grasso, fasi, ag, s0, t0, gonfio):
             C[i] = _uv_pezzo('grasso', np.clip(np.array(u), 0, 1))
     f.UV = C; return f
 def _pezzo_lardo(m, M, l, w, h):
-    """Lardo o pancetta in trancio: blocco dagli spigoli tondi, venatura sottile lungo i fianchi."""
-    f = Forma(); n = 28; a = np.arange(n) * 2 * math.pi / n; e = lambda v: np.sign(v) * np.abs(v) ** .35; g = m.rng; u = g.uniform(0, 6)
-    P = np.array([[(l * q * e(math.cos(x)), w * q * e(math.sin(x)), h * z + .006 * math.sin(2 * x + u)) for x in a] for q, z in ((0, 0), (.96, 0), (1, .12), (1, .5), (1, .88), (.96, 1), (0, 1))]); f.rete(P, None)
-    V = f.V[np.where(f.F < 0, f.F[:, :1], f.F)]; lato = (np.arange(len(f.F)) // n >= 1) & (np.arange(len(f.F)) // n <= 4)
-    st = np.stack([np.clip(.5 + .45 * V[..., 0] / l, 0, 1), np.where(lato[:, None], V[..., 2] / h, .5 + .4 * V[..., 1] / w)], -1); f.UV = _uv_pezzo('lardo', np.clip(st, 0, 1)); m.pezzi.grezza(f, M)
+    """Lardo: un trancio solo, irregolare, cotenna in alto (sporge un poco), grasso avorio con la vena di magro sui tagli."""
+    g = m.rng; n, k = 20, 11; f = Forma(); u = [g.uniform(0, 6) for _ in range(5)]; e = lambda v: math.copysign(abs(v) ** .42, v); P = []
+    for j in range(k):
+        q = j / (k - 1) * 2 - 1; c = (1 - abs(q) ** 7) ** .3 if abs(q) < 1 else .8; largo = w * (1 + .1 * math.sin(2.1 * q + u[0]) + .05 * math.sin(5 * q + u[1])) * (.9 + .1 * c); alto_ = h * (1 - .2 * (q + 1) / 2 + .07 * math.sin(3 * q + u[2])); an = []
+        for i in range(n):
+            a = 2 * math.pi * (i + .5) / n; y, z = e(math.cos(a)), .5 + .5 * e(math.sin(a)); taglio = -.42 * w * (1 - z) if y < 0 else 0   # davanti il taglio e' in pendenza
+            lx = l * q * (1 + .05 * math.sin(2 * a + u[3]) - .05 * z * (q > 0)) + .012 * math.sin(3 * y + u[4]) * q
+            an.append((lx, largo * y * (1 + .05 * (z > .9)) + taglio + .01 * math.sin(3 * q + u[4]), alto_ * z * (.96 + .04 * c) + .004 * math.sin(4 * q + 2 * y + u[1]) * z))
+        P.append(an)
+    P = [[tuple(np.mean(P[0], 0))] * n] + P + [[tuple(np.mean(P[-1], 0))] * n]; f.rete(np.array(P), None)
+    V = f.V[np.where(f.F < 0, f.F[:, [2]], f.F)]; N = np.cross(V[:, 2] - V[:, 0], V[:, 3] - V[:, 1]); N /= np.linalg.norm(N, axis=1)[:, None] + 1e-12; su = np.sin(2 * math.pi * (np.arange(len(f.F)) % n + 1) / n) > .8; capo = np.abs(N[:, 0]) > .7
+    fianco = np.stack([np.where(capo[:, None], .5 + .3 * V[..., 1] / w, .5 + .48 * V[..., 0] / l), V[..., 2] / (h * (1 - .1 * (V[..., 0] / l + 1)))], -1); sopra = np.stack([.5 + .46 * V[..., 0] / l, .5 + .42 * V[..., 1] / w], -1)
+    f.UV = np.where(su[:, None, None], _uv_pezzo('cotenna_lardo', np.clip(sopra, 0, 1)), _uv_pezzo('lardo', np.clip(fianco, 0, 1))); m.pezzi.grezza(f, M)
 def banco_carne(m):
     g = m.rng; p = m.pezzi
     for x, s in ((0.3, 1.0), (0.68, 1.12), (1.5, 1.05), (1.94, 0.95), (2.3, 1.1)):   # prosciutti appesi
@@ -6958,7 +7076,7 @@ def banco_carne(m):
         j, k = divmod(i, 24)
         if 14 <= k < 20: f.UV[i] = _uv_pezzo('grasso', np.array([((k - 14 + e) / 6, (j - 1 + v) / 15) for v, e in ((0, 0), (0, 1), (1, 1), (1, 0))]))
     f.filo([(0, 0, 1.1), (0, .01, 1.4), (.01, 0, 1.68)], [.13, .1, .15], 'osso', 9); p.grezza(f, T(1.88, .35, 1.075) @ RZ(.12) @ RY(math.radians(86)) @ RZ(.4) @ Matrix.Scale(.122, 4))
-    for i in range(3): _pezzo_lardo(m, T(.96 + .015 * i, .72, .904 + .054 * i) @ RZ(g.uniform(-.2, .2)), .15 - .012 * i, .09, .052)
+    _pezzo_lardo(m, T(.95, .73, .903) @ RZ(.1), .175, .115, .12)
     for i in range(9):   # salami
         z = i // 5; x = 1.36 + .08 * (i % 5) + .04 * z
         p.metti('salsiccia', 'salume', T(x, .73, .94 + .064 * z) @ RZ(g.uniform(-.04, .04)) @ RX(math.pi / 2) @ Matrix.Diagonal((.037, .036, .165 / 1.73, 1)))

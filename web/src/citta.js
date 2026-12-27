@@ -176,7 +176,7 @@ function conAO(mat) {
   const vetro = (mat.name || '').startsWith('vetro');
   // tele sottili: visibili e in ombra da entrambi i lati (a una faccia, nella mappa delle ombre three disegna solo il
   // retro e un telo con il dritto verso il sole non faceva ombra; alcune bancarelle sono specchiate)
-  if (/^(stendardo|tenda|telo_)/.test(mat.name || '')) { mat.side = THREE.DoubleSide; mat.shadowSide = THREE.DoubleSide; }
+  if (/^(stendardo|tenda|telo_|merci_orto)/.test(mat.name || '')) { mat.side = THREE.DoubleSide; mat.shadowSide = THREE.DoubleSide; }
   mat.vertexColors = false;          // l'AO non deve tingere il colore di base
   mat.onBeforeCompile = (sh) => {
     if (vento) {
@@ -348,7 +348,7 @@ function condividiTexture(mat) {
 // geometria in metri per le collisioni (le posizioni meshopt sono quantizzate: si applica matrixWorld)
 // acqua del fossato e canne: si vedono ma non fermano il giocatore (nel fossato si cammina sul fondo, rallentati:
 // giocatore.js, ACQUA_FOSSATO); restano fuori dalla tinta unita per tenere il nome del materiale
-export const NON_SOLIDI = /^(acqua_fossato|canne|merci_(vicino|lontano))/;   // merce: i banchi sotto restano solidi
+export const NON_SOLIDI = /^(acqua_fossato|canne|merci_(vicino|lontano|orto))/;   // merce: i banchi sotto restano solidi
 // superfici dei passi (suoni.js): il materiale del triangolo sotto i piedi decide il suono. Ogni geometria di
 // collisione ricorda dove comincia ogni pezzo unito (primo vertice) e il suo materiale: la BVH riordina i triangoli
 // ma non i vertici, e posizioni e indici restano quelli di prima (pochi KB in piu' invece di un codice per vertice)
@@ -505,9 +505,16 @@ function nuovaMesh(geo, mat, nome, tessere = false) {
 // i banchi della piazza. L'indice si ricompone quando cambia il banco vicino: i banchi entro MERCE_VICINO m usano i pezzi
 // interi, gli altri la versione semplice; tornando indietro si aspetta MERCE_ISTERESI m in piu' (niente sfarfallio).
 const MERCE_VICINO = 3.1, MERCE_ISTERESI = 0.5, MERCE_PIAZZA = 22, MERCE_OMBRA_MIN = 0.036;
-const tipoMerce = (nome) => (/^merci_(vicino|lontano|pezzi)/.exec(nome || '') || [])[1];
+const tipoMerce = (nome) => (/^merci_(vicino|lontano|pezzi|orto_lontano|orto)/.exec(nome || '') || [])[1];
+// Orti: stesso sistema, un'altra mesh (foglie a due facce). Le piante si scelgono a gruppi (celle di ORTO_CELLA m) entro
+// ORTO_VICINO m; oltre ORTO_VISTA m dagli orti (dietro le case, piante alte 30 cm) non si disegna niente.
+const ORTO_CELLA = 2, ORTO_VICINO = 3.8, ORTO_VISTA = 45;
 class MercePiazza {
-  constructor(geos, mat, banchi) {
+  // centri = banchi (o piante) come [x, y, z]; gruppo = per ogni centro il numero del suo gruppo (cambiano insieme)
+  constructor(geos, mat, centri, { nome = 'mercato', raggio = MERCE_VICINO, gruppo = centri.map((_, k) => k), vista = 0 } = {}) {
+    const banchi = []; this.raggio = raggio; this.vista = vista;
+    centri.forEach((c, k) => (banchi[gruppo[k]] = banchi[gruppo[k]] || []).push(c));   // centro del gruppo: media
+    banchi.forEach((l, k) => { banchi[k] = [0, 1, 2].map((i) => l.reduce((s, c) => s + c[i], 0) / l.length); });
     const g = unisci(geos.map((x) => x.g)), ind = g.index.array, pos = g.attributes.position.array;
     this.banchi = banchi.map(([x, , z]) => ({ x, z, vicino: false }));
     const liste = { pezzi: [], vicino: banchi.map(() => []), lontano: banchi.map(() => []) };
@@ -517,7 +524,7 @@ class MercePiazza {
         const a = ind[i], b = ind[i + 1], c = ind[i + 2];
         if (tipo === 'pezzi') { liste.pezzi.push(a, b, c); continue; }
         const x = pos[3 * a], z = pos[3 * a + 2]; let k = 0, m = Infinity;
-        banchi.forEach((q, j) => { const d = (q[0] - x) ** 2 + (q[2] - z) ** 2; if (d < m) { m = d; k = j; } });
+        for (let j = 0; j < centri.length; j++) { const q = centri[j], dx = q[0] - x, dz = q[2] - z, d = dx * dx + dz * dz; if (d < m) { m = d; k = gruppo[j]; } }
         liste[tipo][k].push(a, b, c);
       }
     }
@@ -525,7 +532,7 @@ class MercePiazza {
     const tetto = this.liste.pezzi.length + banchi.reduce((s, _, k) => s + Math.max(liste.vicino[k].length, liste.lontano[k].length), 0);
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(tetto), 1)); g.index.setUsage(THREE.DynamicDrawUsage);
     g.computeBoundingSphere(); g.computeBoundingBox();
-    this.mesh = nuovaMesh(g, mat, 'citta:mercato:merci_pezzi'); this.mesh.userData.quadrante = 'c'; this.mesh.castShadow = false; this.componi();
+    this.mesh = nuovaMesh(g, mat, `citta:${nome}:merci_pezzi`); this.mesh.userData.quadrante = 'c'; this.mesh.castShadow = false; this.componi();
     // ombre: sempre la versione semplice (copia di soli punti e indici, disegnata solo nelle mappe delle ombre)
     // senza i triangoli minuscoli (acini, castagne): stanno in ceste e casse che l'ombra la fanno gia'
     const lato = (a, b) => Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1], pos[3 * a + 2] - pos[3 * b + 2]), ombre = [];
@@ -533,7 +540,7 @@ class MercePiazza {
       if (Math.max(lato(l[j], l[j + 1]), lato(l[j + 1], l[j + 2]), lato(l[j + 2], l[j])) > MERCE_OMBRA_MIN) ombre.push(l[j], l[j + 1], l[j + 2]);
     }
     const go = new THREE.BufferGeometry(); go.setAttribute('position', g.attributes.position); go.setIndex(ombre); go.boundingSphere = g.boundingSphere;
-    this.ombra = new THREE.Mesh(go, materialeOmbra(mat)); this.ombra.name = 'ombra:mercato'; this.ombra.castShadow = true; this.ombra.raycast = () => {};
+    this.ombra = new THREE.Mesh(go, materialeOmbra(mat)); this.ombra.name = 'ombra:' + nome; this.ombra.castShadow = true; this.ombra.raycast = () => {};
   }
   componi() {
     const ind = this.mesh.geometry.index; let n = 0;
@@ -543,11 +550,13 @@ class MercePiazza {
     ind.needsUpdate = true; this.mesh.geometry.setDrawRange(0, n);
   }
   aggiorna(p) {
-    let cambia = false;
+    let cambia = false, minima = Infinity;
     for (const b of this.banchi) {
-      const v = Math.hypot(p.x - b.x, p.z - b.z) < MERCE_VICINO + (b.vicino ? MERCE_ISTERESI : 0);
+      const d = Math.hypot(p.x - b.x, p.z - b.z); minima = Math.min(minima, d);
+      const v = d < this.raggio + (b.vicino ? MERCE_ISTERESI : 0);
       if (v !== b.vicino) { b.vicino = v; cambia = true; }
     }
+    if (this.vista) this.mesh.visible = this.ombra.visible = minima < this.vista;
     if (cambia) this.componi();
     return cambia;
   }
@@ -674,7 +683,13 @@ export class Citta {
       const m = nuovaMesh(geo, mat, `citta:${q}:${mat.name}`, t); m.userData.quadrante = q; citta.add(m);
       if (meshes.length > 1) meshes.forEach((m) => m.geometry.dispose());
     }
-    const merce = this.gruppiZone.flatMap((z) => z.userData.merce || []);
+    const tutta = this.gruppiZone.flatMap((z) => z.userData.merce || []), merce = tutta.filter((m) => !m.tipo.startsWith('orto'));
+    const piante = tutta.filter((m) => m.tipo.startsWith('orto')).map((m) => ({ ...m, tipo: m.tipo === 'orto' ? 'vicino' : 'lontano' }));
+    if (piante.length && this.info.orti?.length) {
+      const celle = new Map(), gruppo = this.info.orti.map(([x, z]) => { const k = Math.floor(x / ORTO_CELLA) + '|' + Math.floor(z / ORTO_CELLA); if (!celle.has(k)) celle.set(k, celle.size); return celle.get(k); });
+      this.orti = new MercePiazza(piante, piante[0].mat, this.info.orti.map(([x, z]) => [x, 0, z]), { nome: 'orti', raggio: ORTO_VICINO, gruppo, vista: ORTO_VISTA });
+      citta.add(this.orti.mesh); this.ombre.add(this.orti.ombra); piante.forEach(({ g }) => g.dispose());
+    }
     if (merce.length && this.info.banchi?.length) {
       this.merce = new MercePiazza(merce, merce[0].mat, this.info.banchi); citta.add(this.merce.mesh); this.ombre.add(this.merce.ombra);
       merce.forEach(({ g }) => g.dispose());

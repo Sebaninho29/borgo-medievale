@@ -40,7 +40,8 @@ for v in R['inn'].voci:
                      W=round(v['W'], 2), D=round(v['D'], 2), M=[list(r) for r in v['M']], porta=v.get('porta_extra')))
 json.dump(voci, open(OUT.replace('.json', '_voci.json'), 'w'))
 import bpy
-firma = {}
+bpy.context.view_layer.update()   # posti di camere e luci aggiornati anche senza salvare
+firma = {}; completo = {}   # completo: anche facce, materiali, UV, attributi e posto dell'oggetto (stessa scena davvero)
 for o in bpy.data.objects:
     if o.type != 'MESH':
         firma[o.name] = [o.type, [round(v, 3) for v in o.matrix_world.translation]]
@@ -51,10 +52,21 @@ for o in bpy.data.objects:
     h = hashlib.md5(np.round(co * 1000).astype(np.int64).tobytes()).hexdigest()[:12]
     firma[o.name] = [n, len(me.polygons), [round(float(x), 3) for x in c], h,
                      [s.material.name if s.material else '' for s in o.material_slots][:3]]
+for o in bpy.data.objects:
+    h = hashlib.md5(np.round(np.array(o.matrix_world) * 1e4).astype(np.int64).tobytes())
+    if o.type == 'MESH':
+        me = o.data; nl = len(me.loops)
+        for quanti, tipo, coll, prop in ((3 * len(me.vertices), np.float32, me.vertices, 'co'), (nl, np.int32, me.loops, 'vertex_index'), (len(me.polygons), np.int32, me.polygons, 'loop_start'),
+                                         (len(me.polygons), np.int32, me.polygons, 'material_index'), *((2 * nl, np.float32, u.data, 'uv') for u in me.uv_layers if len(u.data)),
+                                         *((len(a.data), np.float32, a.data, 'value') for a in me.attributes if a.data_type == 'FLOAT' and len(a.data))):
+            x = np.empty(quanti, tipo); coll.foreach_get(prop, x)
+            h.update((np.round(x * 1e4).astype(np.int64) if tipo is np.float32 else x).tobytes())
+        h.update(repr([m.name if m else '' for m in me.materials]).encode())
+    completo[o.name] = h.hexdigest()[:12]
 stato = dict(RNG=hashlib.md5(repr(g['RNG'].getstate()).encode()).hexdigest(),
              RNG_D=hashlib.md5(repr(g['RNG_D'].getstate()).encode()).hexdigest(),
              aperture=len(g['APERTURE']))
-json.dump(dict(stato=stato, oggetti=firma), open(OUT, "w"), indent=0, sort_keys=True)
+json.dump(dict(stato=stato, oggetti=firma, completo=completo), open(OUT, "w"), indent=0, sort_keys=True)
 arr = {}
 for o in bpy.data.objects:
     if o.type == 'MESH' and o.name.startswith(('Interno_', 'Conceria', 'Vicoli_e_cortili')):
