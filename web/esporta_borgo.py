@@ -19,6 +19,7 @@ Passi:
 import bpy, bmesh, os, math, time, json, hashlib
 import numpy as np
 from mathutils import Vector, Matrix
+from mathutils.kdtree import KDTree
 
 # ============================== PARAMETRI ==============================
 LATO_TEX     = 1024         # texture dei materiali
@@ -62,18 +63,18 @@ LATO_NOR_MACCHIE = 512             # normale del tessuto dei sacchi: basta 512 p
 TINTE_COTTE = {
     'cuoio':  dict(macchie=(0.13, 0.065, 0.03), intervallo=(0.45, 0.75, 0.0, 0.55), scala=(5.0, 1.2)),    # pelli: chiazze scure
     'cavolo': dict(macchie=(0.06, 0.16, 0.03), intervallo=(0.4, 0.7, 0.0, 0.6), scala=(14.0, 4.0)),      # foglie a venature
-    'zucca':  dict(macchie=(0.45, 0.17, 0.02), intervallo=(0.4, 0.7, 0.0, 0.6), scala=(9.0, 2.5)),       # buccia a chiazze
+    'zucca':  dict(macchie=(0.42, 0.48, 0.24), intervallo=(0.4, 0.7, 0.0, 0.4), scala=(9.0, 2.5)),       # zucca a fiasco: verde chiaro appena marezzato
     'pane':   dict(macchie=(0.78, 0.7, 0.55), intervallo=(0.55, 0.75, 0.0, 0.5), scala=(12.0, 3.0)),     # crosta con farina
 }
 # contrasto delle immagini cotte: scarto tipo della luminosita' / luminosita' media (i colori cotti uscivano quasi
 # piatti, +-3-4%: il fieno sembrava una scatola beige). L'immagine si allarga attorno alla media fino a questo valore
 CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.08, 'juta': 0.12, 'terracotta': 0.12,
-                   'cuoio': 0.12, 'cavolo': 0.12, 'zucca': 0.12, 'pane': 0.12}
+                   'cuoio': 0.12, 'cavolo': 0.12, 'zucca': 0.06, 'pane': 0.12}
 # tono variabile per pezzo (come 'Random Per Island' di variazione() in Blender): valore 1 +- var e tinta +- var * 0,2
 # di giro, scritti nei canali liberi dell'AO dei vertici (G = tinta + 0,5; A = valore / 2) dove non c'e' una tela (B = 0)
-TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne',
+TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne', 'merci',
               'legno_travi', 'legno_grezzo', 'pietra_cornici', 'legno_corteccia', 'legno_anelli')
-TONO_SENZA_TINTA = ('cuoio', 'legno_', 'pietra_cornici')   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
+TONO_SENZA_TINTA = ('cuoio', 'legno_', 'pietra_cornici', 'merci', 'zucca')   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
 # fibre cotte: fattori sulla scala del rumore lungo u (orizzontale) e v; il fieno era 6 volte piu' fitto in altezza
 # (macchie corte e tonde): fibre lunghe e sottili lungo la balla
 FIBRE_COTTE = {'fieno': (0.2, 1.5)}
@@ -455,7 +456,7 @@ def materiale_web(m):
         col, nor = cuoci_procedurale(m)
         _immagine_su(nt, b, col, (1.0, 1.0))
         _immagine_su(nt, b, nor, (1.0, 1.0), 'Normal').inputs['Strength'].default_value = 1.0
-    elif m.name in MACCHIE or m.name in TINTE_COTTE:   # tinta unita con macchie e tono: colore cotto, ogni metro
+    elif (m.name in MACCHIE and d['diff'] is None) or m.name in TINTE_COTTE:   # tinta unita con macchie e tono: colore cotto, ogni metro
         _immagine_su(nt, b, cuoci_macchie(m), (1.0, 1.0))
     elif m.name == 'paglia' and d['diff'] is not None:
         _immagine_su(nt, b, tetto_leggibile(immagine_web(d['diff'], d['tinta'], d['sat'], lato=lato), 'paglia_corsi',
@@ -758,7 +759,7 @@ def cilindro_liscio(bm, a, b, r0, r1, seg, mi):
     bmesh.ops.recalc_face_normals(bm, faces=nuove)
 
 def correggi_forno(ob):
-    """Cupola liscia; bocca con un bagliore caldo invece del nero."""
+    """Cupola liscia (bocca, camera e brace le fa il generatore: Forno_bocca)."""
     bm = _in_mondo(ob)
     nomi = [s.material.name if s.material else '' for s in ob.material_slots]
     mat = lambda f: nomi[f.material_index]
@@ -1143,6 +1144,10 @@ def _var_materiale(nome):
     except (KeyError, TypeError):
         return 0.0
 
+def _indici_mat(me):
+    mi = np.empty(len(me.polygons), np.int64); me.polygons.foreach_get('material_index', mi)
+    return np.minimum(mi, max(0, len(me.materials) - 1))
+
 def tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi):
     """Tono variabile per pezzo (isola di facce collegate) sui materiali TONO_PEZZI, come 'Random Per Island' in
     Blender: valore 1 +- var, tinta +- var * 0,2 di giro, dallo stesso numero. Il numero viene dal centro dell'isola
@@ -1168,7 +1173,9 @@ def tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi):
             r = radice(int(v))
             if r != r0:
                 padre[r] = r0
-    P = co.reshape(-1, 3); isola = {}
+    P = co.reshape(-1, 3); isola = {}; suo = None
+    if me.attributes.get('tono_pezzo'):
+        suo = np.empty(len(me.polygons), np.float32); me.attributes['tono_pezzo'].data.foreach_get('value', suo)
     for f in facce:
         isola.setdefault(radice(int(vi[inizio[f]])), []).append(f)
     n = 0
@@ -1176,6 +1183,8 @@ def tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi):
         vs = np.unique(np.concatenate([vi[inizio[f]:inizio[f] + quanti[f]] for f in facce_i]))
         c = P[vs].mean(0)
         r = (math.sin(float(c @ np.array([12.9898, 78.233, 37.719]))) * 43758.5453) % 1.0
+        if suo is not None and suo[facce_i[0]] > 0:   # tono gia' deciso dal generatore (merce: uguale da vicino e da lontano)
+            r = float(suo[facce_i[0]])
         for f in facce_i:
             k_ = int(min(mi[f], len(nomi) - 1)); var = scelti[k_]
             tinta = 0.0 if base[k_].startswith(TONO_SENZA_TINTA) else (-0.2 * var + 0.4 * var * r)
@@ -1214,6 +1223,8 @@ def main():
         if ob.data.users > 1:
             ob.data = ob.data.copy()
         scelti.append(ob)
+    # merce del mercato in due versioni (Merce_NN_pezzi e Merce_NN_lontano): il sito sceglie banco per banco (citta.js)
+    banchi = [b2t(o.matrix_world @ (sum((Vector(c) for c in o.bound_box), Vector()) / 8)) for o in scelti if o.name.startswith('Merce_') and o.name.endswith('_pezzi')]
     correzioni(scelti)
     liberta_tele(scelti)
     insegne = insegne_web(scelti)
@@ -1317,6 +1328,15 @@ def main():
         giu[z] = sorted(idx)
         for i in giu[z]:
             me.vertices[i].co.z -= 0.06
+    # la versione lontana della merce sta nello stesso posto di quella vicina: durante la cottura scende sottoterra (la
+    # scurirebbe), poi prende l'occlusione dal vertice piu' vicino della versione da vicino
+    lontani = {}
+    for z, ob in zone.items():
+        me = ob.data; nomi = [m.name if m else '' for m in me.materials]
+        idx = {t: sorted({v for p in me.polygons if nomi[p.material_index].startswith(t) for v in p.vertices}) for t in ('merci_vicino', 'merci_lontano')}
+        lontani[z] = idx
+        for i in idx['merci_lontano']:
+            me.vertices[i].co.z -= 60.0
     print("Fondi a terra tolti (facce per materiale):", dict(sorted(fondi.items())))
     print("Facce basse rivolte in basso girate in su (per materiale):", dict(sorted(girate.items(), key=lambda t: -t[1])))
     for z, ob in zone.items():
@@ -1331,6 +1351,8 @@ def main():
     for z, ob in zone.items():
         for i in giu[z]:
             ob.data.vertices[i].co.z += 0.06
+        for i in lontani[z]['merci_lontano']:
+            ob.data.vertices[i].co.z += 60.0
         # angoli chiusi dentro le minuterie (cornici, imposte): valgono 0 e anneriscono tutta la faccia;
         # se un angolo e' molto piu' scuro degli altri della stessa faccia prende la mediana della faccia
         me = ob.data; col = me.color_attributes['AO']
@@ -1352,6 +1374,16 @@ def main():
         co = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', co); zv = co[2::3]
         verticali = np.repeat(np.abs(nz) < 0.3, quanti)
         t = np.clip(zv[vi] / 3.0, 0.0, 1.0); t = t * t * (3 - 2 * t)
+        pezzi = np.repeat(np.array([n.startswith(('merci_vicino', 'merci_lontano', 'merci_pezzi')) for n in [m.name if m else '' for m in me.materials]] or [False])[_indici_mat(me)], quanti)
+        verticali &= ~pezzi   # i pezzi di merce tengono l'occlusione cotta
+        if lontani[z]['merci_lontano'] and lontani[z]['merci_vicino']:
+            vic = np.array(lontani[z]['merci_vicino']); posto = np.full(len(me.vertices), -1); posto[vic] = np.arange(len(vic))
+            q = posto[vi]; media = np.bincount(q[q >= 0], ao[q >= 0], len(vic)) / np.maximum(1, np.bincount(q[q >= 0], minlength=len(vic)))
+            kd = KDTree(len(vic))
+            for j, v in enumerate(vic): kd.insert(me.vertices[int(v)].co, j)
+            kd.balance(); valore = np.zeros(len(me.vertices), np.float32)
+            for v in lontani[z]['merci_lontano']: valore[v] = np.mean([media[j] for _, j, _ in kd.find_n(me.vertices[v].co, 3)])
+            sel = np.isin(vi, lontani[z]['merci_lontano']); ao[sel] = valore[vi][sel]
         ao[verticali] = (0.55 + 0.45 * t)[verticali]
         # fontana: vasca e getti dentro l'acqua, la cottura li annerisce. Solo dentro il bordo della vasca bassa
         # (faccia interna a 2,42 m dal centro, esterna da 2,75): fino a 4 m schiariva anche i due gradini della base
@@ -1398,7 +1430,7 @@ def main():
         voci.append(dict(nome=z, file=z + ".gltf", triangoli=tri,
                          min=b2t((min(p.x for p in pts), max(p.y for p in pts), min(p.z for p in pts))),
                          max=b2t((max(p.x for p in pts), min(p.y for p in pts), max(p.z for p in pts)))))
-    dati = dict(zone=voci, impostori=info_imp, alberi=alberi, camere=camere, insegne=insegne)
+    dati = dict(zone=voci, impostori=info_imp, alberi=alberi, camere=camere, insegne=insegne, banchi=banchi)
     with open(os.path.join(PUBBLICO, "citta.json"), "w", encoding="utf-8") as f:
         json.dump(dati, f, separators=(',', ':'))
     print("Triangoli per zona:", {v['nome']: v['triangoli'] for v in voci})

@@ -302,12 +302,13 @@ function schiarisci(m) {
 }
 
 // fondo delle aperture (botteghe, rimesse): tavole scure con un filo di luce propria, leggibili anche in ombra;
-// bocca del forno: bagliore del fuoco
+// brace del forno: luce propria
+const BRACE_FORNO = 1.6;
 function interni(m) {
   if (m.name.startsWith('interno_buio') && m.map) {
     m.emissiveMap = m.map; m.emissive.setRGB(1, 0.9, 0.8); m.emissiveIntensity = 0.45;
-  } else if (m.name.startsWith('bocca_forno')) {
-    m.color.setRGB(0.02, 0.012, 0.008); m.emissive.setRGB(1.0, 0.36, 0.09); m.emissiveIntensity = 0.05;
+  } else if (m.name.startsWith('brace_forno') && m.map) {   // le crepe dell'immagine fanno luce
+    m.emissiveMap = m.map; m.emissive.setRGB(1, 0.85, 0.7); m.emissiveIntensity = BRACE_FORNO;
   }
 }
 
@@ -347,7 +348,7 @@ function condividiTexture(mat) {
 // geometria in metri per le collisioni (le posizioni meshopt sono quantizzate: si applica matrixWorld)
 // acqua del fossato e canne: si vedono ma non fermano il giocatore (nel fossato si cammina sul fondo, rallentati:
 // giocatore.js, ACQUA_FOSSATO); restano fuori dalla tinta unita per tenere il nome del materiale
-export const NON_SOLIDI = /^(acqua_fossato|canne)/;
+export const NON_SOLIDI = /^(acqua_fossato|canne|merci_(vicino|lontano))/;   // merce: i banchi sotto restano solidi
 // superfici dei passi (suoni.js): il materiale del triangolo sotto i piedi decide il suono. Ogni geometria di
 // collisione ricorda dove comincia ogni pezzo unito (primo vertice) e il suo materiale: la BVH riordina i triangoli
 // ma non i vertici, e posizioni e indici restano quelli di prima (pochi KB in piu' invece di un codice per vertice)
@@ -355,7 +356,7 @@ const MATERIALI_COLLISIONE = [];
 const _raggioSotto = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
 // materiale -> superficie (il primo che combacia); quelli non elencati non fanno passi (null)
 export const SUPERFICI = [
-  [/^(selciato|lastricato|pietra_|mattoni|intonaco_|coppi|ardesia|terracotta|ferro|bocca_forno|argilla_)/, 'pietra'],
+  [/^(selciato|lastricato|pietra_|mattoni|intonaco_|coppi|ardesia|terracotta|ferro|merci|brace_forno|argilla_)/, 'pietra'],
   [/^(assi|tavole|legno_|imposte_|insegna_legno|vimini)/, 'legno'],
   [/^(terra_web|terra_fossato|fango)/, 'terra'],
   [/^terra_erbosa/, 'terra_erbosa'],   // passi misti terra ed erba (suoni.js, PASSI.misti)
@@ -500,9 +501,61 @@ function nuovaMesh(geo, mat, nome, tessere = false) {
   return mesh;
 }
 
+// Merce del mercato (materiali merci_vicino, merci_lontano, merci_pezzi): una mesh sola, quindi una draw call, per tutti
+// i banchi della piazza. L'indice si ricompone quando cambia il banco vicino: i banchi entro MERCE_VICINO m usano i pezzi
+// interi, gli altri la versione semplice; tornando indietro si aspetta MERCE_ISTERESI m in piu' (niente sfarfallio).
+const MERCE_VICINO = 3.1, MERCE_ISTERESI = 0.5, MERCE_PIAZZA = 22, MERCE_OMBRA_MIN = 0.036;
+const tipoMerce = (nome) => (/^merci_(vicino|lontano|pezzi)/.exec(nome || '') || [])[1];
+class MercePiazza {
+  constructor(geos, mat, banchi) {
+    const g = unisci(geos.map((x) => x.g)), ind = g.index.array, pos = g.attributes.position.array;
+    this.banchi = banchi.map(([x, , z]) => ({ x, z, vicino: false }));
+    const liste = { pezzi: [], vicino: banchi.map(() => []), lontano: banchi.map(() => []) };
+    let i = 0;
+    for (const { g: src, tipo } of geos) {
+      for (const fine = i + src.index.count; i < fine; i += 3) {
+        const a = ind[i], b = ind[i + 1], c = ind[i + 2];
+        if (tipo === 'pezzi') { liste.pezzi.push(a, b, c); continue; }
+        const x = pos[3 * a], z = pos[3 * a + 2]; let k = 0, m = Infinity;
+        banchi.forEach((q, j) => { const d = (q[0] - x) ** 2 + (q[2] - z) ** 2; if (d < m) { m = d; k = j; } });
+        liste[tipo][k].push(a, b, c);
+      }
+    }
+    this.liste = { pezzi: Uint32Array.from(liste.pezzi), vicino: liste.vicino.map((l) => Uint32Array.from(l)), lontano: liste.lontano.map((l) => Uint32Array.from(l)) };
+    const tetto = this.liste.pezzi.length + banchi.reduce((s, _, k) => s + Math.max(liste.vicino[k].length, liste.lontano[k].length), 0);
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(tetto), 1)); g.index.setUsage(THREE.DynamicDrawUsage);
+    g.computeBoundingSphere(); g.computeBoundingBox();
+    this.mesh = nuovaMesh(g, mat, 'citta:mercato:merci_pezzi'); this.mesh.userData.quadrante = 'c'; this.mesh.castShadow = false; this.componi();
+    // ombre: sempre la versione semplice (copia di soli punti e indici, disegnata solo nelle mappe delle ombre)
+    // senza i triangoli minuscoli (acini, castagne): stanno in ceste e casse che l'ombra la fanno gia'
+    const lato = (a, b) => Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1], pos[3 * a + 2] - pos[3 * b + 2]), ombre = [];
+    for (const l of liste.lontano) for (let j = 0; j < l.length; j += 3) {
+      if (Math.max(lato(l[j], l[j + 1]), lato(l[j + 1], l[j + 2]), lato(l[j + 2], l[j])) > MERCE_OMBRA_MIN) ombre.push(l[j], l[j + 1], l[j + 2]);
+    }
+    const go = new THREE.BufferGeometry(); go.setAttribute('position', g.attributes.position); go.setIndex(ombre); go.boundingSphere = g.boundingSphere;
+    this.ombra = new THREE.Mesh(go, materialeOmbra(mat)); this.ombra.name = 'ombra:mercato'; this.ombra.castShadow = true; this.ombra.raycast = () => {};
+  }
+  componi() {
+    const ind = this.mesh.geometry.index; let n = 0;
+    const metti = (l) => { ind.array.set(l, n); n += l.length; };
+    metti(this.liste.pezzi);
+    this.banchi.forEach((b, k) => metti(b.vicino ? this.liste.vicino[k] : this.liste.lontano[k]));
+    ind.needsUpdate = true; this.mesh.geometry.setDrawRange(0, n);
+  }
+  aggiorna(p) {
+    let cambia = false;
+    for (const b of this.banchi) {
+      const v = Math.hypot(p.x - b.x, p.z - b.z) < MERCE_VICINO + (b.vicino ? MERCE_ISTERESI : 0);
+      if (v !== b.vicino) { b.vicino = v; cambia = true; }
+    }
+    if (cambia) this.componi();
+    return cambia;
+  }
+}
+
 async function unisciZona(radice, nomeZona, ombre, riquadro = 0) {
   radice.updateMatrixWorld(true);
-  const gruppi = new Map(), mNor = new THREE.Matrix3(), c = new THREE.Vector3(), mesh = [];
+  const gruppi = new Map(), mNor = new THREE.Matrix3(), c = new THREE.Vector3(), mesh = [], merce = [];
   radice.traverse((o) => { if (o.isMesh) mesh.push(o); });
   for (const o of mesh) {
     await pausa();
@@ -518,6 +571,11 @@ async function unisciZona(radice, nomeZona, ombre, riquadro = 0) {
     g.computeBoundingBox(); g.boundingBox.getCenter(c);
     const q = o.name.includes('campagna') ? 'c' : riquadro > 0 ? chiaveRiquadro(c.x, c.z, riquadro) : quadrante(c.x, c.z);
     let mat = o.material;
+    const tipo = tipoMerce(mat.name);
+    if (tipo && (tipo !== 'pezzi' || Math.hypot(c.x, c.z) < MERCE_PIAZZA)) {   // merce della piazza: vedi MercePiazza
+      if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+      merce.push({ g, tipo, mat }); continue;
+    }
     if (aTintaUnita(mat)) {
       const n = g.attributes.position.count, col = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) { col[3 * i] = mat.color.r; col[3 * i + 1] = mat.color.g; col[3 * i + 2] = mat.color.b; }
@@ -536,7 +594,7 @@ async function unisciZona(radice, nomeZona, ombre, riquadro = 0) {
       (ombre.get(kt) || ombre.set(kt, { mo, geos: [] }).get(kt)).geos.push(go);
     }
   }
-  const gruppo = new THREE.Group(); gruppo.name = nomeZona;
+  const gruppo = new THREE.Group(); gruppo.name = nomeZona; gruppo.userData.merce = merce;
   for (const { mat, q, tessere, geos } of gruppi.values()) {
     await pausa();
     const m = nuovaMesh(unisci(geos), mat, `${nomeZona}:${q}:${mat.name}`, tessere);
@@ -616,6 +674,11 @@ export class Citta {
       const m = nuovaMesh(geo, mat, `citta:${q}:${mat.name}`, t); m.userData.quadrante = q; citta.add(m);
       if (meshes.length > 1) meshes.forEach((m) => m.geometry.dispose());
     }
+    const merce = this.gruppiZone.flatMap((z) => z.userData.merce || []);
+    if (merce.length && this.info.banchi?.length) {
+      this.merce = new MercePiazza(merce, merce[0].mat, this.info.banchi); citta.add(this.merce.mesh); this.ombre.add(this.merce.ombra);
+      merce.forEach(({ g }) => g.dispose());
+    }
     for (const zona of this.gruppiZone) this.scena.remove(zona);
     this.gruppiZone = [citta]; this.scena.add(citta);
     // riquadri (livello telefono): scatola di ogni mesh per limitaVista (le posizioni sono gia' nel mondo)
@@ -650,6 +713,7 @@ export class Citta {
 
   limitaVista(pos, distanza) {
     let visibili = 0;
+    if (this.merce) this.merce.mesh.visible = Math.hypot(pos.x, pos.z) <= distanza + MERCE_PIAZZA;
     for (const { m, box } of this.riquadri) { m.visible = box.distanceToPoint(pos) <= distanza; visibili += m.visible; }
     return visibili;
   }

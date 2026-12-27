@@ -1,6 +1,6 @@
 # A cosa serve: confronta due firme scritte da firma_generatore.py e dice quali oggetti e quali stati casuali (RNG, RNG_D) sono cambiati.
 # uso: python strumenti\confronta_firme.py PRIMA.json DOPO.json [OGGETTO_DA_IGNORARE ...]
-#   (es. Insegna_Cinghiale, che cambia a ogni generazione). Esce con codice 1 se resta qualche differenza.
+#   (dal 27/12/2026 non serve piu' ignorare Insegna_Cinghiale: ora e' identica a ogni generazione). Esce con codice 1 se resta qualche differenza.
 import json, sys
 a = json.load(open(sys.argv[1])); b = json.load(open(sys.argv[2])); ignora = set(sys.argv[3:])
 print("stato prima:", a['stato']); print("stato dopo: ", b['stato'])
