@@ -505,13 +505,17 @@ function nuovaMesh(geo, mat, nome, tessere = false) {
 // i banchi della piazza. L'indice si ricompone quando cambia il banco vicino: i banchi entro MERCE_VICINO m usano i pezzi
 // interi, gli altri la versione semplice; tornando indietro si aspetta MERCE_ISTERESI m in piu' (niente sfarfallio).
 const MERCE_VICINO = 3.1, MERCE_ISTERESI = 0.5, MERCE_PIAZZA = 22, MERCE_OMBRA_MIN = 0.036;
-const tipoMerce = (nome) => (/^merci_(vicino|lontano|pezzi|orto_lontano|orto)/.exec(nome || '') || [])[1];
+const tipoMerce = (nome) => (/^merci_(vicino|lontano|pezzi|orto_lontano|orto|botteghe_vicino|botteghe)/.exec(nome || '') || [])[1];
 // Orti: stesso sistema, un'altra mesh (foglie a due facce). Le piante si scelgono a gruppi (celle di ORTO_CELLA m) entro
 // ORTO_VICINO m; oltre ORTO_VISTA m dagli orti (dietro le case, piante alte 30 cm) non si disegna niente.
+// Botteghe di Via Maestra: insegne e fondi ('pezzi') si disegnano entro BOTTEGHE_LONTANE m, la merce solo entro
+// BOTTEGA_VISTA m (oltre, guardando lungo la via, l'interno degli archi e' nascosto dal muro). L'ombra la fanno solo i
+// triangoli lunghi almeno BOTTEGA_OMBRA_MIN m: bracci, figure e pezzi grandi.
+const BOTTEGA_VISTA = 14, BOTTEGHE_LONTANE = 110, BOTTEGA_OMBRA_MIN = 0.2;
 const ORTO_CELLA = 2, ORTO_VICINO = 3.8, ORTO_VISTA = 45;
 class MercePiazza {
   // centri = banchi (o piante) come [x, y, z]; gruppo = per ogni centro il numero del suo gruppo (cambiano insieme)
-  constructor(geos, mat, centri, { nome = 'mercato', raggio = MERCE_VICINO, gruppo = centri.map((_, k) => k), vista = 0 } = {}) {
+  constructor(geos, mat, centri, { nome = 'mercato', raggio = MERCE_VICINO, gruppo = centri.map((_, k) => k), vista = 0, ombraDa = null, ombraMin = MERCE_OMBRA_MIN } = {}) {
     const banchi = []; this.raggio = raggio; this.vista = vista;
     centri.forEach((c, k) => (banchi[gruppo[k]] = banchi[gruppo[k]] || []).push(c));   // centro del gruppo: media
     banchi.forEach((l, k) => { banchi[k] = [0, 1, 2].map((i) => l.reduce((s, c) => s + c[i], 0) / l.length); });
@@ -536,8 +540,8 @@ class MercePiazza {
     // ombre: sempre la versione semplice (copia di soli punti e indici, disegnata solo nelle mappe delle ombre)
     // senza i triangoli minuscoli (acini, castagne): stanno in ceste e casse che l'ombra la fanno gia'
     const lato = (a, b) => Math.hypot(pos[3 * a] - pos[3 * b], pos[3 * a + 1] - pos[3 * b + 1], pos[3 * a + 2] - pos[3 * b + 2]), ombre = [];
-    for (const l of liste.lontano) for (let j = 0; j < l.length; j += 3) {
-      if (Math.max(lato(l[j], l[j + 1]), lato(l[j + 1], l[j + 2]), lato(l[j + 2], l[j])) > MERCE_OMBRA_MIN) ombre.push(l[j], l[j + 1], l[j + 2]);
+    for (const l of ombraDa ? [liste.pezzi, ...liste[ombraDa]] : liste.lontano) for (let j = 0; j < l.length; j += 3) {
+      if (Math.max(lato(l[j], l[j + 1]), lato(l[j + 1], l[j + 2]), lato(l[j + 2], l[j])) > ombraMin) ombre.push(l[j], l[j + 1], l[j + 2]);
     }
     const go = new THREE.BufferGeometry(); go.setAttribute('position', g.attributes.position); go.setIndex(ombre); go.boundingSphere = g.boundingSphere;
     this.ombra = new THREE.Mesh(go, materialeOmbra(mat)); this.ombra.name = 'ombra:' + nome; this.ombra.castShadow = true; this.ombra.raycast = () => {};
@@ -683,12 +687,17 @@ export class Citta {
       const m = nuovaMesh(geo, mat, `citta:${q}:${mat.name}`, t); m.userData.quadrante = q; citta.add(m);
       if (meshes.length > 1) meshes.forEach((m) => m.geometry.dispose());
     }
-    const tutta = this.gruppiZone.flatMap((z) => z.userData.merce || []), merce = tutta.filter((m) => !m.tipo.startsWith('orto'));
+    const tutta = this.gruppiZone.flatMap((z) => z.userData.merce || []), merce = tutta.filter((m) => !/^(orto|botteghe)/.test(m.tipo));
+    const botteghe = tutta.filter((m) => m.tipo.startsWith('botteghe')).map((m) => ({ ...m, tipo: m.tipo === 'botteghe' ? 'pezzi' : 'vicino' }));
     const piante = tutta.filter((m) => m.tipo.startsWith('orto')).map((m) => ({ ...m, tipo: m.tipo === 'orto' ? 'vicino' : 'lontano' }));
     if (piante.length && this.info.orti?.length) {
       const celle = new Map(), gruppo = this.info.orti.map(([x, z]) => { const k = Math.floor(x / ORTO_CELLA) + '|' + Math.floor(z / ORTO_CELLA); if (!celle.has(k)) celle.set(k, celle.size); return celle.get(k); });
       this.orti = new MercePiazza(piante, piante[0].mat, this.info.orti.map(([x, z]) => [x, 0, z]), { nome: 'orti', raggio: ORTO_VICINO, gruppo, vista: ORTO_VISTA });
       citta.add(this.orti.mesh); this.ombre.add(this.orti.ombra); piante.forEach(({ g }) => g.dispose());
+    }
+    if (botteghe.length && this.info.botteghe?.length) {
+      this.botteghe = new MercePiazza(botteghe, botteghe[0].mat, this.info.botteghe, { nome: 'botteghe', raggio: BOTTEGA_VISTA, vista: BOTTEGHE_LONTANE, ombraDa: 'vicino', ombraMin: BOTTEGA_OMBRA_MIN });
+      citta.add(this.botteghe.mesh); this.ombre.add(this.botteghe.ombra); botteghe.forEach(({ g }) => g.dispose());
     }
     if (merce.length && this.info.banchi?.length) {
       this.merce = new MercePiazza(merce, merce[0].mat, this.info.banchi); citta.add(this.merce.mesh); this.ombre.add(this.merce.ombra);

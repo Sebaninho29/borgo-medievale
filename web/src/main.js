@@ -426,7 +426,7 @@ function ciclo(t) {
   else if (!ventoFermo) uniformiVento.uTempo.value += dt;
   aggiornaVento(registra ? registra.passo : dt);
   if (VISTA) citta.limitaVista(camera.position, VISTA.distanza);
-  citta.orti?.aggiorna(camera.position); citta.merce?.aggiorna(camera.position);   // merce del banco vicino: pezzi interi (citta.js, MercePiazza)
+  citta.orti?.aggiorna(camera.position); citta.botteghe?.aggiorna(camera.position); citta.merce?.aggiorna(camera.position);   // merce del banco vicino: pezzi interi (citta.js, MercePiazza)
   if (pixelDaApplicare !== null) applicaPixel();
   renderer.info.reset(); triOmbre = 0;
   const q = misuraGPU ? iniziaMisuraGPU() : null;

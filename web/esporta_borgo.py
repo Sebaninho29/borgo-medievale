@@ -1224,6 +1224,8 @@ def main():
             ob.data = ob.data.copy()
         scelti.append(ob)
     # merce del mercato in due versioni (Merce_NN_pezzi e Merce_NN_lontano): il sito sceglie banco per banco (citta.js)
+    bot = bpy.data.objects.get('Botteghe_merce'); c = list(bot.get('centri_botteghe', [])) if bot else []   # centro di ogni bottega di Via Maestra: la merce si disegna solo da vicino
+    botteghe = [b2t(Vector((x, y, 0))) for x, y in zip(c[::2], c[1::2])]
     orti = []   # centro (x, z) di ogni pianta degli orti: il sito sceglie la versione da vicino o da lontano (citta.js)
     for o in scelti:
         c = list(o.get('centri', [])); orti += [[round(p[0], 2), round(p[2], 2)] for p in (b2t(Vector((x, y, 0))) for x, y in zip(c[::2], c[1::2]))]
@@ -1378,7 +1380,7 @@ def main():
         co = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', co); zv = co[2::3]
         verticali = np.repeat(np.abs(nz) < 0.3, quanti)
         t = np.clip(zv[vi] / 3.0, 0.0, 1.0); t = t * t * (3 - 2 * t)
-        pezzi = np.repeat(np.array([n.startswith(('merci_vicino', 'merci_lontano', 'merci_pezzi', 'merci_orto')) for n in [m.name if m else '' for m in me.materials]] or [False])[_indici_mat(me)], quanti)
+        pezzi = np.repeat(np.array([n.startswith(('merci_vicino', 'merci_lontano', 'merci_pezzi', 'merci_orto', 'merci_botteghe')) for n in [m.name if m else '' for m in me.materials]] or [False])[_indici_mat(me)], quanti)
         verticali &= ~pezzi   # i pezzi di merce tengono l'occlusione cotta
         if lontani[z]['merci_lontano'] and lontani[z]['merci_vicino']:
             vic = np.array(lontani[z]['merci_vicino']); posto = np.full(len(me.vertices), -1); posto[vic] = np.arange(len(vic))
@@ -1434,7 +1436,7 @@ def main():
         voci.append(dict(nome=z, file=z + ".gltf", triangoli=tri,
                          min=b2t((min(p.x for p in pts), max(p.y for p in pts), min(p.z for p in pts))),
                          max=b2t((max(p.x for p in pts), min(p.y for p in pts), max(p.z for p in pts)))))
-    dati = dict(zone=voci, impostori=info_imp, alberi=alberi, camere=camere, insegne=insegne, banchi=banchi, orti=orti)
+    dati = dict(zone=voci, impostori=info_imp, alberi=alberi, camere=camere, insegne=insegne, banchi=banchi, orti=orti, botteghe=botteghe)
     with open(os.path.join(PUBBLICO, "citta.json"), "w", encoding="utf-8") as f:
         json.dump(dati, f, separators=(',', ':'))
     print("Triangoli per zona:", {v['nome']: v['triangoli'] for v in voci})

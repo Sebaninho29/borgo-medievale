@@ -787,6 +787,8 @@ def crea_materiali():
     # merci dei banchi, sacchi aperti e interno del forno: un'immagine sola a caselle (CELLE_MERCI), creata da
     # strumenti/crea_texture_merci.py; il tono cambia da pezzo a pezzo
     pbr('merci', 'merci_banchi', tile=1.0, var=0.07, sporco=0.0, isola=True)
+    for n in ('merci_botteghe', 'merci_botteghe_vicino'):   # botteghe di Via Maestra: fondi e insegne / merce (sul sito solo da vicino)
+        pbr(n, 'merci_botteghe', tile=1.0, var=0.1, sporco=0.0, isola=True)
     for n in ('merci_pezzi', 'merci_vicino', 'merci_lontano', 'merci_orto', 'merci_orto_lontano'):   # pezzi interi: sempre / solo da vicino / solo da lontano (sito) / piante degli orti (foglie a due facce)
         pbr(n, 'merci_pezzi', tile=1.0, var=0.14, sporco=0.0, isola=True, rugo=0.05)
     m = pbr('brace_forno', 'brace_forno', tile=1.0, var=0.0, sporco=0.0)   # brace del forno: le crepe fanno luce
@@ -1809,6 +1811,8 @@ def edificio(nome, W, D, n, stile, tetto, M, coll, retro=True, bottega=False, la
                     segna_apertura(det, n0, a[0], (0, verso, 0), (pts, yface, a1, ax, I[mw], Mt))
                     if ia == ingresso:
                         INGRESSI.add(len(APERTURE))
+                if a[0] == 'bottega':
+                    BOTTEGHE.append((nome, M.copy(), W, a[1], a[2], a[4], -j))
                 if k == 0 and a[0] in ('porta', 'bottega'):   # spazio da lasciare libero davanti (liberi_davanti)
                     R3 = M.to_3x3()
                     ZONE_LIBERE.append((nome, a[0], len(APERTURE) if a[0] == 'porta' else None, M @ Vector((a[1], yface, 0.0)),
@@ -6444,6 +6448,23 @@ CELLE_PEZZI = {
     'lagenaria': (4, 6, 1, 1), 'farina': (5, 6, 1, 1), 'lardo': (6, 6, 2, 1), 'salume': (0, 7, 1, 1), 'pasta': (1, 7, 1, 1),
     'insalata': (2, 7, 1, 1), 'foglia_zucca': (3, 7, 1, 1), 'pane_b': (4, 7, 2, 1), 'pane_c': (6, 7, 1, 1), 'cotenna_lardo': (7, 7, 1, 1),
 }
+# botteghe di Via Maestra (merce, fondi e insegne): un'immagine loro, griglia 10 x 10; le caselle p_... sono copie di
+# quelle dei pezzi interi (pane, formaggi, uva), cosi' tutta la bottega sta in un materiale solo
+CELLE_BOTTEGHE = {
+    'p_pane': (8, 0, 2, 2), 'p_filone': (8, 2, 2, 1), 'p_pane_b': (8, 3, 2, 1), 'p_cotenna': (8, 4, 1, 2), 'p_pane_c': (9, 4, 1, 1), 'p_crosta': (9, 5, 1, 1),
+    'p_provola': (8, 6, 1, 1), 'p_uva_nera': (9, 6, 1, 1), 'p_uva_nera_b': (8, 7, 1, 1), 'p_uva_bianca': (9, 7, 1, 1), 'p_uva_bianca_b': (0, 8, 1, 1),
+    'p_formaggio_fresco': (1, 8, 1, 1), 'p_salume': (2, 8, 1, 1), 'p_pasta': (3, 8, 1, 1),
+    'legno_vecchio': (0, 0, 2, 2), 'intreccio': (2, 0, 2, 1), 'buio': (2, 1, 2, 1), 'legno': (4, 0, 2, 1), 'legno_scuro': (6, 0, 1, 1), 'legno_chiaro': (7, 0, 1, 1),
+    'ins_rosso': (4, 1, 1, 1), 'ins_verde': (5, 1, 1, 1), 'ins_ocra': (6, 1, 1, 1), 'ins_blu': (7, 1, 1, 1), 'ins_panna': (0, 2, 1, 1), 'ins_viola': (1, 2, 1, 1),
+    'ins_bruno': (2, 2, 1, 1), 'ferro': (3, 2, 1, 1), 'acciaio': (4, 2, 1, 1), 'ottone': (5, 2, 1, 1), 'rame': (6, 2, 1, 1), 'rame_scuro': (7, 2, 1, 1),
+    'peltro': (0, 3, 1, 1), 'cuoio': (1, 3, 1, 1), 'cuoio_scuro': (2, 3, 1, 1), 'cuoio_rosso': (3, 3, 1, 1), 'cuoio_nero': (4, 3, 1, 1), 'cera': (5, 3, 1, 1),
+    'cera_gialla': (6, 3, 1, 1), 'vetro_verde': (7, 3, 1, 1), 'vetro_ambra': (0, 4, 1, 1), 'pagine': (1, 4, 1, 1), 'corda': (2, 4, 1, 1), 'doghe': (3, 4, 1, 1),
+    'fondo_buio': (4, 4, 1, 1), 'feltro_grigio': (5, 4, 1, 1), 'feltro_verde': (6, 4, 1, 1), 'feltro_rosso': (7, 4, 1, 1), 'feltro_nero': (0, 5, 1, 1), 'erbe': (1, 5, 1, 1),
+    'fiori_secchi': (2, 5, 1, 1), 'grano': (3, 5, 1, 1), 'legumi': (4, 5, 1, 1), 'segale': (5, 5, 1, 1), 'lana': (6, 5, 1, 1), 'tela_grezza': (7, 5, 1, 1),
+    'terracotta': (0, 6, 1, 1), 'terracotta_scura': (1, 6, 1, 1), 'invetriata': (2, 6, 1, 1), 'maiolica': (3, 6, 1, 1), 'stoffa_rossa': (4, 6, 1, 1), 'stoffa_blu': (5, 6, 1, 1),
+    'stoffa_ocra': (6, 6, 1, 1), 'stoffa_verde': (7, 6, 1, 1), 'stoffa_panna': (0, 7, 1, 1), 'stoffa_vino': (1, 7, 1, 1), 'zafferano': (2, 7, 1, 1), 'cannella': (3, 7, 1, 1),
+    'pepe': (4, 7, 1, 1), 'robbia': (5, 7, 1, 1), 'farina': (6, 7, 1, 1),
+}
 # merce di ogni banco, da Bancarella_00 in poi (il giro parte dal banco a est e va in senso antiorario)
 MERCE_BANCHI = ('frutta', 'terrecotte', 'spezie', 'formaggi', 'stoffe', 'verdura', 'ceste', 'pane', 'pesce', 'carne')
 
@@ -6459,11 +6480,12 @@ class Merce:
         L = self.bm.faces.layers.int; self.sua = (L.get('uv_sua') or L.new('uv_sua')) if bm is not None else None   # vedi uv_finale
         self.uv = self.bm.loops.layers.uv.verify(); self.uv0 = (0.0, 0.0, 1.0)   # senza casella: spostamento e scala delle UV
 
+    uv_di = staticmethod(_uv_merce)   # le botteghe hanno un'altra immagine (classe Bottega)
     def faccia(self, vs, cella, st, liscio=True):
         f = self.bm.faces.new(vs); f.material_index = self.mi; f.smooth = liscio
         if self.sua is not None: f[self.sua] = 1
         for l, (s, t) in zip(f.loops, st):
-            l[self.uv].uv = _uv_merce(cella, s, t) if cella else (self.uv0[0] + s * self.uv0[2], self.uv0[1] + t * self.uv0[2])
+            l[self.uv].uv = self.uv_di(cella, s, t) if cella else (self.uv0[0] + s * self.uv0[2], self.uv0[1] + t * self.uv0[2])
         return f
 
     def griglia(self, anelli, cella, giro=1, chiusa=True, t=None, uvf=None, liscio=True):
@@ -7172,6 +7194,618 @@ def bancarella(nome, M, telo, coll, gradi=0.0):
     uv_finale(ob); ob.matrix_world = M; smussa(ob, 0.008)
     return botte_y
 
+# >>> botteghe
+# ---------------------------------------------------------------- botteghe di Via Maestra
+# Sistema locale di ogni bottega: x lungo la facciata (0 = mezzo dell'arco), y verso l'interno (0 = filo del muro), z in su.
+# Merce, fondo e insegna stanno tutti in un oggetto solo (Botteghe_merce), con numeri casuali propri (RNG non si tocca).
+class Bottega(Merce):
+    """Come Merce, con le caselle dell'immagine delle botteghe. h = mezza larghezza utile del banco, zb = cima dell'arco."""
+    uv_di = staticmethod(lambda cella, s, t: _uv_in(CELLE_BOTTEGHE[cella], s, t))
+    def __init__(self, rng, bm, M, w, zb):
+        super().__init__(rng, bm, 1, M); self.w = w;   # 0 = fondo e insegne (sempre), 1 = merce (il sito la disegna solo da vicino)
+        self.h = w / 2 - 0.07; self.zb = zb; self.pezzi = Pezzi(self); self.q = self.q0 = 0.8   # q = finezza dei tondi (scaffali: meno lati)
+    def tornio(self, prof, cella, c=(0, 0, 0), seg=12, giro=1, *a, **k):
+        super().tornio(prof, cella, c, max(6, 2 * round(seg * self.q / 2)), giro, *a, **k)
+    def tubo(self, pts, raggi, cella, seg=6, *a, **k):
+        super().tubo(pts, raggi, cella, max(3, round(seg * self.q)), *a, **k)
+    def mezzo_arco(self, z, bordo=0.0):
+        """Mezza larghezza dell'arco alla quota z."""
+        r = self.w / 2; zs = self.zb - r; return (r if z <= zs else math.sqrt(max(0, r * r - (z - zs) ** 2))) - bordo
+    def posti(self, n, a=None, b=None, scarto=0.18):
+        """n posti lungo il banco, a distanze irregolari."""
+        a = -self.h if a is None else a; b = self.h if b is None else b; q = (b - a) / n
+        return [a + q * (i + .5 + self.rng.uniform(-scarto, scarto)) for i in range(n)]
+    def in_(self, M, f, *a, **k):
+        """Esegue f con la matrice di lavoro spostata di M."""
+        prima = self.M; self.M = prima @ M
+        try: return f(*a, **k)
+        finally: self.M = prima
+    def sagoma(self, P, cella, sp, M=None, smusso=0.006):
+        """Figura piatta a spigoli smussati: P = contorno (u, v) in senso antiorario, nel piano xz di M, spessa sp."""
+        M = M or Matrix.Identity(4); P = [Vector((p[0], p[1])) for p in P]; n = len(P); D = []
+        for i in range(n):
+            a, b = (P[i] - P[i - 1]), (P[(i + 1) % n] - P[i]); a = a.normalized() if a.length else b.normalized(); b = b.normalized() if b.length else a
+            t = (a + b); t = t.normalized() if t.length > 1e-4 else a; D.append(Vector((-t.y, t.x)))
+        u0 = min(p.x for p in P); v0 = min(p.y for p in P); L = max(max(p.x for p in P) - u0, max(p.y for p in P) - v0, .12)
+        st = [((p.x - u0) / L, (p.y - v0) / L) for p in P]; Q = [p + d * smusso for p, d in zip(P, D)]; h = sp / 2; k = min(smusso, h * .8)
+        V = [[self.bm.verts.new(self.M @ (M @ Vector((p.x, y, p.y)))) for p in A] for A, y in ((Q, h), (P, h - k), (P, k - h), (Q, -h))]
+        for A, B in zip(V, V[1:]):
+            for i in range(n): j = (i + 1) % n; self.faccia((A[i], A[j], B[j], B[i]), cella, (st[i], st[j], st[j], st[i]), False)
+        self.faccia(V[3], cella, st, False); self.faccia(V[0][::-1], cella, st[::-1], False)
+    def anello(self, c, r, spesso, cella, M=None, seg=20, lati=6, da=0.0, a=2 * math.pi):
+        """Cerchio (o arco) di tondino nel piano xz."""
+        M = M or Matrix.Identity(4); n = max(7, round(seg * self.q)); f = [da + (a - da) * i / n for i in range(n + 1)]
+        self.tubo([M @ Vector((c[0] + r * math.cos(x), c[1], c[2] + r * math.sin(x))) for x in f], spesso, cella, lati)
+    def catena(self, a, b, maglia=0.045):
+        """Catena: maglie ovali girate una si' e una no."""
+        a, b = Vector(a), Vector(b); d = b - a; n = max(1, round(d.length / (maglia * .74))); d = d / n; z = d.normalized(); x = z.orthogonal().normalized(); y = z.cross(x)
+        for i in range(n):
+            m = a + d * (i + .5); s = x if i % 2 else y; q = maglia / 2
+            self.tubo([m + s * (q * .55 * math.cos(t)) + z * (q * math.sin(t)) for t in (2 * math.pi * k / 7 for k in range(8))], .0046, 'ferro', 3)
+
+def _uv_in(casella, s, t):
+    c, r, w, h = casella; m = MARGINE_CELLA
+    return ((c + m + s * (w - 2 * m)) / 10, 1 - (r + h - m - t * (h - 2 * m)) / 10)
+
+def _pezzi_nella_bottega(m):
+    """Pezzi interi dentro la geometria della bottega: le UV passano dalla casella dei pezzi alla sua copia p_..."""
+    n = len(m.bm.faces); m.pezzi.in_bm(1); m.bm.faces.ensure_lookup_table(); uv = m.uv
+    for f in m.bm.faces[n:]:
+        x = sum(l[uv].uv.x for l in f.loops) / len(f.loops) * 8; y = (1 - sum(l[uv].uv.y for l in f.loops) / len(f.loops)) * 8
+        nome, (c, r, w, h) = next((k, q) for k, q in CELLE_PEZZI.items() if q[0] <= x < q[0] + q[2] and q[1] <= y < q[1] + q[3]); C, R_, _, _ = CELLE_BOTTEGHE['p_' + nome]
+        for l in f.loops: u, v = l[uv].uv; l[uv].uv = ((C + u * 8 - c) / 10, 1 - (R_ + (1 - v) * 8 - r) / 10)
+
+def curva_bot(P, passi=5):
+    """Contorno chiuso morbido (Catmull-Rom); i punti con un terzo valore vero sono spigoli."""
+    n = len(P); R = []
+    for i in range(n):
+        p1, p2 = P[i], P[(i + 1) % n]; s1, s2 = len(p1) > 2, len(p2) > 2; p0 = p1 if s1 else P[i - 1]; p3 = p2 if s2 else P[(i + 2) % n]
+        if s1 and s2: R.append(p1[:2]); continue
+        for k in range(passi):
+            t = k / passi; R.append(tuple(.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3) for a, b, c, d in zip(p0[:2], p1[:2], p2[:2], p3[:2])))
+    return R
+def cerchio(r, n=28, c=(0, 0), sy=1.0): return [(c[0] + r * math.cos(2 * math.pi * i / n), c[1] + sy * r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+ZBANCO = 0.982                 # piano dei banchi delle botteghe
+
+# --- oggetti di mestiere ---
+def _scarpa(m, c, rot, s, cella, alto=0.3, R=None):
+    """Stivale o scarpa di cuoio: fette che girano dal gambale alla punta, suola e tacco."""
+    Mb = T(*c) @ RZ(rot) @ (R or Matrix.Identity(4)) @ Matrix.Scale(s, 4); an = [[Mb @ Vector((0, 0, max(.03, alto - .09)))]]
+    F = [(0, alto - .008, 0, .044, .05), (0, alto, 0, .053, .06)] + ([(0, alto * .62, 0, .049, .056)] if alto > .2 else []) + [(.002, .125, 0, .041, .05), (0, .09, 25, .042, .062), (-.002, .062, 48, .043, .074),
+         (.045, .05, 72, .045, .05), (.105, .042, 84, .05, .036), (.165, .034, 90, .047, .026), (.205, .027, 90, .027, .015)]
+    n = 12 if m.q > .6 else 7
+    for x, z, a, larga, alta in F:
+        a = math.radians(a); an.append([Mb @ Vector((x + alta * math.cos(f) * math.cos(a), -larga * math.sin(f), max(.013, z + alta * math.cos(f) * math.sin(a)))) for f in (2 * math.pi * i / n for i in range(n))])
+    an.append([Mb @ Vector((.222, 0, .022))]); m.griglia(an, cella)
+    S = curva_bot([(-.062, 0), (-.045, -.036), (.03, -.034), (.11, -.05), (.18, -.042), (.232, 0), (.18, .042), (.11, .05), (.03, .034), (-.045, .036)], 2)
+    if m.q < .6: return
+    m.sagoma(S, 'cuoio_nero', .014, Mb @ T(0, 0, .007) @ RX(math.pi / 2), .002); m.scatola((-.055, -.03, -.016), (0, .03, .002), 'cuoio_nero', Mb)
+def _libro(m, M, w, d, h, cella):
+    """Libro coricato: piatti di cuoio, dorso tondo con le nervature, fogli."""
+    m.scatola((-w / 2, -d / 2, 0), (w / 2, d / 2, .006), cella, M); m.scatola((-w / 2, -d / 2, h - .006), (w / 2, d / 2, h), cella, M)
+    m.scatola((-w / 2 + .006, -d / 2 + .008, .006), (w / 2 - .008, d / 2 - .008, h - .006), 'pagine', M)
+    m.tubo([M @ Vector((-w / 2, y, h / 2)) for y in (-d / 2, d / 2)], h / 2, cella, 8, .5)
+    for y in (-.3, 0, .3) if m.q > .6 else (): m.tubo([M @ Vector((-w / 2 - .001, y * d + q, h / 2)) for q in (-.004, .004)], h / 2 + .003, cella, 8, .5)
+def _candela(m, c, h, r, cella='cera', R=None):
+    m.tornio([(0, 0), (r, 0), (r * 1.02, h * .5), (r * .95, h - r * .5), (r * .5, h), (0, h)], cella, c, 8, 1, R); Mb = T(*c) @ (R or Matrix.Identity(4))
+    m.tubo([Mb @ Vector((0, 0, h - .002)), Mb @ Vector((.002, 0, h + .018))], .0022, 'cuoio_nero', 3)
+def _botticella(m, M, l, r):
+    """Botte coricata (asse lungo y di M) coi cerchi di ferro."""
+    B = M @ T(0, -l / 2, 0) @ RX(-math.pi / 2); prof = [(0, .012), (r * .8, .012), (r * .8, 0), (r * .86, 0), (r * .95, l * .2), (r, l * .5), (r * .95, l * .8), (r * .86, l), (r * .8, l), (r * .8, l - .012), (0, l - .012)]
+    m.tornio(prof, 'doghe', (0, 0, 0), 18, 1, B)
+    for q, k in ((.06, .885), (.24, .97), (.76, .97), (.94, .885)): m.tornio([(r * k - .004, l * q - .012), (r * k + .005, l * q - .012), (r * k + .005, l * q + .012), (r * k - .004, l * q + .012)], 'ferro', (0, 0, 0), 18, 1, B)
+def _cappello(m, c, tipo, cella, s=1.0, R=None):
+    P = {'largo': [(0, .02), (.09, .02), (.1, .012), (.19, 0), (.198, .006), (.19, .014), (.105, .026), (.098, .09), (.075, .135), (.03, .15), (0, .15)],
+         'alto': [(0, .02), (.09, .02), (.1, .01), (.15, .012), (.156, .02), (.148, .026), (.1, .03), (.088, .13), (.07, .22), (.04, .245), (0, .248)],
+         'tocco': [(0, .01), (.088, .01), (.096, 0), (.104, .012), (.106, .045), (.1, .055), (.122, .075), (.12, .1), (.08, .118), (0, .12)],
+         'cono': [(0, .02), (.09, .015), (.1, 0), (.112, .012), (.108, .04), (.09, .06), (.066, .15), (.034, .23), (.01, .275), (0, .28)]}[tipo]
+    m.tornio([(r * s, z * s) for r, z in P], cella, c, 20, 1, R, (1, .93), .03)
+def _ferro_cavallo(r=.07):
+    """Contorno di un ferro di cavallo aperto in basso."""
+    A = [math.radians(-58 + 296 * i / 16) for i in range(17)]; sc = lambda k, i: (1 - .1 * abs(i - 8) / 8) * k
+    return [(sc(r, i) * math.cos(a), r * 1.12 * math.sin(a)) for i, a in enumerate(A)] + [(sc(r * .66, i) * math.cos(a), r * .76 * math.sin(a)) for i, a in list(enumerate(A))[::-1]]
+def _lama(l, w): return curva_bot([(0, -w * .32, 1), (l * .12, -w * .5), (l * .62, -w * .5), (l, w * .42, 1), (l * .5, w * .5), (0, w * .4, 1)], 4)
+def _coltello(m, M, l, manico='legno_scuro', w=None):
+    """Coltello coricato nel piano xz di M, punta verso +x."""
+    w = w or l * .16; m.sagoma(_lama(l * .64, w), 'acciaio', .004, M, .0015); m.sagoma([(-.008, -w * .62), (.004, -w * .62), (.004, w * .6), (-.008, w * .6)], 'ottone', .02, M, .002)
+    m.tubo([M @ Vector((x * l, 0, z * w)) for x, z in ((-.012, 0), (-.1, .06), (-.22, 0), (-.33, -.1), (-.36, -.12))], [w * .34, w * .42, w * .34, w * .46, w * .3], manico, 8, .62)
+def _forbici(m, M, l, cella='acciaio', giro='ferro', apre=16):
+    """Forbici aperte: due lame incrociate e gli anelli, nel piano xz di M, punte in basso."""
+    for v in (1, -1):
+        Mv = M @ T(0, .004 * v * l / .3, 0) @ RY(math.radians(v * apre)); k = v
+        P = [(-.03 * k, .02), (-.034 * k, -.2), (0, -.58), (.022 * k, -.2), (.03 * k, .02)]; P = P if k > 0 else P[::-1]
+        m.sagoma([(a * l, b * l) for a, b in curva_bot([(p[0], p[1], 1) if i in (0, 2, 4) else p for i, p in enumerate(P)], 3)], cella, .013 * l / .3, Mv, .003 * l / .3)
+        m.tubo([Mv @ Vector((x * k * l, 0, z * l)) for x, z in ((0, .0), (.005, .1), (.03, .19))], .024 * l, giro, 7); m.anello((.055 * k * l, 0, .285 * l), .1 * l, .02 * l, giro, Mv, 18, 6)
+    m.tubo([M @ Vector((0, y * l, 0)) for y in (-.05, .05)], .024 * l, 'ottone', 8)
+def _mestolo(m, x, y, z, l, cella):
+    """Mestolo appeso per il manico."""
+    m.tubo([(x, y, z), (x, y + .012, z - .02), (x, y, z - .03), (x, y - .004, z - l)], .0055, cella, 5); r = .045
+    m.tornio([(0, 0), (r * .6, .008), (r, .035), (r * .97, .036), (r * .55, .012), (0, .005)], cella, (x, y - r, z - l - .034), 12)
+def _paiolo(m, c, r, cella='rame', manico=True, su=True):
+    m.tornio([(0, 0), (r * .55, .01 * r), (r * .9, r * .28), (r, r * .62), (r * .94, r * .98), (r * 1.05, r * 1.06), (r * 1.03, r * 1.1), (r * .9, r * 1.0), (r * .93, r * .62), (r * .8, r * .3), (0, r * .08)], cella, c, 20)
+    if manico: m.tubo([(c[0] + r * 1.0 * math.cos(a), c[1], c[2] + r * 1.02 + r * (1.0 if su else .25) * math.sin(a)) for a in (math.pi * k / 12 for k in range(13))], .007, 'ferro', 5)
+def _mortaio(m, c, r, cella='ottone', pestello='ottone', M=None):
+    R = M or Matrix.Identity(4)
+    m.tornio([(0, 0), (r * .8, 0), (r * .84, r * .14), (r * .55, r * .26), (r * .52, r * .38), (r * .78, r * .62), (r * .9, r * 1.2), (r * 1.08, r * 1.5), (r * 1.06, r * 1.58), (r * .92, r * 1.5), (r * .72, r * .75), (0, r * .6)], cella, c, 20, 1, R)
+    a, b = Vector((-.1 * r, 0, .72 * r)), Vector((1.15 * r, .1 * r, 2.55 * r)); Mb = R @ T(*c)
+    m.tubo([Mb @ a.lerp(b, t) for t in (0, .1, .22, .5, .82, .88, .97, 1)], [r * k for k in (.16, .24, .15, .1, .12, .2, .2, .1)], pestello, 10)
+def _bilancia(m, c, h, l, r):
+    """Bilancia da banco: colonna, giogo un poco inclinato, due piatti appesi."""
+    x, y, z = c; m.tornio([(0, 0), (.075, 0), (.08, .012), (.03, .03), (.014, .06), (.011, h * .5), (.018, h * .52), (.011, h * .55), (.01, h - .02), (.02, h), (0, h + .035)], 'ottone', c, 12); k = .05
+    m.tubo([(x - l, y, z + h - .02 - k * l), (x - l * .4, y, z + h - .012), (x, y, z + h - .01), (x + l * .4, y, z + h - .004), (x + l, y, z + h - .02 + k * l)], [.005, .008, .012, .008, .005], 'ottone', 6)
+    for s in (-1, 1):
+        zz = z + h - .02 + s * k * l; zp = zz - h * .62
+        for a in (.5, 2.6, 4.7): m.tubo([(x + s * l, y, zz), (x + s * l + r * math.cos(a), y + r * math.sin(a), zp + .018)], .0018, 'ferro', 3)
+        m.tornio([(0, 0), (r * .6, .004), (r, .02), (r * .98, .022), (r * .55, .008), (0, .004)], 'ottone', (x + s * l, y, zp), 16)
+def _fiasco(m, c, s, cella, tappo=True):
+    m.tornio([(r * s, z * s) for r, z in [(0, 0), (.05, 0), (.062, .02), (.06, .075), (.035, .11), (.017, .135), (.016, .185), (.022, .19), (.02, .198), (0, .198)]], cella, c, 12)
+    if tappo: m.tornio([(0, .19 * s), (.012 * s, .19 * s), (.014 * s, .215 * s), (0, .218 * s)], 'legno_chiaro', c, 7)
+def _albarello(m, c, s, cella='maiolica'):
+    m.tornio([(r * s, z * s) for r, z in [(0, 0), (.048, 0), (.055, .012), (.045, .035), (.042, .09), (.046, .14), (.055, .16), (.04, .175), (.044, .19), (.036, .19), (0, .186)]], cella, c, 14)
+    m.tornio([(r * s, z * s) for r, z in [(0, .186), (.05, .186), (.048, .2), (.02, .208), (0, .21)]], 'tela_grezza', c, 10)
+def _mazzo(m, x, y, z, l, cella, r=.05):
+    """Mazzo di erbe appeso a testa in giu': gambi legati e ciuffi storti."""
+    g = m.rng; m.tubo([(x, y, z), (x, y, z - l * .3)], .011, 'corda', 6)
+    for i in range(9):
+        a = i * 2.4 + g.uniform(-.3, .3); q = r * (.35 + .65 * (i % 3) / 2); X = [(x, y, z - l * .22), (x + q * .5 * math.cos(a), y + q * .5 * math.sin(a), z - l * .5), (x + q * math.cos(a), y + q * math.sin(a), z - l * g.uniform(.8, 1.0))]
+        m.tubo(X + [(X[-1][0] + .004, X[-1][1], X[-1][2] - .03)], [.004, .016, .02, .004], cella, 5)
+def _corda_matassa(m, c, r, cella='corda'):
+    for k in range(3): m.tubo([(c[0] + (r - .006 * k) * math.cos(a), c[1] + (r - .006 * k) * math.sin(a), c[2] + .012 + .02 * k + .004 * math.sin(3 * a + k)) for a in (2 * math.pi * i / 18 for i in range(19))], .012, cella, 6)
+def _cinghia(m, x, y, z, l, w, cella):
+    """Cintura appesa a un gancio, piegata in due, con la fibbia di ottone."""
+    P = [(x - w, y, z - l), (x - w * .9, y, z - l * .5), (x - w * .55, y, z - .03), (x, y, z), (x + w * .55, y, z - .03), (x + w * .9, y, z - l * .45), (x + w * 1.05, y, z - l * .86)]; an = []
+    for i, p in enumerate(P): an.append([(p[0] + a * .5, p[1] + b, p[2] - abs(a) * .2) for a, b in ((-.004, -.017), (.004, -.017), (.004, .017), (-.004, .017))])
+    m.griglia([[P[0]] * 4] + an + [[P[-1]] * 4], cella, liscio=False); m.anello((x - w, y, z - l - .02), .021, .0045, 'ottone', T(x - w, y, 0) @ RZ(math.pi / 2) @ T(-x + w, -y, 0), 10, 5)
+def _bicchiere(m, c, s, cella): m.tornio([(r * s, z * s) for r, z in [(0, 0), (.032, 0), (.034, .006), (.03, .012), (.036, .095), (.033, .095), (.027, .02), (0, .016)]], cella, c, 12)
+def _moneta(m, c, n, r, cella):
+    g = m.rng; z = c[2]
+    for _ in range(n): m.tornio([(0, 0), (r, 0), (r, .0045), (0, .0045)], cella, (c[0] + g.uniform(-.002, .002), c[1] + g.uniform(-.002, .002), z), 9); z += .0048
+def _tunica(m, M, cella, bordo):
+    """Tunica appesa a una stampella: corpo svasato con le pieghe, maniche, scollo."""
+    P = curva_bot([(-.05, .0, 1), (-.13, -.02), (-.3, -.2), (-.33, -.27, 1), (-.25, -.31, 1), (-.13, -.18), (-.14, -.4), (-.2, -.72, 1), (-.1, -.74), (0, -.725), (.1, -.745), (.2, -.72, 1), (.14, -.4), (.13, -.18), (.25, -.31, 1), (.33, -.27, 1), (.3, -.2), (.13, -.02), (.05, 0, 1), (0, -.035)], 3)
+    m.sagoma(P, cella, .045, M, .014); m.sagoma([(-.205, -.725), (.205, -.725), (.198, -.69), (-.198, -.69)], bordo, .054, M, .003)
+    m.tubo([M @ Vector(p) for p in ((-.16, 0, -.03), (0, 0, .015), (.16, 0, -.03))], .009, 'legno_chiaro', 6); m.tubo([M @ Vector(p) for p in ((0, 0, .015), (0, 0, .06), (.018, 0, .08), (.03, 0, .06))], .004, 'ferro', 4)
+
+# --- fondo: stanza in ombra con due scaffali ---
+def fondo_bottega(m, scaffale, ripiani=(1.3, 1.74)):
+    """Dietro il banco: cornice di legno, fianchi e volta di tavole affumicate che finiscono nel buio, scaffali con la merce."""
+    r = m.w / 2 - .012; zs = m.zb - m.w / 2; n = 12
+    def giro(q, y): return [(q, y, .0), (q, y, zs)] + [(q * math.cos(math.pi * i / n), y, zs + q * math.sin(math.pi * i / n)) for i in range(1, n)] + [(-q, y, zs), (-q, y, .0)]
+    di_prima, m.mi = m.mi, 0; A, B = giro(r, .66), giro(r, 1.18); k = len(A) - 1; m.griglia([A, B], 'buio', chiusa=False, liscio=False, uvf=lambda j, i: ((i * .5) % 1.0 if i < k else 1.0, float(j)))
+    F = [m.bm.verts.new(m.M @ Vector(p)) for p in B]; m.faccia(F, 'fondo_buio', [((p[0] / r + 1) / 2, p[2] / m.zb) for p in B], False)
+    C = [giro(r, .61), giro(r - .055, .61), giro(r - .055, .68), giro(r, .68)]; m.griglia([[c[i] for c in C] for i in range(len(C[0]))], 'legno_scuro', liscio=False)   # cornice
+    for z in ripiani: a = m.mezzo_arco(z + .2, .03); m.scatola((-a, .95, z - .028), (a, 1.17, z), 'legno_scuro')
+    m.mi = di_prima
+    for z in ripiani:
+        a = m.mezzo_arco(z + .2, .03)
+        n = max(3, round(a / .135)); vuoto = m.rng.randrange(1, n); m.q = .5   # un posto vuoto per ripiano, distanze irregolari
+        for i, x in enumerate(m.posti(n, -a + .03, a - .03, .17)):
+            if i != vuoto: scaffale(m, x, z, i)
+        m.q = m.q0
+def asta(m, z=2.2, y=.3):
+    """Ferro di traverso sotto l'arco, per la merce appesa."""
+    a = m.mezzo_arco(z); m.tubo([(-a - .03, y, z), (a + .03, y, z)], .011, 'ferro', 7); return a - .1, y, z
+def gancio(m, x, y, z): m.tubo([(x, y, z + .012), (x, y - .013, z + .004), (x, y - .012, z - .02), (x, y, z - .032)], .0035, 'ferro', 4)
+
+# --- i mestieri: ognuno riempie banco, arco e scaffali ---
+def bot_calzolaio(m):
+    g = m.rng; C = ('cuoio', 'cuoio_scuro', 'cuoio_rosso', 'cuoio_nero')
+    fondo_bottega(m, lambda m, x, z, i: _scarpa(m, (x, 1.07, z), -math.pi / 2 + g.uniform(-.2, .2), .9, C[(i * 3 + int(z * 9)) % 4] if (i + int(z * 5)) % 3 else 'legno_chiaro', .2 if i % 2 else .11))
+    for i, (x, y, r) in enumerate(((-.72, .3, -1.1), (-.12, .36, -1.75), (.5, .27, -1.25))):
+        for s in (-1, 1): a = r + g.uniform(-.14, .14); _scarpa(m, (x * m.h + s * .068 * math.sin(-r), y + s * .05 * math.cos(r) + g.uniform(-.02, .02), ZBANCO), a, 1.05, C[i], (.33, .12, .25)[i])
+    m.tubo([(m.h - .3, .13, ZBANCO + .016), (m.h - .06, .2, ZBANCO + .016)], .012, 'legno_chiaro', 7); m.scatola((-.05, -.017, -.014), (.045, .017, .018), 'ferro', T(m.h - .06, .2, ZBANCO + .018) @ RZ(1.85))
+    a, y, z = asta(m)
+    for i, x in enumerate((-a * .55, a * .62)):
+        gancio(m, x, y, z)
+        for s in (-1, 1): m.tubo([(x, y, z - .03), (x + s * .05, y, z - .13)], .003, 'cuoio_nero', 3); _scarpa(m, (x + s * .055, y, z - .42 - .03 * s), -1.57 + s * .4, .95, ('cuoio', 'cuoio_rosso')[i], .29)
+def bot_sarto(m):
+    g = m.rng; C = ('stoffa_rossa', 'stoffa_blu', 'stoffa_ocra', 'stoffa_verde', 'stoffa_vino', 'stoffa_panna')
+    def pila(m, x, z, i):
+        q = z
+        for k in range(g.randint(3, 5)): h = g.uniform(.028, .042); m.scatola((-.095, -.08, 0), (.095, .08, h), C[(i * 2 + k) % 6], T(x + g.uniform(-.008, .008), 1.07, q) @ RZ(g.uniform(-.08, .08))); q += h + .002
+    fondo_bottega(m, pila)
+    for k, (x, y, q) in enumerate(((-.62, .22, 0), (-.6, .38, 0), (-.63, .3, .125))): _rotolo(m, (x * m.h - .24, y, ZBANCO + .072 + q), (x * m.h + .24, y + g.uniform(-.03, .03), ZBANCO + .072 + q), .07, C[k])
+    m.scatola((.02, .1, ZBANCO), (.36, .55, ZBANCO + .012), 'lana'); m.telo_appeso(.02, .36, -.0, ZBANCO + .012, .66, 'lana', 2); m.scatola((.02, -.004, ZBANCO + .002), (.36, .12, ZBANCO + .012), 'lana')
+    _forbici(m, T(.2, .3, ZBANCO + .026) @ RZ(.5) @ RX(-math.pi / 2), .3)
+    for i in range(5):
+        x = m.h - .05 - .075 * (i % 3); y = .2 + .11 * (i // 3) + g.uniform(-.015, .015); m.tornio([(0, 0), (.026, 0), (.026, .008), (.013, .012), (.021, .022), (.021, .05), (.013, .06), (.026, .064), (.026, .072), (0, .072)], C[i], (x, y, ZBANCO), 10)
+    a, y, z = asta(m); _tunica(m, T(-a * .42, y, z - .07) @ RZ(.12), 'feltro_verde', 'lana'); _tunica(m, T(a * .56, y + .02, z - .07) @ RZ(-.2) @ Matrix.Scale(.82, 4), 'feltro_rosso', 'cuoio_scuro')
+def bot_granaglie(m):
+    g = m.rng; K = ('grano', 'legumi', 'segale', 'farina')
+    fondo_bottega(m, lambda m, x, z, i: _sacchetto(m, (x, 1.06, z), g.uniform(.055, .072), g.uniform(.1, .15), K[i % 4]) if i % 3 else m.tornio([(0, .004), (.055, 0), (.055, .1), (.049, .1), (.047, .02), (0, .02)], 'legno_chiaro', (x, 1.06, z), 14))
+    for i, x in enumerate(m.posti(3, -m.h + .02, m.h - .02, .06)):   # sacchi arrotolati: granaglie quasi in piano, scavate dalla sassola, e chicchi veri sopra
+        r, h, y = (.165, .145, .16)[i], (.25, .19, .21)[i], .36 + g.uniform(-.03, .03); c = (x, y, ZBANCO); f = g.uniform(0, 6)
+        m.tornio([(0, 0), (r * .88, 0), (r * 1.05, h * .25), (r, h * .7), (r * .93, h * .92), (r * 1.09, h * .88), (r * 1.13, h * .97), (r * 1.02, h * 1.06), (r * .88, h * .97), (r * .87, h * .84)], 'tela_grezza', c, 20, 2, storto=.04)
+        quota = lambda q, a: ZBANCO + h * .87 + .022 * (1 - q) + .02 * q * math.cos(a - f) - .02 * math.exp(-((q - .35) / .25) ** 2) * (1 + math.cos(a - f + 2))
+        m.griglia([[(x + r * .9 * q * math.cos(a), y + r * .9 * q * math.sin(a), quota(q, a)) for a in (2 * math.pi * j / 16 for j in range(16))] for q in (1, .7, .4)] + [[(x, y, quota(0, 0))]], K[i],
+                  uvf=lambda k, j: (.5 + .5 * (1, .7, .4, 0)[k] * math.cos(2 * math.pi * j / 16), .5 + .5 * (1, .7, .4, 0)[k] * math.sin(2 * math.pi * j / 16)))
+        for _ in range(26): q, a = math.sqrt(g.random()) * .88, g.uniform(0, 6.28); d = (.0085, .0125, .0075)[i]; m.in_(T(x + r * .9 * q * math.cos(a), y + r * .9 * q * math.sin(a), quota(q, a) + d * .4) @ _caso(g, .5), m.palla, (0, 0, 0), d, ('legno_chiaro', 'cuoio', 'ins_bruno')[i], (1.5 if i != 1 else 1.1, .8, .7), None, 5, 3)
+    for x, y, r in ((-m.h * .36, .13, .06), (m.h * .72, .12, .045)):   # misure di legno (staio e mezzetto), colme a filo
+        m.tornio([(0, .004), (r, 0), (r, r * 1.3), (r * .9, r * 1.3), (r * .88, r * .25), (0, r * .25)], 'legno_chiaro', (x, y, ZBANCO), 14); m.tornio([(r * .89, r * 1.12), (r * .4, r * 1.17), (0, r * 1.14)], 'legumi', (x, y, ZBANCO), 14, alto=True)
+        for q in (.25, 1.05): m.tornio([(r, r * q), (r + .003, r * q), (r + .003, r * (q + .14)), (r, r * (q + .14))], 'ferro', (x, y, ZBANCO), 14)
+    m.tubo([(-.02, .1, ZBANCO + .02), (.09, .13, ZBANCO + .02)], .011, 'legno_chiaro', 6); m.tornio([(0, 0), (.03, .01), (.042, .05), (.045, .11), (.04, .11), (.03, .03), (0, .015)], 'legno_chiaro', (.09, .13, ZBANCO + .022), 10, 1, RZ(.3) @ RY(math.pi / 2), (.6, 1))
+    a, y, z = asta(m)
+    for x in (-a * .6, a * .15, a * .7):   # mazzi di spighe
+        m.tubo([(x, y, z), (x, y, z - .16)], .014, 'corda', 6)
+        for i in range(12):
+            q = i * 2.4; d = .018 + .045 * (i % 4) / 3; e = (x + d * math.cos(q), y + d * math.sin(q), z - .3 - .05 * g.random()); m.tubo([(x, y, z - .12), e], .0022, 'legno_chiaro', 3); m.tubo([e, (e[0], e[1], e[2] - .02), (e[0] * 1.0, e[1], e[2] - .055), (e[0], e[1], e[2] - .08)], [.003, .009, .008, .002], 'grano', 5)
+def bot_cambiavalute(m):
+    g = m.rng
+    def cose(m, x, z, i):
+        if i % 3 == 0: m.tornio([(0, 0), (.055, 0), (.068, .03), (.055, .075), (.022, .1), (.034, .125), (0, .115)], 'cuoio', (x, 1.06, z), 12, storto=.05)
+        elif i % 3 == 1: _libro(m, T(x, 1.06, z) @ RZ(1.57), .17, .13, .05, 'cuoio_rosso'); _libro(m, T(x, 1.06, z + .05) @ RZ(1.45), .15, .12, .04, 'cuoio_scuro')
+        else: m.cassa((x, 1.06, z), .17, .14, .1); m.scatola((-.09, -.075, .1), (.09, .075, .118), 'legno_scuro', T(x, 1.06, z))
+    fondo_bottega(m, cose)
+    _bilancia(m, (-m.h * .5, .33, ZBANCO), .46, .2, .085); x = m.h * .62   # scrigno aperto con le monete
+    m.cassa((x, .4, ZBANCO), .36, .22, .15); m.scatola((-.18, 0, 0), (.18, .018, .2), 'legno', T(x, .5, ZBANCO + .15) @ RX(-.25))
+    for q in (-.12, .12): m.scatola((x + q - .014, .285, ZBANCO), (x + q + .014, .291, ZBANCO + .152), 'ferro'); m.scatola((q - .014, -.004, 0), (q + .014, .022, .2), 'ferro', T(x, .5, ZBANCO + .15) @ RX(-.25))
+    for i in range(16): a, d = i * 2.4, .1 * math.sqrt(i / 16); m.tornio([(0, 0), (.021, 0), (.021, .004), (0, .004)], 'ottone' if i % 4 else 'peltro', (x + 1.4 * d * math.cos(a), .4 + .8 * d * math.sin(a), ZBANCO + .1 + .003 * i % .02), 9, 1, _caso(g, .35))
+    m.scatola((-.17, -.1, 0), (.17, .1, .006), 'feltro_verde', T(.02, .2, ZBANCO) @ RZ(.06))
+    for i in range(7): _moneta(m, (-.11 + .052 * i % .26, .14 + .05 * (i % 3) + .008 * i % .02, ZBANCO + .006), g.randint(2, 8), .017 + .004 * (i % 2), 'ottone' if i % 3 else 'peltro')
+    a, y, z = asta(m)
+    for i, x in enumerate((-a * .75, -a * .1, a * .5, a * .8)): m.tubo([(x, y, z), (x, y, z - .1)], .0035, 'cuoio_nero', 3); m.tornio([(0, 0), (.045, .008), (.062, .045), (.045, .09), (.018, .11), (.032, .135), (0, .125)], ('cuoio', 'cuoio_rosso', 'cuoio_scuro', 'stoffa_verde')[i], (x, y, z - .225), 12, storto=.05)
+def bot_vasaio(m):
+    g = m.rng; K = ('terracotta', 'invetriata', 'terracotta_scura', 'maiolica')
+    fondo_bottega(m, lambda m, x, z, i: _vaso(m, (x, 1.06, z), .72, ('brocca', 'orcio', 'pentola')[(i + int(z * 3)) % 3], K[(i + int(z * 7)) % 4]))
+    _vaso(m, (-m.h + .17, .38, ZBANCO), 1.15, 'orcio', 'terracotta'); _vaso(m, (-m.h * .3, .3, ZBANCO), 1.25, 'brocca', 'invetriata'); _vaso(m, (m.h * .12, .43, ZBANCO), 1.1, 'brocca', 'terracotta_scura'); _vaso(m, (m.h - .16, .36, ZBANCO), 1.15, 'pentola', 'terracotta')
+    for k in range(5): _vaso(m, (m.h * .36 + g.uniform(-.006, .006), .19, ZBANCO + .024 * k), .95, 'scodella', K[(k + 1) % 4])
+    for k in range(4): _vaso(m, (-m.h * .62 + g.uniform(-.006, .006), .15, ZBANCO + .016 * k), .72, 'piatto', K[(3 * k) % 4])
+    a, y, z = asta(m)
+    for x, c in ((-a * .7, 1), (-a * .05, 0), (a * .68, 3)): m.spago((x, y, z), (x, y, z - .2)); _vaso(m, (x, y, z - .44), .95, 'brocca', K[c])
+def bot_candelaio(m):
+    g = m.rng
+    def scaf(m, x, z, i):
+        if i % 2: m.tornio([(0, 0), (.055, 0), (.06, .02), (.05, .035), (0, .035)], 'cera_gialla', (x, 1.05, z), 14); m.tornio([(0, 0), (.05, 0), (.054, .018), (.045, .032), (0, .032)], 'cera_gialla', (x + .006, 1.05, z + .036), 14)
+        else:
+            for q in range(4): _candela(m, (x - .035 + .024 * q, 1.03 + .02 * (q % 2), z), g.uniform(.12, .2), .01)
+    fondo_bottega(m, scaf)
+    for x, y, h, r in ((-.8, .36, .26, .021), (-.62, .22, .2, .019), (-.5, .42, .31, .023), (.62, .4, .24, .034), (.84, .3, .17, .034)):   # candele in piedi nei piattelli
+        x *= m.h; m.tornio([(0, 0), (.045, 0), (.06, .014), (.057, .017), (.04, .006), (.026, .008), (.027, .03), (.022, .03), (0, .012)], 'ottone' if r < .03 else 'terracotta_scura', (x, y, ZBANCO), 14); _candela(m, (x, y, ZBANCO + .012), h, r, 'cera' if r < .03 else 'cera_gialla')
+    for k in range(9):   # fascio di candele legato
+        lv = 0 if k < 4 else 1 if k < 7 else 2; q = (k - (0, 4, 7)[lv] - (1.5, 1, .5)[lv]) * .031; _candela(m, (-.13 + g.uniform(-.012, .012), .27 + q, ZBANCO + .016 + .027 * lv), .27, .0145, 'cera', RZ(-.12) @ RY(math.pi / 2))
+    m.tornio([(.052, -.008), (.056, -.008), (.056, .008), (.052, .008)], 'corda', (.01, .26, ZBANCO + .04), 10, 1, RZ(-.12) @ RY(math.pi / 2), (.75, 1.05))
+    a, y, z = asta(m); n = 11   # candele appena colate, a coppie sullo stoppino
+    for i in range(n):
+        x = -a + 2 * a * i / (n - 1) + g.uniform(-.012, .012)
+        if i in (3, 7): continue
+        for s in (-1, 1): h = g.uniform(.2, .27); m.tubo([(x, y, z + .012), (x, y + s * .02, z - .05)], .002, 'corda', 3); m.tornio([(0, 0), (.0125, .006), (.012, h * .6), (.008, h), (0, h + .01)], 'cera' if i % 4 else 'cera_gialla', (x, y + s * .02, z - .05 - h), 8)
+def _ciambella(m, M, r, spesso, cella='legno_chiaro'):
+    p = m.pezzi; n, k = 16, 7; f = Forma(); a = [[(r + spesso * math.cos(b) * (1 + .06 * math.sin(3 * t))) for t in (2 * math.pi * i / n for i in range(n))] for b in (2 * math.pi * j / k for j in range(k + 1))]
+    f.rete(np.array([[(a[j][i] * math.cos(2 * math.pi * i / n), a[j][i] * math.sin(2 * math.pi * i / n), spesso * .8 * math.sin(2 * math.pi * j / k)) for i in range(n)] for j in range(k + 1)]), 'filone'); p.grezza(f, M)
+def bot_fornaio(m):
+    g = m.rng; p = m.pezzi; P = list(PAGNOTTE)
+    def pag(x, y, z, r, i, q=2, R=None): p.metti(P[i % 5], PAGNOTTE[P[i % 5]][0], T(x, y, z + .5 * r) @ (R or RZ(g.uniform(0, 6))) @ Matrix.Scale(r, 4), q, False)
+    fondo_bottega(m, lambda m, x, z, i: pag(x, 1.05, z, .082, i + int(z * 4), 0))
+    for i, (x, y, r) in enumerate(((-.8, .4, .125), (-.52, .2, .11), (-.3, .42, .13), (.02, .22, .115))): pag(x * m.h, y, ZBANCO, r, i)
+    pag(-.53 * m.h, .41, ZBANCO + .118, .11, 4)
+    c = (m.h * .62, .34, ZBANCO); m.cesta(c, .21, .13)   # cesta coi filoni in piedi e le pagnottelle
+    for i in range(5): a = i * 1.26; p.metti('filone', 'filone', T(c[0] + .075 * math.cos(a), c[1] + .06 * math.sin(a), ZBANCO + .19) @ RZ(a) @ RY(-1.2) @ Matrix.Scale(.05, 4), 1, False)
+    a, y, z = asta(m)
+    for i, x in enumerate((-a * .8, -a * .52, -a * .2, a * .3, a * .58, a * .86)): _ciambella(m, T(x, y, z - .068) @ RZ(g.choice((-1, 1)) * g.uniform(.45, .8)) @ RY(math.pi / 2) @ RX(g.uniform(-.1, .1)), .082, .026)
+def bot_coltellinaio(m):
+    g = m.rng; Mn = ('legno_scuro', 'cuoio_rosso', 'legno_chiaro', 'cuoio_nero')
+    def scaf(m, x, z, i):
+        if i % 2: m.tornio([(0, 0), (.036, 0), (.036, .012), (.012, .03), (.012, .06), (.04, .075), (.036, .1), (0, .1)], 'peltro', (x, 1.05, z), 12)
+        else: m.cassa((x, 1.05, z), .15, .12, .05); [_coltello(m, T(x - .03 + .03 * k, 1.05, z + .09) @ RY(math.pi / 2), .17, Mn[k]) for k in range(3)]
+    fondo_bottega(m, scaf, (1.24,)); a = m.mezzo_arco(2.1, .1)   # rastrelliera a muro con le lame in vista
+    m.scatola((-a, 1.135, 1.5), (a, 1.165, 2.02), 'legno_vecchio')
+    for i, x in enumerate(m.posti(6, -a + .03, a - .03, .06)): _coltello(m, T(x, 1.11, 1.86) @ RY(math.pi / 2), .42 if i % 2 else .52, Mn[i % 4], .05)
+    m.scatola((-m.h * .92, .12, ZBANCO), (m.h * .25, .53, ZBANCO + .007), 'stoffa_vino')
+    for i in range(6): t = (i - 2.5) / 5; _coltello(m, T(-m.h * .34 + .52 * t * m.h * 1.55, .2 + .05 * abs(t) * 2, ZBANCO + .02) @ RZ(math.pi / 2 - t * .75 + g.uniform(-.06, .06)) @ RX(math.pi / 2), .3 + .05 * (i % 3), Mn[(i * 3) % 4])
+    x = m.h * .64; Mr = T(x, .34, ZBANCO + .2) @ RZ(.35)   # mola a manovella sul cavalletto
+    m.tornio([(0, -.03), (.15, -.03), (.155, -.024), (.155, .024), (.15, .03), (0, .03)], 'peltro', (0, 0, 0), 26, 1, Mr @ RX(math.pi / 2)); m.tubo([Mr @ Vector((0, q, 0)) for q in (-.09, .09)], .011, 'ferro', 6)
+    m.tubo([Mr @ Vector(p_) for p_ in ((0, -.085, 0), (.07, -.09, .02), (.07, -.14, .02))], .008, 'ferro', 6)
+    for q in (-.062, .062): m.sagoma([(-.13, -.2), (-.09, -.2), (0, -.05), (.09, -.2), (.13, -.2), (.03, .025), (-.03, .025)], 'legno', .022, Mr @ T(0, q, 0), .003)
+    a, y, z = asta(m)
+    for i, x in enumerate((-a * .7, -a * .1, a * .62)): gancio(m, x, y, z); (_forbici(m, T(x, y, z - .13) @ RZ(.3), .26) if i != 1 else _coltello(m, T(x, y, z - .16) @ RY(math.pi / 2), .4, 'legno_scuro', .06))
+def bot_cestaio(m):
+    g = m.rng
+    fondo_bottega(m, lambda m, x, z, i: m.cesta((x, 1.06, z), .085, .1 + .03 * (i % 2), i % 2 == 0))
+    for k in range(3): m.cesta((-m.h * .68 + g.uniform(-.01, .01), .33, ZBANCO + .07 * k), .2 - .004 * k, .19)
+    m.cesta((-m.h * .06, .36, ZBANCO), .17, .15, True, RZ(.5)); m.cesta((m.h * .58, .27, ZBANCO + .17), .17, .2, R=RZ(.35) @ RX(math.radians(80))); m.cesta((m.h * .24, .16, ZBANCO), .1, .09)
+    for i in range(12): a = i * 2.4; q = .03 * math.sqrt(i / 12); m.tubo([(m.h - .12 + q * math.cos(a), .46 + q * math.sin(a), ZBANCO), (m.h - .13 + 2.4 * q * math.cos(a), .47 + q * math.sin(a), ZBANCO + g.uniform(.42, .56))], .0045, 'legno_chiaro' if i % 3 else 'ins_bruno', 4)   # vimini da intrecciare
+    a, y, z = asta(m)
+    for x, r in ((-a * .66, .13), (a * .06, .105), (a * .72, .14)): h = r * .9; m.cesta((x, y, z - h - r * .95 - .012), r, h, True, RZ(g.uniform(-.6, .6)))
+def bot_vinaio(m):
+    g = m.rng
+    def scaf(m, x, z, i): (_fiasco(m, (x, 1.06, z), 1.05, ('vetro_verde', 'vetro_ambra')[i % 2]) if (i + int(z * 3)) % 3 else _vaso(m, (x, 1.06, z), .7, 'brocca', 'terracotta_scura'))
+    fondo_bottega(m, scaf, (1.74,)); r = min(.2, m.h / 3.2)
+    for k in (-1, 0, 1): _botticella(m, T(k * (2 * r + .015), .92, 1.0 + r), .5, r)   # botti in fila contro il fondo
+    x = -m.h * .58; _botticella(m, T(x, .34, ZBANCO + .2), .4, .165)   # botticella sul banco, con la cannella
+    for y in (.22, .46): m.sagoma([(-.15, 0), (.15, 0), (.13, .075), (.06, .04), (0, .03), (-.06, .04), (-.13, .075)], 'legno', .035, T(x, y, ZBANCO), .003)
+    m.tubo([(x, .145, ZBANCO + .1), (x, .07, ZBANCO + .098), (x, .05, ZBANCO + .075)], [.012, .013, .01], 'legno_chiaro', 7); m.tubo([(x - .025, .09, ZBANCO + .122), (x + .025, .09, ZBANCO + .122)], .007, 'legno_chiaro', 5)
+    _vaso(m, (m.h * .06, .36, ZBANCO), 1.2, 'brocca', 'terracotta'); _vaso(m, (m.h * .42, .44, ZBANCO), 1.0, 'brocca', 'maiolica')
+    for x, y, c in ((.3, .2, 'peltro'), (.52, .16, 'legno_chiaro'), (.72, .24, 'peltro'), (-.1, .14, 'legno_chiaro')): _bicchiere(m, (m.h * x, y, ZBANCO), 1.1, c)
+    _fiasco(m, (m.h * .86, .42, ZBANCO), 1.35, 'vetro_verde'); _bicchiere(m, (m.h * .9, .2, ZBANCO + .034), 1.05, 'peltro')
+    a, y, z = asta(m); p = m.pezzi
+    for x, c in ((-a * .5, ('uva_nera', 'uva_nera_b')), (a * .1, ('uva_bianca', 'uva_bianca_b')), (a * .66, ('uva_nera_b', 'uva_nera'))):   # grappoli appesi
+        m.spago((x, y, z), (x, y, z - .07))
+        for j in range(14):
+            q = j / 13; R = .05 * (1 - q) ** .6 * (1 - .5 * (q < .1)); b = j * 2.4; p.metti('acino', c[j % 2], T(x + R * math.cos(b), y + R * math.sin(b), z - .08 - .17 * q) @ Matrix.Scale(.0165, 4), 2, False)
+def bot_speziale(m):
+    g = m.rng; S = ('zafferano', 'robbia', 'cannella', 'pepe')
+    fondo_bottega(m, lambda m, x, z, i: _albarello(m, (x, 1.06, z), 1.0, ('maiolica', 'invetriata', 'maiolica', 'terracotta')[(i + int(z * 5)) % 4]))
+    _mortaio(m, (-m.h * .3, .3, ZBANCO), .095)
+    for i, (x, y) in enumerate(((-.86, .4), (-.68, .2), (.7, .2), (.9, .36))): _sacchetto(m, (x * m.h, y, ZBANCO), .068, .085, S[i])
+    _albarello(m, (m.h * .08, .43, ZBANCO), 1.35); _albarello(m, (m.h * .28, .36, ZBANCO), 1.15, 'invetriata'); _fiasco(m, (m.h * .12, .2, ZBANCO), .85, 'vetro_ambra'); _fiasco(m, (m.h * .5, .42, ZBANCO), 1.0, 'vetro_verde')
+    a, y, z = asta(m)
+    for i, x in enumerate(m.posti(5, -a, a, .12)): _mazzo(m, x, y, z, g.uniform(.3, .4), ('erbe', 'fiori_secchi', 'segale', 'erbe', 'fiori_secchi')[i], .055)
+def bot_cappellaio(m):
+    g = m.rng; F = ('feltro_rosso', 'feltro_grigio', 'feltro_verde', 'feltro_nero', 'cuoio'); K = ('largo', 'tocco', 'alto', 'cono')
+    fondo_bottega(m, lambda m, x, z, i: _cappello(m, (x, 1.05, z), K[(i + int(z * 3)) % 4], F[(i * 2 + int(z * 7)) % 5], .72))
+    def testa(x, y, h, tipo, c, piuma=None):   # forma di legno col suo piede
+        m.tornio([(0, 0), (.065, 0), (.068, .014), (.016, .03), (.014, h - .02), (.05, h), (.082, h + .06), (.08, h + .12), (0, h + .15)], 'legno_chiaro', (x, y, ZBANCO), 14); zc = ZBANCO + h + .075; R = RZ(g.uniform(0, 6)) @ RX(.1); _cappello(m, (x, y, zc), tipo, c, 1.0, R)
+        if piuma: m.sagoma(curva_bot([(0, 0, 1), (.05, .03), (.15, .12), (.24, .16, 1), (.17, .07), (.07, -.01)], 4), piuma, .006, T(x + .05, y - .09, zc + .04) @ RZ(.2), .002)
+    testa(-m.h * .68, .34, .17, 'largo', 'feltro_rosso', 'stoffa_panna'); testa(m.h * .02, .4, .1, 'cono', 'feltro_verde'); testa(m.h * .68, .33, .14, 'alto', 'feltro_nero', 'stoffa_rossa')
+    _cappello(m, (-m.h * .3, .17, ZBANCO), 'tocco', 'feltro_grigio'); _cappello(m, (m.h * .33, .15, ZBANCO), 'tocco', 'feltro_rosso', .95)
+    a, y, z = asta(m)
+    for x, k, c in ((-a * .55, 'largo', 'feltro_grigio'), (a * .55, 'largo', 'cuoio')): m.spago((x, y, z), (x, y, z - .1)); _cappello(m, (x, y - .06, z - .2), k, c, .9, RX(1.25))
+def bot_calderaio(m):
+    g = m.rng; C = ('rame', 'ottone', 'rame', 'rame_scuro')
+    fondo_bottega(m, lambda m, x, z, i: _paiolo(m, (x, 1.06, z), .078, C[(i + int(z * 3)) % 4], i % 2 == 0, False))
+    _paiolo(m, (-m.h * .62, .33, ZBANCO), .2, 'rame', True, False); _paiolo(m, (m.h * .02, .4, ZBANCO), .14, 'rame_scuro', True, False)
+    m.tornio([(r * 1.15, z * 1.15) for r, z in [(0, 0), (.08, 0), (.1, .03), (.105, .1), (.06, .2), (.045, .26), (.062, .29), (.056, .295), (.036, .26), (0, .2)]], 'rame', (m.h * .56, .4, ZBANCO), 20)   # brocca di rame
+    m.tubo([(m.h * .56 + r, .4, ZBANCO + z) for r, z in ((.112, .09), (.18, .14), (.17, .25), (.06, .315))], .009, 'ottone', 6)
+    for k in range(3): m.tornio([(0, 0), (.1, 0), (.135, .028), (.13, .03), (.098, .006), (0, .006)], C[k], (m.h * .3 + .008 * k, .17, ZBANCO + .009 * k), 20)
+    m.tubo([(m.h - .3, .12, ZBANCO + .02), (m.h - .06, .16, ZBANCO + .02)], .011, 'legno_chiaro', 7); m.tornio([(0, -.05), (.022, -.05), (.024, .045), (.02, .05), (0, .05)], 'ferro', (m.h - .06, .16, ZBANCO + .024), 10, 1, RZ(1.7) @ RY(math.pi / 2))   # martello
+    a, y, z = asta(m)
+    for i, x in enumerate((-a * .82, -a * .62, a * .1, a * .28)): _mestolo(m, x, y, z + .01, .26 + .04 * (i % 2), C[i])
+    for x, r in ((-a * .25, .11), (a * .68, .13)):   # padelle appese
+        m.tubo([(x, y, z + .01), (x, y, z - .17)], [.006, .009], 'ferro', 5); m.tornio([(0, 0), (r * .8, 0), (r, .035), (r * .97, .037), (r * .78, .006), (0, .006)], 'rame', (x, y + .01, z - .16 - r), 22, 1, RX(math.pi / 2))
+def bot_pizzicagnolo(m):
+    g = m.rng; p = m.pezzi
+    def scaf(m, x, z, i):
+        if i % 2: p.metti('formaggetta', ('crosta', 'provola')[int(z * 3) % 2], T(x, 1.05, z + .035) @ Matrix.Scale(.082, 4), 1, False); p.metti('formaggetta', 'crosta', T(x + .005, 1.05, z + .1) @ Matrix.Scale(.074, 4), 1, False)
+        else: p.metti('formaggetta', 'formaggio_fresco', T(x, 1.05, z + .03) @ Matrix.Scale(.07, 4), 1, False)
+    fondo_bottega(m, scaf); q = -m.h * .62; _forma(m, (q, .36, ZBANCO), .19, .11); _forma(m, (q + .012, .355, ZBANCO + .112), .18, .1)
+    b = -math.pi / 2; x = m.h * .04; _forma(m, (x, .36, ZBANCO), .17, .12, b + .5, b + 5.8); _forma(m, (x + .02, .2, ZBANCO), .16, .12, b - .3, b + .32)
+    m.scatola((-.19, -.11, 0), (.19, .11, .02), 'legno_chiaro', T(m.h * .62, .29, ZBANCO) @ RZ(.12))   # tagliere: salame affettato e coltello
+    p.metti('salsiccia', 'salume', T(m.h * .56, .33, ZBANCO + .055) @ RZ(.2) @ RY(math.pi / 2) @ Matrix.Diagonal((.036, .036, .075, 1)), 2, False)
+    for i in range(4): m.tornio([(0, 0), (.032, 0), (.033, .003), (0, .004)], 'cuoio_rosso', (m.h * .62 + .034 * i, .235 + .006 * i, ZBANCO + .021 + .003 * i), 12)
+    _coltello(m, T(m.h * .52, .19, ZBANCO + .03) @ RZ(.1) @ RX(math.pi / 2), .28)
+    a, y, z = asta(m)
+    p.metti('prosciutto', 'cotenna', T(-a * .62, y, z - .33) @ RZ(.5) @ Matrix.Scale(.15, 4), 2, False); m.spago((-a * .62, y, z), (-a * .62, y, z - .14)); p.metti('prosciutto', 'cotenna', T(a * .74, y, z - .3) @ RZ(2.2) @ Matrix.Scale(.13, 4), 2, False); m.spago((a * .74, y, z), (a * .74, y, z - .14))
+    for x in (-a * .14, a * .22): zz = z - g.uniform(.2, .25); m.spago((x, y, z), (x, y, zz + .1)); p.metti('provola', 'provola', T(x, y, zz) @ _misura(g, .07), 2, False)
+def bot_libraio(m):
+    g = m.rng; C = ('cuoio', 'cuoio_rosso', 'cuoio_scuro', 'feltro_verde', 'cuoio_nero')
+    def scaf(m, x, z, i):
+        if i % 3 == 2:
+            for k in range(3): _libro(m, T(x, 1.06, z + .042 * k) @ RZ(1.57 + g.uniform(-.15, .15)), .17, .12, .04, C[(i + k) % 5])
+        else:
+            for k in range(4): h = g.uniform(.03, .045); H = g.uniform(.17, .23); _libro(m, T(x - .075 + .046 * k, 1.05, z + H / 2) @ RZ(-math.pi / 2) @ RX(math.pi / 2) @ T(0, 0, -h / 2), .15, H, h, C[(i * 2 + k + int(z * 3)) % 5])
+    fondo_bottega(m, scaf, (1.26, 1.7)); z = ZBANCO
+    for k in range(4): h = g.uniform(.045, .07); _libro(m, T(-m.h * .66 + g.uniform(-.015, .015), .35, z) @ RZ(1.4 + g.uniform(-.25, .25)), .27 - .02 * k, .2 - .012 * k, h, C[k]); z += h
+    M = T(m.h * .02, .33, ZBANCO + .05) @ RX(math.radians(24))   # libro aperto sul leggio
+    m.sagoma([(-.16, 0), (.16, 0), (.16, .16), (-.16, .16)], 'legno_scuro', .02, T(m.h * .02, .42, ZBANCO) @ RX(-.5), .003); m.scatola((-.2, -.13, -.004), (.2, .13, .004), 'cuoio_rosso', M)
+    for s in (-1, 1):
+        an = [[(s * q * .188, y, .006 + .028 * math.sin(math.pi * min(1, q * 1.15) ** .6)) for y in (-.122, .122)][::s] for q in (0, .12, .3, .55, .8, 1)]; m.griglia([[M @ Vector(p_) for p_ in r] for r in an][::1], 'pagine', chiusa=False)
+        m.scatola((min(0, s * .186), -.12, .003), (max(0, s * .186), .12, .012), 'pagine', M)
+    for i, (y, l) in enumerate(((.2, .3), (.27, .26), (.235, .28))): zz = ZBANCO + .021 + (.034 if i == 2 else 0); _rot = .1 * i; m.tubo([(m.h * .74 - l / 2, y, zz), (m.h * .74 + l / 2, y + .03 * _rot, zz)], .0205, 'pagine', 12); m.tubo([(m.h * .74 - .01, y, zz), (m.h * .74 + .01, y, zz)], .022, 'stoffa_rossa', 12)
+    m.tornio([(0, 0), (.032, 0), (.036, .02), (.024, .045), (.016, .05), (.018, .058), (0, .054)], 'peltro', (m.h * .45, .45, ZBANCO), 12); m.sagoma(curva_bot([(0, 0, 1), (.03, .08), (.045, .2), (.02, .27, 1), (.0, .18), (-.004, .07)], 3), 'stoffa_panna', .003, T(m.h * .45, .45, ZBANCO + .04) @ RZ(.4), .001)
+    a, y, z = asta(m)
+    for i, x in enumerate((-a * .6, 0, a * .6)): m.spago((x - .06, y, z), (x - .06, y, z - .06)); m.spago((x + .06, y, z), (x + .06, y, z - .06)); m.tubo([(x - .1, y, z - .07), (x + .1, y, z - .07)], .01, 'legno_scuro', 7); m.telo_appeso(x - .085, x + .085, y, z - .07, z - .33 - .03 * i, 'pagine', 1); m.tubo([(x - .1, y, z - .335 - .03 * i), (x + .1, y, z - .335 - .03 * i)], .012, 'legno_scuro', 7)
+def bot_sellaio(m):
+    g = m.rng; C = ('cuoio', 'cuoio_scuro', 'cuoio_rosso', 'cuoio_nero')
+    def scaf(m, x, z, i):
+        if i % 2: m.tornio([(0, 0), (.055, 0), (.055, .2), (.05, .2), (.045, .004), (0, .004)], C[i % 4], (x - .1, 1.05, z + .056), 12, 1, RY(math.pi / 2))
+        else: _corda_matassa(m, (x, 1.05, z), .075)
+    fondo_bottega(m, scaf); x0 = -m.h * .5; zc = ZBANCO + .3   # sella sul cavalletto
+    for s in (-1, 1): m.sagoma([(-.13, 0), (-.09, 0), (0, .2), (.09, 0), (.13, 0), (.03, .27), (-.03, .27)], 'legno', .03, T(x0 + s * .17, .33, ZBANCO) @ RZ(math.pi / 2), .003)
+    m.tubo([(x0 - .22, .33, zc - .03), (x0 + .22, .33, zc - .03)], .05, 'legno', 10)
+    def sella(d, falda):
+        an = []
+        for i in range(13):
+            u = i / 12 * 2 - 1; riga = []; su = (.085 if u > 0 else .11) * max(0, abs(u) - .45) ** 1.2 * 2.2; fa = falda * (1 - .75 * abs(u) ** 2.2)
+            for j in range(13): v = j / 12 * 2 - 1; b = min(1, abs(v) * 1.9) * 1.25; e = max(0, abs(v) - .5) * 2; riga.append((x0 + u * .23 * (1 - .12 * e), .33 + math.copysign((.105 + d) * math.sin(b) + .02 * e, v), zc + .02 + d - .1 * (1 - math.cos(b)) + su * math.cos(b) - fa * e))
+            an.append(riga)
+        return an
+    A = sella(.018, .24); B = sella(0, .24); m.griglia([r[::-1] for r in A][::-1], 'cuoio', chiusa=False); m.griglia([r for r in B][::-1], 'cuoio_scuro', chiusa=False); bordo = A[0] + [r[-1] for r in A[1:-1]] + A[-1][::-1] + [r[0] for r in A[1:-1]][::-1]
+    m.tubo([Vector(p_) - Vector((0, 0, .008)) for p_ in bordo + bordo[:1]], .011, 'cuoio_scuro', 5)
+    m.tubo([(x0 + .03, .2, zc - .06), (x0 + .03, .185, zc - .16), (x0 + .03, .19, zc - .2)], .008, 'cuoio_nero', 5); m.anello((x0 + .03, .19, zc - .245), .043, .007, 'ferro', None, 12, 5, -.35, math.pi + .35); m.scatola((x0 - .015, .165, zc - .268), (x0 + .075, .215, zc - .258), 'ferro')   # staffa
+    for i, (x, y, r) in enumerate(((.2, .2, .3), (.36, .4, 1.2), (.52, .18, -.5))): m.sagoma(_ferro_cavallo(), 'ferro', .012, T(m.h * x, y, ZBANCO + .008 + .012 * (i == 1)) @ RZ(r) @ RX(math.pi / 2), .002)
+    _corda_matassa(m, (m.h * .8, .38, ZBANCO), .1)
+    for k, x in enumerate((.72, .9)): m.tornio([(0, 0), (.026, 0), (.03, .006), (.02, .035), (.012, .048), (0, .05)], 'ottone', (m.h * x, .16 + .04 * k, ZBANCO), 12)   # sonagli
+    a, y, z = asta(m)
+    for i, x in enumerate((-a * .85, -a * .58, -a * .28, a * .1, a * .42, a * .8)): gancio(m, x, y, z); _cinghia(m, x, y, z - .03, .34 + .1 * (i % 3) / 2, .03 + .012 * (i % 2), ('cuoio', 'cuoio_rosso', 'legno_chiaro')[i % 3])
+def bot_chiusa(m, socchiusa=1, tinta='legno_vecchio'):
+    """Bottega chiusa: due imposte ad arco accostate sopra il banco, una appena socchiusa; dentro e' buio."""
+    m.mi = 0; r = m.w / 2 - .012; zs = m.zb - m.w / 2; z0 = ZBANCO + .012; n = 10; g = m.rng
+    fondo_bottega(m, lambda *a: None, ())
+    for s in (-1, 1):
+        q = r - .006; P = [(-.004, z0), (q, z0), (q, zs)] + [(q * math.cos(math.pi / 2 * i / n), zs + q * math.sin(math.pi / 2 * i / n)) for i in range(1, n)] + [(-.004, zs + q)]; P = [(-u, v) for u, v in P][::-1] if s < 0 else P
+        P = [(u + s * .008, v) for u, v in P]; Mv = T(s * q, .16, 0) @ RZ(math.radians(s * (13 if s == socchiusa else 1.2))) @ T(-s * q, 0, 0); m.sagoma(P, tinta, .036, Mv, .004)
+        for zz in (z0 + .16, zs - .02):   # bandelle con la punta a ricciolo, chiodi
+            m.sagoma([(s * u, v) for u, v in ((q, -.022), (q, .022), (q * .3, .013), (q * .2, .03), (q * .14, 0), (q * .2, -.03), (q * .3, -.013))][::-s], 'ferro', .01, Mv @ T(0, -.022, zz), .002)
+            for u in (.9, .65, .42): m.tornio([(0, 0), (.011, 0), (.008, .006), (0, .008)], 'ferro', (s * u * q, -.027, zz), 7, 1, Mv @ T(s * u * q, -.027, zz) @ RX(math.pi / 2) @ T(-s * u * q, .027, -zz))
+        for u in (.36, .7): m.tubo([Mv @ Vector((s * u * q, -.0185, z)) for z in (z0 + .01, zs + math.sqrt(max(0, 1 - u * u)) * q - .02)], .0035, 'cuoio_nero', 3)   # fughe fra le tavole
+    m.anello((-socchiusa * .1, .125, z0 + .42), .035, .006, 'ferro', None, 12, 5)
+
+# --- insegne: x verso la strada (0 = muro), z in su (0 = asse del braccio), y lungo la via; la figura sta attorno a x = c ---
+def staffa(m, tipo, L):
+    """Bracci di ferro battuto (o trave di legno), tutti diversi: i rinforzi stanno sopra, la figura pende sotto."""
+    B = lambda P, r=.011, k=7, cella='ferro': m.tubo([(a, 0, b) for a, b in P], r, cella, k)
+    def riccio(cx, cz, r, a0, giri, v=1): return [(cx + r * (1 - .72 * t) * math.cos(a0 + v * 2 * math.pi * giri * t), cz + r * (1 - .72 * t) * math.sin(a0 + v * 2 * math.pi * giri * t)) for t in (i / 11 for i in range(12))]
+    if tipo == 'trave':
+        m.scatola((-.05, -.05, -.02), (L, .05, .08), 'legno_vecchio'); m.sagoma([(0, .07), (.05, .07), (.34, .075), (.3, .11), (0, .34)], 'legno_vecchio', .06, None, .006)
+        m.tornio([(0, 0), (.03, 0), (.045, .02), (.03, .045), (0, .06)], 'legno_vecchio', (L, 0, .03), 10, 1, RY(math.pi / 2)); return
+    m.scatola((-.01, -.035, -.09), (.012, .035, .36), 'ferro'); B([(0, 0), (L * .5, 0), (L, 0)], .013)
+    if tipo == 'tirante': B([(.005, .32), (L * .42, .15), (L * .82, .0)]); B(riccio(L + .045, 0, .045, math.pi, .95, -1), .009, 6)
+    elif tipo == 'esse': B(riccio(.13, .225, .105, -math.pi / 2, 1.1, -1)[::-1] + [(.24, .04), (.32, .02)], .009, 6); B(riccio(L * .66, .08, .075, -math.pi / 2, 1.2), .009, 6); B([(L, 0), (L + .03, .02), (L + .035, .06), (L + .01, .08)], [.013, .011, .009, .006], 6)
+    elif tipo == 'arco': B([(.005, .3), (L * .3, .285), (L * .62, .22), (L * .88, .1), (L, 0)], .011); [B([(L * q, 0), (L * q, h)], .007, 5) for q, h in ((.25, .285), (.5, .245), (.75, .165))]; m.tornio([(0, 0), (.02, .01), (.026, .03), (.012, .055), (0, .08)], 'ferro', (L, 0, 0), 9, 1, RY(math.pi / 2))
+    elif tipo == 'giglio':
+        B([(.005, .28), (L * .5, .0)]); 
+        for s in (-1, 0, 1): B([(L, 0), (L + .05, .03 * s), (L + .09, .075 * s), (L + .1 - .03 * abs(s), .1 * s)] if s else [(L, 0), (L + .07, 0), (L + .13, 0)], [.012, .012, .009, .003] if s else [.012, .014, .002], 6)
+    elif tipo == 'volute': B(riccio(.105, .105, .095, -math.pi / 2, 1.25), .009, 6); B(riccio(.31, .075, .066, -math.pi / 2, 1.2), .008, 6); B(riccio(.47, .055, .045, -math.pi / 2, 1.1), .007, 6); B(riccio(L, .045, .045, -math.pi / 2, .85), .01, 6)
+def pendenti(m, xs, z, lunghi=.09):
+    for x in xs: m.anello((x, 0, 0), .022, .005, 'ferro', T(x, 0, 0) @ RZ(math.pi / 2) @ T(-x, 0, 0), 10, 5); m.catena((x, 0, -.02), (x, 0, z), .04)
+def tavola(m, forma, c, zc, r, cella='legno_vecchio', orlo='ferro'):
+    """Tavola dell'insegna: tonda, a scudo, ad arco o ovale, con l'orlo di ferro."""
+    P = {'tonda': cerchio(r, 26), 'ovale': cerchio(r, 26, sy=1.18), 'scudo': curva_bot([(-r * .86, r, 1), (-r * .84, .0), (-r * .5, -r * .68), (0, -r * 1.12, 1), (r * .5, -r * .68), (r * .84, 0), (r * .86, r, 1), (0, r * .9)], 5),
+         'arco': [(-r * .82, -r), (r * .82, -r), (r * .82, r * .35)] + [(r * .82 * math.cos(math.pi * i / 14), r * .35 + r * .7 * math.sin(math.pi * i / 14)) for i in range(1, 14)] + [(-r * .82, r * .35)]}[forma]
+    M = T(c, 0, zc); m.sagoma(P, cella, .042, M, .004); m.tubo([M @ Vector((p[0], 0, p[1])) for p in P + P[:1]], .0135, orlo, 6, 1.7); return M
+def insegna_bottega(m, k):
+    """Figura del mestiere k (due facce uguali), appesa al suo braccio."""
+    e = INSEGNA_SPORGE.get(k, 0); c = .5 + e
+    def st(tipo, L=.86): staffa(m, tipo, L + e)
+    if k == 'calzolaio':
+        st('esse'); pendenti(m, (c - .1, c + .03), -.1); P = curva_bot([(-.17, .3, 1), (.07, .3, 1), (.055, .08), (.07, -.06), (.2, -.12), (.31, -.175), (.32, -.235, 1), (.02, -.235, 1), (.0, -.215), (-.04, -.215, 1), (-.045, -.265, 1), (-.175, -.265, 1), (-.17, -.15), (-.145, -.02), (-.165, .14)], 5)
+        m.sagoma([(x, z) for x, z in P[::-1]], 'ins_rosso', .1, T(c - .05, 0, -.4), .022); m.sagoma([(-.185, .19), (.085, .19), (.085, .235), (-.185, .235)], 'legno_scuro', .118, T(c - .05, 0, -.4), .006)
+        for s in (-1, 1): m.tubo([(c + .03, s * .054, -.4 - .1), (c + .03, s * .06, -.5), (c + .031, s * .054, -.505)], .014, 'ottone', 8)
+    elif k == 'sarto': st('volute'); pendenti(m, (c - .13, c + .13), -.08); _forbici(m, T(c, 0, -.36), .6, 'acciaio', 'ferro', 17)
+    elif k == 'granaglie':
+        st('trave', .82); m.anello((c, 0, -.04), .022, .006, 'ferro', None, 10, 5)
+        for s in (-1, 0, 1):   # tre spighe intagliate
+            Mv = T(c, 0, -.6) @ RY(s * .34); H = .5 if s else .53; m.tubo([Mv @ Vector((0, 0, z)) for z in (0, .15, H - .04)], .011, 'ins_ocra', 6)
+            for i in range(11):
+                z = .2 + .028 * i; v = (1 if i % 2 else -1) if i < 10 else 0; m.in_(Mv @ T(v * .026, 0, z) @ RY(v * .42), m.palla, (0, 0, 0), .034, 'ins_ocra', (.62, .62, 1.25), None, 8, 5)
+        m.tornio([(.05, -.022), (.058, -.015), (.058, .015), (.05, .022)], 'ferro', (c, 0, -.5), 14, 1, None, (1, .6)); m.catena((c, 0, -.06), (c, 0, -.09), .04)
+    elif k == 'cambiavalute':
+        st('arco'); m.catena((c, 0, -.01), (c, 0, -.1), .04); m.tornio([(0, 0), (.02, .005), (.028, .03), (.02, .055), (0, .06)], 'ottone', (c, 0, -.16), 12); L = .27; h = lambda x: -.17 + .06 * (x / L)
+        m.tubo([(c + x, 0, h(x) + .018 * math.cos(x / L * 4.5)) for x in (-L, -L * .75, -L * .4, 0, L * .4, L * .75, L)], [.008, .013, .017, .024, .017, .013, .008], 'ferro', 8)
+        for s in (-1, 1):
+            z = h(s * L) - .27
+            for a in (.5, 2.6, 4.7): m.tubo([(c + s * L, 0, h(s * L)), (c + s * L + .125 * math.cos(a), .125 * math.sin(a), z + .035)], .0035, 'ferro', 4)
+            m.tornio([(0, 0), (.08, .008), (.135, .036), (.132, .042), (.07, .016), (0, .01)], 'ottone', (c + s * L, 0, z), 20)
+    elif k == 'vasaio':
+        st('giglio', .8); pendenti(m, (c,), -.1); s = 1.0; C = (c - .03, 0, -.66)
+        m.tornio([(0, 0), (.11, 0), (.118, .02), (.105, .035), (.17, .15), (.178, .22), (.13, .33), (.072, .42), (.068, .46), (.098, .53), (.085, .53), (.05, .47), (0, .46)], 'ins_bruno', C, 24)
+        for z, r in ((.15, .173), (.27, .166)): m.tornio([(r, z - .013), (r + .007, z - .008), (r + .006, z + .008), (r - .006, z + .013)], 'ins_ocra', C, 24)
+        m.tubo([(C[0] + x, 0, C[2] + z) for x, z in ((-.155, .16), (-.25, .24), (-.265, .36), (-.19, .47), (-.075, .485))], [.017, .02, .02, .018, .015], 'ins_bruno', 9); m.tubo([(C[0], 0, C[2] + .46), (C[0], 0, -.1)], .006, 'ferro', 5)
+        m.sagoma(curva_bot([(.06, .5, 1), (.16, .545, 1), (.1, .46)], 3), 'ins_bruno', .05, T(C[0], 0, C[2]), .008)
+    elif k == 'candelaio':
+        st('tirante'); pendenti(m, (c - .17, c + .17), -.12, .1); m.anello((c, 0, -.4), .285, .012, 'ferro', None, 32, 7); Z = -.66   # candela accesa dentro un cerchio di ferro
+        m.tornio([(0, 0), (.13, 0), (.165, .03), (.158, .036), (.12, .014), (.06, .014), (.062, .06), (.05, .06), (0, .03)], 'ferro', (c, 0, Z), 20); m.anello((c + .19, 0, Z + .035), .034, .008, 'ferro', None, 12, 6)
+        m.tornio([(0, .02), (.05, .02), (.05, .28), (.056, .27), (.054, .305), (.03, .315), (0, .312)], 'ins_panna', (c, 0, Z), 14); m.tubo([(c, 0, Z + .31), (c, 0, Z + .335)], .006, 'cuoio_nero', 5)
+        m.tornio([(0, 0), (.022, .015), (.036, .05), (.03, .085), (.012, .13), (0, .16)], 'ins_ocra', (c, 0, Z + .325), 12)
+    elif k == 'fornaio':
+        st('volute'); pendenti(m, (c - .14, c + .14), -.13); M = T(c, 0, -.38)   # brezel
+        P = [(-.2, -.2), (-.16, -.15), (-.05, -.04), (.03, .015), (.02, .07), (.06, .15), (.17, .2), (.27, .12), (.27, -.03), (.17, -.18), (0, -.24)]; P += [(-x, z) for x, z in P[-2::-1]]
+        Q = [P[0]] + [tuple(.5 * (2 * b + (d - a) * t + (2 * a - 5 * b + 4 * d - e) * t * t + (3 * b - a - 3 * d + e) * t ** 3) for a, b, d, e in zip(P[i - 1], P[i], P[i + 1], P[i + 2])) for i in range(1, len(P) - 2) for t in (0, .5)] + [P[-2], P[-1]]
+        n = len(Q); K = [min(i, n - 1 - i) / (n / 2) for i in range(n)]; m.tubo([M @ Vector((x, (-.03 if i < n / 2 else .03) * max(0, 1 - 2.6 * K[i]) - .032 * max(0, 1 - 9 * K[i]), z + .02)) for i, (x, z) in enumerate(Q)], [.02 + .026 * math.sin(math.pi / 2 * min(1, k * 1.25)) for k in K], 'ins_ocra', 9)
+    elif k == 'coltellinaio':
+        st('esse'); pendenti(m, (c - .17, c + .17), -.13); M = tavola(m, 'scudo', c, -.4, .27, 'ins_blu')
+        for s in (-1, 1):
+            for v in (-1, 1): _coltello(m, M @ T(0, s * (.034 + .008 * v), .03) @ RZ(0 if s < 0 else math.pi) @ RY(v * .8 if v > 0 else math.pi + v * .8) @ T(-.02, 0, 0), .4, 'legno_scuro', .062)
+    elif k == 'cestaio':
+        st('arco'); m.catena((c, 0, -.01), (c, 0, -.09), .04); Z = -.62; n = 12   # cesta di ferro battuto a giorno
+        R = lambda z: .15 + .065 * math.sin(min(1, z / .24) * 1.5)
+        for z in (.0, .08, .16, .24): m.tubo([(c + R(z) * math.cos(a), R(z) * .8 * math.sin(a), Z + z) for a in (2 * math.pi * i / 20 for i in range(21))], .008 if z < .24 else .014, 'ferro', 5)
+        for i in range(n):
+            for v in (-1, 1): m.tubo([(c + R(z) * math.cos(a), R(z) * .8 * math.sin(a), Z + z) for z, a in ((q * .24, 2 * math.pi * i / n + v * q * .55) for q in (0, .33, .66, 1))], .0055, 'ferro', 4)
+        m.tubo([(c + .2 * math.cos(a), 0, Z + .24 + .28 * math.sin(a)) for a in (math.pi * k_ / 16 for k_ in range(17))], .012, 'ferro', 7); m.sagoma(cerchio(.15, 20, sy=.8), 'legno_vecchio', .02, T(c, 0, Z) @ RX(math.pi / 2), .003)
+        for x, y, r, q in ((-.08, .02, .075, 'ins_rosso'), (.075, -.03, .075, 'ins_ocra'), (.0, .06, .07, 'ins_verde')): m.palla((c + x, y, Z + .085), r, q, seg=12, an=8)
+    elif k == 'vinaio':
+        st('trave', .82); m.catena((c, 0, -.02), (c, 0, -.1), .04); g = m.rng; m.tubo([(c, 0, -.09), (c + .006, 0, -.13), (c, 0, -.2)], .013, 'ins_bruno', 6)
+        for z, n, r in ((0, 5, .105), (-.078, 6, .118), (-.156, 5, .095), (-.232, 4, .066), (-.305, 2, .036), (-.37, 1, 0)):
+            for i in range(n): a = 2 * math.pi * i / n + z * 9; m.palla((c + r * math.cos(a), r * .8 * math.sin(a), -.235 + z), .052, 'ins_viola', R=None, seg=8, an=6)
+        m.palla((c, 0, -.3), .09, 'ins_viola', (1, .8, 1.5), None, 10, 7); F = curva_bot([(0, 0, 1), (.05, .05), (.03, .13, 1), (.11, .1), (.17, .16, 1), (.18, .07), (.26, .04, 1), (.18, -.01), (.17, -.1, 1), (.09, -.05), (.02, -.08, 1)], 3)
+        for s, a in ((1, .1), (-1, .5)): m.sagoma([(s * x, z) for x, z in F][::s], 'ins_verde', .022, T(c, .02 * s, -.17) @ RY(s * a) @ RX(.15 * s), .005)
+    elif k == 'speziale':
+        st('tirante'); pendenti(m, (c - .15, c + .15), -.3); m.tubo([(c - .15, 0, -.3), (c - .15, 0, -.34), (c, 0, -.36), (c + .15, 0, -.34), (c + .15, 0, -.3)], .008, 'ferro', 5)
+        _mortaio(m, (c - .03, 0, -.68), .19, 'ins_verde', 'ins_ocra'); m.tornio([(.165, .2), (.176, .205), (.18, .23), (.17, .236)], 'ottone', (c - .03, 0, -.68), 20)
+    elif k == 'cappellaio':
+        st('giglio', .84); pendenti(m, (c,), -.12); C = (c, 0, -.56); m.tornio([(0, .03), (.14, .03), (.16, .015), (.29, -.01), (.302, .002), (.29, .016), (.165, .045), (.15, .16), (.135, .3), (.1, .335), (0, .34)], 'ins_rosso', C, 26, 1, None, (1, .8))
+        m.tornio([(.158, .045), (.168, .05), (.164, .1), (.153, .105)], 'ottone', C, 26, 1, None, (1, .8)); m.tubo([(c, 0, -.225), (c, 0, -.11)], .006, 'ferro', 5)
+        m.sagoma(curva_bot([(0, 0, 1), (-.06, .08), (-.1, .22), (-.2, .34, 1), (-.09, .33), (-.015, .22), (.03, .06)], 4), 'ins_panna', .02, T(c + .1, -.13, -.5), .005)
+    elif k == 'liutaio':
+        st('volute'); pendenti(m, (c - .02,), -.09); M = T(c, 0, -.44) @ RY(.32)   # liuto: cassa a mandorla, rosa, manico e cavigliere piegato
+        m.sagoma(curva_bot([(0, -.27), (.13, -.2), (.155, -.07), (.09, .07), (.03, .15, 1), (-.03, .15, 1), (-.09, .07), (-.155, -.07), (-.13, -.2)], 5), 'ins_ocra', .09, M, .024)
+        m.sagoma([(-.026, .1), (.026, .1), (.021, .36), (-.021, .36)], 'legno_scuro', .045, M, .006); m.sagoma([(-.021, .345), (.021, .345), (.13, .42), (.115, .45)], 'legno_scuro', .04, M, .006)
+        for s in (-1, 1):
+            m.tornio([(0, 0), (.042, 0), (.042, .004), (0, .006)], 'cuoio_nero', (0, 0, 0), 16, 1, M @ T(0, s * .044, -.03) @ RX(-s * math.pi / 2)); m.anello((0, s * .047, -.03), .045, .006, 'legno_scuro', M, 18, 5); m.scatola((-.06, min(s * .043, s * .056), -.2), (.06, max(s * .043, s * .056), -.18), 'legno_scuro', M)
+            for q in (-.013, -.004, .005, .014): m.tubo([M @ Vector((q * 2, s * .056, -.19)), M @ Vector((q, s * .03, .35))], .0018, 'cera', 3)
+    elif k == 'calderaio':
+        st('arco'); m.catena((c, 0, -.01), (c, 0, -.09), .04); r = .2; C = (c, 0, -.67); _paiolo(m, C, r, 'ferro', False); m.tubo([(c + r * math.cos(a), 0, C[2] + r + .37 * math.sin(a)) for a in (math.pi * i / 16 for i in range(17))], .011, 'ferro', 7)
+        m.tornio([(r * 1.0, r * .55), (r * 1.045, r * .57), (r * 1.045, r * .7), (r * .99, r * .72)], 'rame', C, 24)
+        for a in (.5, 2.6, 4.7): m.tubo([(c + r * .6 * math.cos(a), r * .6 * math.sin(a), C[2] + .03), (c + r * .72 * math.cos(a), r * .72 * math.sin(a), C[2] - .05)], [.018, .012], 'ferro', 6)
+    elif k == 'pizzicagnolo':
+        st('trave', .84); pendenti(m, (c - .13, c + .13), -.11); M = T(c, 0, -.37); A = [math.radians(62 + 300 * i / 30) for i in range(31)]   # forma di formaggio con lo spicchio che si stacca
+        m.sagoma([(0, 0)] + [(.255 * math.cos(a), .255 * math.sin(a)) for a in A], 'ins_ocra', .13, M, .014); m.tubo([M @ Vector((.258 * math.cos(a), 0, .258 * math.sin(a))) for a in A], .012, 'ins_rosso', 6, 5.0)
+        B = [math.radians(6 + 52 * i / 7) for i in range(8)]; m.sagoma([(.05, .03)] + [(.05 + .25 * math.cos(a), .03 + .25 * math.sin(a)) for a in B], 'ins_panna', .12, M, .012)
+        for s in (-1, 1):
+            for x, z, q in ((-.12, .08, .03), (-.04, -.13, .036), (-.15, -.07, .022), (.09, -.1, .024), (-.02, .13, .02)): m.tornio([(0, 0), (q, 0), (q * .9, .003), (0, .004)], 'legno_scuro', (0, 0, 0), 12, 1, M @ T(x, s * .064, z) @ RX(-s * math.pi / 2))
+    elif k == 'libraio':
+        st('esse'); pendenti(m, (c - .2, c + .2), -.16); M = T(c, 0, -.4)   # libro aperto visto di fronte
+        m.sagoma(curva_bot([(-.3, -.19, 1), (-.15, -.2), (0, -.225, 1), (.15, -.2), (.3, -.19, 1), (.3, .21, 1), (.15, .2), (0, .165, 1), (-.15, .2), (-.3, .21, 1)], 4), 'ins_rosso', .05, M, .006)
+        for s in (-1, 1): P = curva_bot([(.008, -.195, 1), (.1, -.155), (.2, -.155), (.275, -.17, 1), (.275, .2, 1), (.2, .215), (.1, .21), (.008, .17, 1)], 4); m.sagoma([(s * x, z) for x, z in P][::s], 'ins_panna', .1, M, .02)
+        for s in (-1, 1): m.tubo([M @ Vector((x, s * .052, z)) for x, z in ((.0, .165), (.012, -.05), (.03, -.26))], [.008, .009, .009], 'stoffa_rossa', 5, .5)
+        for x in (-.285, .285): m.tornio([(0, 0), (.02, 0), (.014, .012), (0, .016)], 'ottone', (0, 0, 0), 9, 1, M @ T(x, -.026, .17) @ RX(math.pi / 2)); m.tubo([M @ Vector((x * .7, 0, .2)), M @ Vector((x * .7, 0, .245))], .007, 'ferro', 5)
+    elif k == 'chiavaio':
+        st('tirante', .8); m.catena((c, 0, -.01), (c, 0, -.1), .04); M = T(c, 0, -.2)   # grande chiave: testa a trifoglio, canna, ingegno
+        for x, z in ((-.072, -.03), (.072, -.03), (0, .055)): m.anello((x, 0, z), .062, .017, 'ferro', M, 20, 8)
+        m.tubo([M @ Vector((0, 0, z)) for z in (-.06, -.1, -.12, -.14, -.3, -.5, -.52)], [.02, .034, .02, .021, .02, .02, .014], 'ferro', 10); m.sagoma([(.01, -.36), (.15, -.36), (.15, -.395), (.095, -.395), (.095, -.42), (.15, -.42), (.15, -.49), (.11, -.49), (.11, -.455), (.07, -.455), (.07, -.49), (.01, -.49)][::-1], 'ferro', .026, M, .003)
+        m.tornio([(.02, -.012), (.03, -.006), (.03, .006), (.02, .012)], 'ottone', (c, 0, -.36), 12)
+    elif k == 'sellaio':
+        st('giglio', .82); pendenti(m, (c - .13, c + .13), -.13); M = tavola(m, 'tonda', c, -.41, .27, 'ins_verde')
+        m.sagoma(_ferro_cavallo(.18), 'acciaio', .078, M @ T(0, 0, .01), .008)
+        for s in (-1, 1):
+            for a in (-20, 15, 50, 130, 165, 200): m.tornio([(0, 0), (.011, 0), (.008, .006), (0, .007)], 'ferro', (0, 0, 0), 7, 1, M @ T(.148 * math.cos(math.radians(a)), s * .039, .01 + .168 * math.sin(math.radians(a))) @ RX(-s * math.pi / 2))
+
+# --- distribuzione: un mestiere per ogni banco di Via Maestra, tutti diversi (nome della casa, posto lungo la facciata) ---
+MESTIERI = {('Via_Maestra_a_01', 0): 'calzolaio', ('Via_Maestra_a_01', 1): 'sarto', ('Casa_del_Mercante', 0): 'granaglie', ('Casa_del_Mercante', 1): 'cambiavalute', ('Via_Maestra_a_02', 0): 'vasaio',
+            ('Via_Maestra_a_03', 0): 'candelaio', ('Via_Maestra_a_04', 0): 'fornaio', ('Via_Maestra_a_05', 0): 'coltellinaio', ('Via_Maestra_a_07', 0): 'cestaio',
+            ('Via_Maestra_b_07', 0): 'vinaio', ('Via_Maestra_b_06', 0): 'speziale', ('Via_Maestra_b_05', 1): 'cappellaio', ('Via_Maestra_b_05', 0): 'liutaio', ('Via_Maestra_b_04', 0): 'calderaio',
+            ('Via_Maestra_b_02', 0): 'pizzicagnolo', ('Via_Maestra_b_01', 1): 'libraio', ('Via_Maestra_b_01', 0): 'chiavaio', ('Via_Maestra_b_00', 0): 'sellaio'}
+BOTTEGHE_CHIUSE = {'liutaio': 'ins_verde', 'chiavaio': 'legno_vecchio'}   # imposte accostate: mestiere -> casella delle tavole
+BOTTEGHE = []                  # (casa, matrice, larghezza della casa, mezzo dell'arco, larghezza, cima dell'arco, muro del primo piano): da edificio()
+INSEGNE_POSTE = {}             # mestiere -> matrice dell'insegna (per i controlli)
+INSEGNA_SPORGE = {'cambiavalute': .52}   # braccio piu' lungo: se no l'anta della porta di carico la copre
+INSEGNE_LONTANE = 2.2         # distanza minima fra due insegne, se no si coprono
+INSEGNA_ALTA = 3.92            # quota del braccio: la figura pende fra 3,2 e 3,8 m, sopra la tenda e sotto le finestre
+
+def botteghe_via_maestra(coll):
+    """Merce, fondi e insegne delle botteghe di Via Maestra, in un oggetto solo. Da chiamare alla fine: niente si sposta piu'."""
+    bm = nuovo_bm(); viste = {}; conta = {}; INSEGNE_POSTE.clear()
+    for nome, M, W, x, w, zb, y1 in BOTTEGHE:
+        viste.setdefault(nome, {})[round(x, 3)] = (M, W, x, w, zb, y1)
+    lista = [(n, k, *viste[n][x]) for n in sorted(viste) for k, x in enumerate(sorted(viste[n])) if (n, k) in MESTIERI]
+    for nome, k, M, W, x, w, zb, y1 in lista:
+        che = MESTIERI[nome, k]; g = random.Random('bottega ' + che); n0 = len(bm.faces); m = Bottega(g, bm, M @ T(x, 0, 0), w, zb)
+        if che in BOTTEGHE_CHIUSE: bot_chiusa(m, 1 if g.random() < .5 else -1, BOTTEGHE_CHIUSE[che])
+        else: globals()['bot_' + che](m); _pezzi_nella_bottega(m)
+        nb = len(bm.faces); ins = bmesh.new(); mi = Bottega(g, ins, Matrix.Identity(4), w, zb); mi.mi = 0; mi.q = .74; insegna_bottega(mi, che)
+        Ms, libero = _posto_insegna(ins, M, W, x, w, y1, 1 if x > W / 2 else -1); INSEGNE_POSTE[che] = Ms
+        t_ = lambda F: sum(len(f.verts) - 2 for f in F)
+        conta[che] = (t_(list(bm.faces)[n0:nb]), t_(ins.faces)); basso = min((Ms @ v.co).z for v in ins.verts)
+        me = bpy.data.meshes.new('_insegna'); ins.to_mesh(me); ins.free(); me.transform(Ms); bm.from_mesh(me); bpy.data.meshes.remove(me)
+        c = M @ Vector((x, 0, 0)); print(f"    bottega {che:13} {nome} ({c.x:.2f}; {c.y:.2f}) larga {w:.2f} m, triangoli merce {conta[che][0]}, insegna {conta[che][1]}, da terra {basso:.2f} m{'' if libero else ' - INSEGNA SENZA POSTO LIBERO'}")
+    ob = oggetto("Botteghe_merce", bm, ['merci_botteghe', 'merci_botteghe_vicino'], coll, ricalcola=False)
+    ob['centri_botteghe'] = [v for n, k, M, W, x, *_ in lista for v in (M @ Vector((x, .3, 0)))[:2]]   # il sito: merce solo vicino a chi guarda
+    print("Botteghe di Via Maestra:", len(lista), "- triangoli", sum(a + b for a, b in conta.values()), "- senza mestiere:", [k for k in MESTIERI if k not in {(l[0], l[1]) for l in lista}])
+    return ob
+_ALBERI = {}
+def _posto_insegna(ins, M, W, x, w, y1, verso=1):
+    """Posto dell'insegna: a lato dell'arco, sopra la tenda; il primo dove la figura non tocca niente (finestre, imposte, lanterne)."""
+    alb = BVHTree.FromBMesh(ins); primo = None
+    for lontane, dz in ((d, z) for d in (INSEGNE_LONTANE, 1.8, 1.4) for z in (0, .08, -.1, .16)):   # se non c'e' posto si stringe la distanza
+        for dx in (w / 2 + .12, -w / 2 - .12, w / 2 + .3, -w / 2 - .3, w / 2 - .1, -w / 2 + .1, w / 2 + .5, -w / 2 - .5, 0):
+            dx *= verso
+            if not .3 < x + dx < W - .3: continue
+            Ms = M @ T(x + dx, y1, INSEGNA_ALTA + dz) @ RZ(-math.pi / 2); primo = primo or Ms
+            if any((Ms.translation - q.translation).length < lontane for q in INSEGNE_POSTE.values()): continue
+            c = Ms @ Vector((max(v.co.x for v in ins.verts) / 2, 0, -.3)); tocca = False
+            for (V, F) in _vicini_bot(c):
+                L = Ms.inverted(); Vl = [L @ v for v in V]; sopra = [f for f in F if any(Vl[i].x > .03 for i in f)]
+                if sopra and alb.overlap(BVHTree.FromPolygons([(v if v.x > .03 else Vector((.03, v.y, v.z))) for v in Vl], sopra)): tocca = True; break
+            if not tocca: return Ms, True
+    return primo, False
+def _vicini_bot(c, r=1.1):
+    """Facce della scena entro r metri da c, oggetto per oggetto (per le insegne)."""
+    for ob in bpy.context.scene.objects:
+        if ob.type != 'MESH' or ob.name.startswith('Botteghe'): continue
+        d = _ALBERI.get(ob.name)
+        if d is None:
+            me = ob.data; V = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', V); Mw = np.array(ob.matrix_world); V = V.reshape(-1, 3) @ Mw[:3, :3].T + Mw[:3, 3]; d = _ALBERI[ob.name] = (V, V.min(0) if len(V) else None, V.max(0) if len(V) else None)
+        V, a, b = d; q = np.array(c)
+        if a is None or (q + r < a).any() or (q - r > b).any(): continue
+        if len(d[0]) > 0:
+            me = ob.data; n = len(me.polygons); K = np.empty(n * 3, np.float32); me.polygons.foreach_get('center', K); Mw = np.array(ob.matrix_world); K = K.reshape(-1, 3) @ Mw[:3, :3].T + Mw[:3, 3]
+            ar = np.empty(n, np.float32); me.polygons.foreach_get('area', ar); s = np.nonzero(np.linalg.norm(K - q, axis=1) < r + np.sqrt(ar))[0]
+            if len(s):
+                P = [list(me.polygons[int(i)].vertices) for i in s]; us = sorted({v for p in P for v in p}); po = {v: i for i, v in enumerate(us)}
+                yield [Vector(V[v]) for v in us], [[po[v] for v in p] for p in P]
+
+# <<< botteghe
 def mercato(coll):
     ang0 = rr(0, 0.3); pos = []
     for i in range(N_BANCARELLE):
@@ -7574,7 +8208,7 @@ def main():
     t0 = time.time()
     FACCIATE.clear(); OSTACOLI.clear(); GRIGLIA.clear(); APERTURE.clear(); RIMESSE.clear()
     INFO_AP.clear(); DET_ID.clear(); PALAZZI.clear(); SCALE.clear(); LUOGHI.clear()
-    CANTONALI.clear(); VICINO_CANTONALE.clear(); INGRESSI.clear(); INGRESSI_VICINI.clear(); ZONE_LIBERE.clear()
+    CANTONALI.clear(); VICINO_CANTONALE.clear(); INGRESSI.clear(); INGRESSI_VICINI.clear(); ZONE_LIBERE.clear(); BOTTEGHE.clear(); _ALBERI.clear()
     svuota_scena()
     crea_materiali()
     COLL_PIANTE[0] = collezione("Piante"); carica_piante()
@@ -7681,6 +8315,8 @@ def main():
     print("Vegetazione pronta", round(time.time() - t0, 1))
     liberi_davanti(tolte_ap)   # dopo tutto: sposta o toglie geometria gia' fatta, nessun numero casuale
     print("Spazio davanti a porte e botteghe controllato", round(time.time() - t0, 1))
+    botteghe_via_maestra(c_ogg)   # per ultime: niente si sposta piu', numeri casuali propri
+    print("Botteghe pronte", round(time.time() - t0, 1))
     if SOVRAPPOSIZIONI:
         print("Sovrapposizioni a terra (superfici di terreno con un'altra sopra):")
         prima, nt = sovrapposizioni_terreno(taglia=True)

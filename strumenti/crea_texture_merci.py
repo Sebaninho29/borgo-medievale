@@ -4,11 +4,12 @@
 #                              per ogni nome di CELLE_MERCI (tabella in genera_quartiere.py, letta da qui)
 #   merci_pezzi_diff_1k.jpg    i pezzi interi impilati (frutta, pane, tagli di carne, chicchi in rilievo...): caselle di
 #                              CELLE_PEZZI (genera_quartiere.py)
+#   merci_botteghe_diff_1k.jpg  botteghe di Via Maestra (merce, fondi, insegne): caselle di CELLE_BOTTEGHE
 #   juta_trama_diff_1k.jpg     tela di juta dei sacchi: fili grossi irregolari (si ripete senza giunte)
 #   brace_forno_diff_1k.jpg    carboni con le crepe accese (colore e luce propria della brace)
 # Sempre lo stesso risultato (semi fissi). Serve Pillow.
 # uso (dalla radice del progetto): python strumenti\crea_texture_merci.py
-import ast, math, os, random, re
+import ast, math, os, random, re, sys
 from PIL import Image
 RADICE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T = os.path.join(RADICE, 'Blender', 'textures')
@@ -16,6 +17,7 @@ LATO, GRIGLIA = 1024, 8
 _src = open(os.path.join(RADICE, 'genera_quartiere.py'), encoding='utf-8').read()
 CELLE = ast.literal_eval(re.search(r'^CELLE_MERCI = (\{.*?\n\})', _src, re.S | re.M).group(1))
 CELLE_P = ast.literal_eval(re.search(r'^CELLE_PEZZI = (\{.*?\n\})', _src, re.S | re.M).group(1))
+CELLE_B = ast.literal_eval(re.search(r'^CELLE_BOTTEGHE = (\{.*?\n\})', _src, re.S | re.M).group(1))
 MARGINE = float(re.search(r'^MARGINE_CELLA = ([\d.]+)', _src, re.M).group(1))
 
 def rumore(seme, nx, ny):
@@ -273,7 +275,50 @@ DISEGNI_P = dict(pane=crosta_pane('croce'), filone=crosta_pane('obliqui'), cavol
     pane_c=crosta_infarinata('pane_c', (156, 104, 62), (84, 50, 32), .65),
     pasta=pasta)
 
-def atlante(CELLE=CELLE, DISEGNI=DISEGNI, uscita='merci_banchi_diff_1k.jpg'):
+# --- botteghe di Via Maestra: legni invecchiati, ferro battuto, cuoio, rame, vetro, cera (toni naturali) ---
+def legno_vecchio(a, b, vernice=None, resta=.55):
+    """Tavola invecchiata: vena verticale, fessure, bordi grigi; vernice = colore dipinto e consumato (resta = quanta ne rimane)."""
+    def f(s, t):
+        vena = morbido((s * 3.1 + .12 * morbido(s, t)) % 1, t * .22, 2, 4); c = scala(misto(a, b, .5 + 1.7 * (vena - .5)), .8 + .4 * morbido(s, t, 2))
+        if vernice:
+            q = sfuma(.5 - .12, .5 + .1, morbido(s * .9 + .2, t * .6, 1, 4) + .5 * (resta - .5) + .25 * (vena - .5)); c = misto(c, scala(vernice, .72 + .5 * vena), .9 * q)
+        return misto(scala(c, .35), c, sfuma(.0, .035, abs(morbido((s * 2.3) % 1, t * .12, 2, 3) - .47) + .02 * morbido(s, t, 1)))
+    return f
+def metallo(a, b, ruggine=None, colpi=.35, quanta=.6):
+    """Metallo battuto: colpi di martello morbidi, macchie, eventuale ruggine o ossido."""
+    def f(s, t):
+        c = scala(misto(a, b, .5 + 1.5 * (morbido(s, t, 1) - .5)), 1 - colpi / 2 + colpi * morbido(s, t, 3, 2))
+        return misto(c, ruggine, quanta * sfuma(.52, .7, morbido(s + .3, t, 2))) if ruggine else c
+    return f
+def pelle(a, b):
+    return lambda s, t: scala(misto(a, b, .5 + 1.6 * (morbido(s, t) - .5)), .84 + .2 * morbido(s, t, 3) + .1 * N4(s, t))
+def doghe(s, t):   # botte: doghe lungo t, bordi scuri
+    k = s * 12; j = math.floor(k); b = k - j; r = random.Random(j % 12 + 3).random()
+    c = misto((118, 88, 58), (84, 60, 40), .5 * r + .6 * morbido((s * 4) % 1, t * .3, 2, 3)); return misto((30, 21, 14), c, .15 + .85 * sfuma(0, .1, min(b, 1 - b)))
+def pagine(s, t):   # taglio dei fogli: righe sottili orizzontali
+    return scala(misto((206, 188, 148), (170, 146, 104), morbido(s, t, 1)), .8 + .2 * abs(math.sin(t * 60 + 3 * morbido(s, t))))
+def corda(s, t): return scala(misto((168, 140, 96), (120, 94, 58), morbido(s, t, 2)), .55 + .5 * abs(math.sin((s * 6 + t * 26) * math.pi)))
+def buio(s, t):   # interno della bottega: tavolato affumicato che sparisce nell'ombra (t = 1 in fondo)
+    j = math.floor(s * 6); b = s * 6 - j; c = scala(misto((92, 71, 52), (68, 51, 37), random.Random(j % 6).random()), .75 + .5 * morbido((s * 3) % 1, t * .3, 2, 3))
+    return scala(misto((14, 10, 7), c, sfuma(0, .06, min(b, 1 - b))), 1 - .72 * sfuma(0, 1, t))
+def fondo_buio(s, t):   # parete di fondo: quasi nera in alto e ai lati, un poco di luce in basso al centro
+    return scala(buio(s, 0), .3 + .6 * (1 - sfuma(.1, .8, math.hypot((s - .5) * 1.2, t - .25))))
+def fiori_secchi(s, t): return misto(erbe(s, t), (124, 98, 132), .8 * sfuma(.55, .75, morbido(s, t, 3)) * sfuma(.5, .2, t))
+_G = ((112, 96, 78), (72, 60, 49))
+DISEGNI_B = dict(intreccio=intreccio, legno=legno, legno_vecchio=legno_vecchio(*_G), legno_scuro=legno_vecchio((74, 54, 38), (46, 33, 24)), legno_chiaro=legno_vecchio((166, 132, 92), (128, 96, 62)),
+    ins_rosso=legno_vecchio(*_G, (126, 44, 32)), ins_verde=legno_vecchio(*_G, (58, 84, 56)), ins_ocra=legno_vecchio(*_G, (184, 136, 58), .6), ins_blu=legno_vecchio(*_G, (52, 72, 100)),
+    ins_panna=legno_vecchio((176, 160, 130), (140, 122, 96), (216, 200, 164), .85), ins_viola=legno_vecchio(*_G, (82, 46, 78), .62), ins_bruno=legno_vecchio((120, 82, 50), (78, 50, 30)),
+    ferro=metallo((52, 50, 48), (34, 32, 31), (92, 54, 34), .5, .55), acciaio=metallo((158, 160, 160), (118, 120, 122), (96, 82, 68), .2, .35), ottone=metallo((176, 136, 66), (126, 92, 40), (84, 74, 44), .3, .5),
+    rame=metallo((184, 104, 66), (138, 70, 42), (92, 58, 42), .45, .5), rame_scuro=metallo((112, 66, 46), (74, 46, 34), (62, 84, 70), .4, .4), peltro=metallo((142, 142, 138), (104, 104, 102), None, .3),
+    cuoio=pelle((140, 88, 50), (98, 58, 32)), cuoio_scuro=pelle((78, 50, 34), (48, 31, 22)), cuoio_rosso=pelle((124, 48, 34), (82, 30, 24)), cuoio_nero=pelle((52, 44, 39), (32, 27, 25)),
+    cera=frutto((226, 212, 176), (206, 186, 140), forza=.6, cima=(188, 160, 110)), cera_gialla=frutto((206, 160, 78), (178, 126, 54), forza=.7, cima=(150, 104, 44)),
+    vetro_verde=metallo((66, 96, 76), (40, 64, 52), None, .25), vetro_ambra=metallo((134, 84, 36), (88, 50, 22), None, .25), pagine=pagine, corda=corda, doghe=doghe, buio=buio, fondo_buio=fondo_buio,
+    feltro_grigio=pelle((112, 106, 98), (84, 78, 72)), feltro_verde=pelle((70, 86, 58), (48, 62, 42)), feltro_rosso=pelle((128, 48, 42), (92, 32, 30)), feltro_nero=pelle((50, 46, 48), (34, 31, 33)),
+    erbe=erbe, fiori_secchi=fiori_secchi, grano=rilievo((196, 158, 98), (150, 108, 60), 15, 21, 1.9), legumi=rilievo((178, 150, 108), (112, 76, 50), 10, 22, 1.2), segale=rilievo((134, 112, 82), (92, 72, 50), 16, 23, 2.1),
+    lana=frutto((210, 200, 178), (182, 168, 140), forza=1.2, cima=(170, 156, 130)),
+    **{k: DISEGNI[k] for k in ('tela_grezza', 'terracotta', 'terracotta_scura', 'invetriata', 'maiolica', 'stoffa_rossa', 'stoffa_blu', 'stoffa_ocra', 'stoffa_verde', 'stoffa_panna', 'stoffa_vino', 'zafferano', 'cannella', 'pepe', 'robbia', 'farina')})
+
+def atlante(CELLE=CELLE, DISEGNI=DISEGNI, uscita='merci_banchi_diff_1k.jpg', LATO=LATO, GRIGLIA=GRIGLIA):
     im = Image.new('RGB', (LATO, LATO), (120, 100, 80)); px = im.load(); q = LATO // GRIGLIA
     assert set(DISEGNI) == set(CELLE), set(DISEGNI) ^ set(CELLE)
     for nome, (c, r, w, h) in CELLE.items():
@@ -312,4 +357,5 @@ def juta():
     im.save(os.path.join(T, 'juta_trama_diff_1k.jpg'), quality=92)
 
 if __name__ == '__main__':
-    atlante(); atlante(CELLE_P, DISEGNI_P, 'merci_pezzi_diff_1k.jpg'); brace(); juta(); print('fatto')
+    if 'botteghe' in sys.argv: atlante(CELLE_B, {**DISEGNI_B, **{k: DISEGNI_P[k[2:]] for k in CELLE_B if k.startswith('p_')}}, 'merci_botteghe_diff_1k.jpg', 1280, 10); sys.exit()   # solo questa
+    atlante(); atlante(CELLE_B, {**DISEGNI_B, **{k: DISEGNI_P[k[2:]] for k in CELLE_B if k.startswith('p_')}}, 'merci_botteghe_diff_1k.jpg', 1280, 10); atlante(CELLE_P, DISEGNI_P, 'merci_pezzi_diff_1k.jpg'); brace(); juta(); print('fatto')
