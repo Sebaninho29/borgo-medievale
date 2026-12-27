@@ -13,12 +13,19 @@ import { Segnalazioni } from './segnalazioni.js';
 
 // ============================== PARAMETRI ==============================
 const BASE = import.meta.env.BASE_URL;                 // './' su GitHub Pages / Netlify
-const CIELO = BASE + 'cielo/qwantani_mid_morning_puresky_1k.hdr';
+// Poly Haven, kloofendal_48d_partly_cloudy_puresky (CC0): 1k sul telefono e nel preset basso, 2k negli altri
+const CIELO = (lato) => BASE + `cielo/kloofendal_48d_partly_cloudy_puresky_${lato}.hdr`;
 const SOLE_AZIMUT = -15, SOLE_ALTEZZA = 40;          // come in genera_quartiere.py (0 = est, 90 = nord)
 const ALTEZZA_OCCHI = 1.7;
 const PARTENZA = [127, 15.6];                         // sul ponte fuori dalla Porta Est (Blender x, y)
-// tarata sul render Cycles via_maestra.png; rimbalzo = luce calda riflessa dai muri al sole
-const LUCE = { sole: 4.0, cielo: 0.45, rimbalzo: 0.8, esposizione: 1.0 };
+// luce e cielo (scelti il 27/12/2026): sole caldo-neutro, ombre fredde e leggibili, cielo sereno con nubi sparse.
+// coloreSole; rimbalzoCielo e rimbalzoTerra = i due colori della luce emisferica (il primo raffredda le ombre);
+// minima = luce minima in ombra (citta.js); nebbia = colore della nebbia dei preset da PC; gradazione = uniformi di post.js
+const LUCE = { sole: 5.3, cielo: 0.65, rimbalzo: 0.85, esposizione: 1.15,
+  coloreSole: 0xfff3e2, rimbalzoCielo: 0xa9c8f7, rimbalzoTerra: 0x969284, minima: 0.1, nebbia: 0xc3d6ea,
+  gradazione: { uCaldo: 0.02, uContrasto: 1.25, uSaturazione: 1.18, uVignetta: 0.08, uNeri: 0.01 } };
+// l'HDRI si satura appena caricato: sfondo, luce ambiente, riflessi e nebbia del telefono restano cosi' d'accordo
+const SATURAZIONE_CIELO = 1.25;
 const PRESET = {                                      // ?q=telefono | basso | medio | alto
   // alberi = distanza (m) entro cui gli alberi sono modelli veri (oltre: impostori); ?alberi=0 solo impostori
   // ombra = lato in pixel di OGNUNA delle due cascate del sole (vedi OMBRE)
@@ -78,7 +85,8 @@ const VISTA = VARIANTE_NEBBIA ? (() => {
 })() : null;
 if (VISTA) nebbiaRadiale();
 if (qualita.quadratoOmbre) sfumaBordoOmbre();
-const NEBBIA = 0xcbd5df;
+uniformiAO.minima.value = LUCE.minima;
+const NEBBIA = LUCE.nebbia;
 const daBlender = (x, y, z = 0) => new THREE.Vector3(x, z, -y);
 
 // --- renderer, scena, camera, luce --------------------------------------
@@ -96,7 +104,7 @@ const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 25
 const az = THREE.MathUtils.degToRad(SOLE_AZIMUT), al = THREE.MathUtils.degToRad(SOLE_ALTEZZA);
 const dirSole = daBlender(Math.cos(al) * Math.cos(az), Math.cos(al) * Math.sin(az), Math.sin(al)).normalize();
 // SunLight: luce direzionale (dalla sua posizione verso l'origine) con ombre a cascate, vedi OmbraSole
-const sole = new SunLight(0xffecd2, LUCE.sole);
+const sole = new SunLight(LUCE.coloreSole, LUCE.sole);
 sole.position.copy(dirSole).multiplyScalar(100);
 sole.castShadow = true; sole.shadow.dispose();
 sole.shadow = new OmbraSole({ ...OMBRE, vicino: qualita.vicinoOmbre ?? OMBRE.vicino, cascate: qualita.cascate ?? 2,
@@ -104,12 +112,13 @@ sole.shadow = new OmbraSole({ ...OMBRE, vicino: qualita.vicinoOmbre ?? OMBRE.vic
 sole.shadow.mapSize.set(qualita.ombra, qualita.ombra);
 Object.assign(sole.shadow, { radius: OMBRE.raggio, bias: OMBRE.bias, normalBias: OMBRE.normalBias });
 scena.add(sole);
-const rimbalzo = new THREE.HemisphereLight(0xdfe6ee, 0xb08a62, LUCE.rimbalzo);   // cielo chiaro, terra calda
+const rimbalzo = new THREE.HemisphereLight(LUCE.rimbalzoCielo, LUCE.rimbalzoTerra, LUCE.rimbalzo);   // cielo azzurro, terra grigio-calda
 scena.add(rimbalzo);
 const { composer, gradazione } = creaComposer(renderer, scena, camera, qualita);
+for (const [k, v] of Object.entries(LUCE.gradazione)) gradazione.uniforms[k].value = v;
 // piano color prato sotto il terreno: chiude le fessure fra fossato e campagna (vertici aggiunti per l'AO)
 const fondo = new THREE.Mesh(new THREE.PlaneGeometry(5000, 5000).rotateX(-Math.PI / 2),
-  new THREE.MeshStandardMaterial({ color: 0x4d5a2b, roughness: 1 }));
+  new THREE.MeshStandardMaterial({ color: 0x586f35, roughness: 1 }));
 fondo.position.y = -1.6; fondo.receiveShadow = true; scena.add(fondo);   // sotto il fondo del fossato (-1,4 m)
 
 // --- vento ---------------------------------------------------------------
@@ -176,7 +185,7 @@ if (TOUCH) $('istruzioni').textContent = 'Levetta a sinistra per camminare, tras
 // --- cielo HDRI: allineato al sole, disco del sole tolto dalla luce ambiente ---
 let datiCielo = null;
 function caricaCielo() {
-  return new Promise((ok, ko) => new HDRLoader().load(CIELO, (tex) => {
+  return new Promise((ok, ko) => new HDRLoader().load(CIELO(LEGGERO ? '1k' : '2k'), (tex) => {
     const { data, width, height } = tex.image;
     const leggi = data instanceof Uint16Array ? THREE.DataUtils.fromHalfFloat : (v) => v;
     const scrivi = data instanceof Uint16Array ? THREE.DataUtils.toHalfFloat : (v) => v;
@@ -186,6 +195,10 @@ function caricaCielo() {
       if (l > max) { max = l; imax = i; }
     }
     for (let i = 0; i < data.length; i++) if ((i & 3) !== 3 && leggi(data[i]) > 24) data[i] = scrivi(24);
+    for (let i = 0; i < data.length; i += 4) {
+      const c = [leggi(data[i]), leggi(data[i + 1]), leggi(data[i + 2])], l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+      for (let k = 0; k < 3; k++) data[i + k] = scrivi(Math.max(0, l + (c[k] - l) * SATURAZIONE_CIELO));
+    }
     tex.needsUpdate = true; tex.mapping = THREE.EquirectangularReflectionMapping;
     const rot = Math.atan2(dirSole.z, dirSole.x) - (((imax % width) + 0.5) / width - 0.5) * 2 * Math.PI;
     scena.background = tex; scena.environment = tex;

@@ -678,7 +678,7 @@ def crea_materiali():
     _in(no, 'Detail').default_value = 10; nt.links.new(mp.outputs[0], no.inputs['Vector'])
     bu = _n(nt, 'ShaderNodeBump', 800, -400); bu.inputs['Strength'].default_value = 0.7
     nt.links.new(no.outputs['Fac'], bu.inputs['Height']); nt.links.new(bu.outputs['Normal'], b.inputs['Normal'])
-    macchie(pbr('prato', 'sparse_grass', tile=2.0, tinta=(0.62, 1.0, 0.4), var=0.0, sporco=0.0, rilievo=0.3),
+    macchie(pbr('prato', 'sparse_grass', tile=2.0, tinta=(0.81, 1.55, 0.6), var=0.0, sporco=0.0, rilievo=0.3),
             0.015, (0.85, 0.85, 0.6), (1.1, 1.25, 0.9))
     invecchia(pbr('pietra_mura', 'stone_wall', tile=2.2, var=0.0, sporco=0.0))
     pbr('coppi_vecchi', 'clay_roof_tiles_02', tile=2.0, tinta=(0.6, 0.48, 0.4), var=0.12, sporco=0.0)
