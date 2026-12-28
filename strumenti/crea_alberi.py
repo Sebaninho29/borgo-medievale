@@ -1,4 +1,5 @@
-# A cosa serve: costruisce gli alberi della campagna (quercia, pioppo, melo, biancospino), tutti creati per il progetto:
+# A cosa serve: costruisce gli alberi della campagna (quercia, pioppo, melo, biancospino), quelli dentro le mura (querciab,
+# melob: piu' piccoli, chioma irregolare, foglie fini perche' si guardano da un metro) e le siepi, tutti creati per il progetto:
 # i rami crescono verso punti sparsi nel volume della chioma (space colonization), lo spessore viene dai rami che
 # portano, le foglie stanno sui rametti. Corteccia: bark_willow_02 (Poly Haven, CC0). Foglie: strumenti\crea_foglie.py.
 # uso (Blender chiuso, serve solo se si cambiano gli alberi):
@@ -25,7 +26,14 @@ SPECIE = {
         lobi=[(0, 0, 2.95, 1.6, 1.6, 1.3), (1.15, 0.3, 2.6, 1.0, 1.0, 0.8), (-1.05, 0.5, 2.7, 1.05, 1.0, 0.85), (0.1, -1.15, 2.65, 1.0, 1.0, 0.8), (-0.1, 0.2, 3.7, 1.0, 1.0, 0.75)]),
     'biancospino': dict(varianti=2, h=2.4, tronco=0.12, punti=900, passo=0.13, foglie=17000, fo=0.085, punta=0.005, esp=2.3, rmax=0.035, carte=260, raggio=0.36,
         lobi=[(0, 0, 1.15, 1.05, 0.95, 1.05), (0.85, 0.2, 0.85, 0.8, 0.8, 0.8), (-0.8, -0.1, 0.95, 0.85, 0.8, 0.9), (0.15, 0.1, 1.7, 0.75, 0.75, 0.65)]),
+    # dentro le mura: misura vera (niente ingrandimenti: le foglie restano piccole), foglie = immagine della specie 'come'
+    'querciab': dict(come='quercia', varianti=2, h=8.0, tronco=2.1, punti=1500, passo=0.25, foglie=62000, fo=0.135, punta=0.008, esp=2.5, rmax=0.29, carte=1000, raggio=0.46, fini=True,
+        lobi=[(0.2, 0, 4.7, 2.1, 2.0, 1.8), (2.4, 0.5, 4.2, 1.5, 1.4, 1.1), (-2.0, 1.4, 5.0, 1.5, 1.4, 1.2), (0.3, -2.3, 3.9, 1.4, 1.4, 1.0), (-0.9, 2.2, 4.1, 1.3, 1.2, 1.0), (1.2, 0.3, 6.5, 1.4, 1.3, 1.0), (-1.4, -1.1, 6.0, 1.3, 1.3, 1.0), (-2.8, -0.7, 3.7, 1.1, 1.1, 0.8)]),
+    'melob': dict(come='melo', varianti=2, h=4.6, tronco=1.35, punti=1000, passo=0.15, foglie=30000, fo=0.07, punta=0.005, esp=2.4, rmax=0.105, carte=720, raggio=0.27, fini=True,
+        lobi=[(0.1, 0, 2.95, 1.25, 1.2, 1.05), (1.25, 0.35, 2.75, 0.85, 0.8, 0.65), (-1.1, 0.6, 3.05, 0.9, 0.85, 0.7), (0.15, -1.25, 2.6, 0.85, 0.85, 0.6), (-0.6, 1.1, 2.55, 0.7, 0.7, 0.5), (0.45, 0.25, 3.95, 0.8, 0.8, 0.6), (-0.65, -0.5, 3.7, 0.75, 0.75, 0.6)]),
 }
+ATLANTE = ['quercia', 'pioppo', 'melo', 'biancospino', 'querciab', 'melob', 'siepe']   # casella dei ciuffi: colonna = resto di 4, coppia di righe
+SIEPE = dict(foglie=3000, fo=0.036, carte=56, raggio=0.115, largo=0.23, alto=0.76)   # modulo di un metro lungo x; nucleo in genera_quartiere.py
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
 
@@ -81,7 +89,7 @@ def scheletro(P, rng, npr):
     for i in range(len(N) - 1, -1, -1):
         R[i] = P['punta'] if not figli[i] else sum(R[f] ** P['esp'] for f in figli[i]) ** (1 / P['esp'])
     r0 = R[1:10].max() if cespo else R[1]; q = np.clip((R - P['punta']) / (r0 - P['punta']), 0, 1)   # il tronco ha lo spessore voluto (rmax), i rametti restano sottili
-    R = P['punta'] + (P['rmax'] - P['punta']) * q ** 1.15
+    R = P['punta'] + (P['rmax'] - P['punta']) * q ** (0.72 if P.get('fini') else 1.15)   # 'fini': rami maestri grossi, il tronco non finisce a bottiglia
     if not cespo: R *= 1 + 0.55 * np.exp(-N[:, 2] / 0.35) * (N[:, 2] < P['tronco'])   # il tronco si allarga al piede
     # una lisciata: i rami non fanno angoli a ogni passo
     for _ in range(2):
@@ -127,7 +135,7 @@ def foglie(P, N, padre, R, npr):
     giu = npr.normal(size=(n, 3)) * 0.6 + np.array([0, 0, -0.5]) + fuori * 0.5; b = giu - nr * (giu * nr).sum(1)[:, None]; b /= np.linalg.norm(b, axis=1)[:, None] + 1e-6; a = np.cross(nr, b)
     s = (P['fo'] * npr.uniform(0.7, 1.25, n))[:, None] / 2; V = np.stack([c - a * s, c + a * s, c + a * s + b * 2 * s, c - a * s + b * 2 * s], 1).reshape(-1, 3)
     k = npr.integers(0, 4, n)
-    if P is SPECIE['melo']: k = np.where((k == 3) & (npr.random(n) > 0.02), npr.integers(0, 3, n), k)   # poche mele
+    if P in (SPECIE['melo'], SPECIE['melob']): k = np.where((k == 3) & (npr.random(n) > 0.02), npr.integers(0, 3, n), k)   # poche mele
     u0, v0 = (k % 2) * 0.5, 0.5 - (k // 2) * 0.5; UV = np.stack([np.stack([u0 + x * .5, v0 + y * .5], 1) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))], 1).reshape(-1, 2)
     F = np.arange(4 * n).reshape(-1, 4); return V, F.tolist(), UV, c
 
@@ -159,14 +167,20 @@ def emetti(mat, dist, minimo):
     else: nt.links.new(e.outputs[0], out.inputs['Surface'])
     return m
 
-def carte(P, centri, cc, semi, lo, hi, rng, npr, tile):
+def casella(sp, k, uu, vv): i = ATLANTE.index(sp); return (i % 4 + uu) / 4, (i // 4 * 2 + k + vv) / 4
+
+def carte(P, centri, cc, semi, lo, hi, rng, npr, sp):
     """Chioma da vicino: ciuffi (carte) sparsi dove stanno le foglie, normali a sfera e occlusione nei colori."""
     bm = bmesh.new(); uv = bm.loops.layers.uv.new('UVMap'); col = bm.loops.layers.float_color.new('AO'); ns = []
-    for i in npr.choice(len(centri), P['carte'], replace=False):
+    if P.get('fini'):   # solo dove la chioma e' fitta: niente ciuffi isolati, che da vicino sembrano foglie staccate
+        kd = KDTree(len(centri)); [kd.insert(q, i) for i, q in enumerate(centri)]; kd.balance(); idx = npr.permutation(len(centri))[:P['carte'] * 4]
+        fitti = np.array([len(kd.find_range(centri[i], P['raggio'])) for i in idx]); scelti = idx[fitti > np.percentile(fitti, 22)][:P['carte']]
+    else: scelti = npr.choice(len(centri), P['carte'], replace=False)
+    for i in scelti:
         p = Vector(centri[i]); s = P['raggio'] * rng.uniform(0.85, 1.3); est = Vector([(p[j] - cc[j]) / semi[j] for j in range(3)]); est = est.normalized() if est.length > 1e-4 else Vector((0, 0, 1))
         n = (Vector(npr.normal(size=3)).normalized() + est * 0.9).normalized(); t = n.cross(Vector(npr.normal(size=3))).normalized(); b = n.cross(t); k = rng.randrange(2); fl = rng.random() < .5; vs = []
         for a, c, uu, vv in ((-1, -1, 0, 0), (1, -1, 1, 0), (1, 1, 1, 1), (-1, 1, 0, 1)):
-            vs.append((bm.verts.new(p + t * a * s + b * c * s), ((tile[0] + (1 - uu if fl else uu)) / 4, (k + vv) / 2)))
+            vs.append((bm.verts.new(p + t * a * s + b * c * s), casella(sp, k, 1 - uu if fl else uu, vv)))
         f = bm.faces.new([v for v, _ in vs])
         for l, (_, q) in zip(f.loops, vs):
             l[uv].uv = q; w = l.vert.co; e = math.sqrt(sum(((w[j] - cc[j]) / semi[j]) ** 2 for j in range(3))); al = min(1, max(0, (w.z - lo[2]) / (hi[2] - lo[2])))
@@ -176,11 +190,48 @@ def carte(P, centri, cc, semi, lo, hi, rng, npr, tile):
         d = Vector([(v.co[j] - cc[j]) / semi[j] for j in range(3)]); ns.append(tuple((d.normalized() * .8 + Vector((0, 0, .35))).normalized()))
     me.normals_split_custom_set_from_vertices(ns); me.color_attributes.active_color = me.color_attributes['AO']; return me
 
+def siepe(s2, cam2):
+    """Siepe di bosso a moduli di un metro (lungo x, da 0 a 1): foglie vere per Blender, ciuffi per il sito, e
+    un'immagine di fogliame fitto che si ripete ogni metro per il nucleo (Blender\\textures\\siepe_foglie_diff_1k.png)."""
+    P = SIEPE; mf = materiale_foglie('melo'); mf.name = 'siepe_leaves'; nt = mf.node_tree; t = next(n for n in nt.nodes if n.type == 'TEX_IMAGE'); b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    hs = nt.nodes.new('ShaderNodeHueSaturation'); hs.inputs['Saturation'].default_value = 0.85; hs.inputs['Value'].default_value = 0.62; nt.links.new(t.outputs['Color'], hs.inputs['Color']); nt.links.new(hs.outputs[0], b.inputs['Base Color'])
+    def quadri(C, N_, fo, npr):   # una foglia per punto, quasi stesa lungo la normale data
+        n = len(C); nr = N_ + npr.normal(size=(n, 3)) * 0.55; nr /= np.linalg.norm(nr, axis=1)[:, None]; g = npr.normal(size=(n, 3)); b = g - nr * (g * nr).sum(1)[:, None]; b /= np.linalg.norm(b, axis=1)[:, None]; a = np.cross(nr, b)
+        s = (fo * npr.uniform(0.7, 1.3, n))[:, None] / 2; V = np.stack([C - a * s - b * s, C + a * s - b * s, C + a * s + b * s, C - a * s + b * s], 1).reshape(-1, 3)
+        k = npr.integers(0, 3, n); u0, v0 = (k % 2) * 0.5, 0.5 - (k // 2) * 0.5; UV = np.stack([np.stack([u0 + x * .5, v0 + y * .5], 1) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))], 1).reshape(-1, 2); return V, np.arange(4 * n).reshape(-1, 4).tolist(), UV
+    def pelle(n, npr, fuori):   # punti sulla pelle del modulo: due fianchi, cima tonda; (posizione, normale)
+        L, H = P['largo'], P['alto']; giro = 2 * H + 2 * L; q = npr.random(n) * giro; x = npr.random(n); y = np.where(q < H, -L, np.where(q < H + 2 * L, q - H - L, L)); z = np.where(q < H, q, np.where(q < H + 2 * L, H, giro - q))
+        N_ = np.stack([np.zeros(n), np.where(q < H, -1., np.where(q < H + 2 * L, 0., 1.)), np.where((q >= H) & (q < H + 2 * L), 1., 0.1)], 1)
+        sp_ = np.clip((z - (H - .1)) / .1, 0, 1) * np.clip((np.abs(y) - (L - .1)) / .1, 0, 1); y = y * (1 - .22 * sp_); z = z * (1 - .05 * sp_)   # spigoli tondi
+        gobbe = 0.022 * np.sin(x * 12.57 + z * 5) + 0.018 * np.sin(x * 25.1 + y * 9 + 1.3); C = np.stack([x, y, np.maximum(z, 0.03)], 1) + N_ * (gobbe + fuori * npr.normal(0, 1, n))[:, None]; return C, N_
+    me_e = emetti(mf, 0.05, 0.3); nt = me_e.node_tree; hs = next(n for n in nt.nodes if n.type == 'HUE_SAT'); vm = next(n for n in nt.nodes if n.type == 'VECT_MATH'); nt.links.new(hs.outputs[0], vm.inputs[0]); out = []
+    # immagine del nucleo: foglie sparse su un metro quadro, ripetute oltre i bordi
+    npr = np.random.default_rng(91); n = 5200; C = np.concatenate([npr.random((n, 2)), npr.uniform(-0.09, 0, (n, 1))], 1); V, F, UV = quadri(C, np.tile([0., 0., 1.], (n, 1)), 0.042, npr)
+    V = np.concatenate([V + np.array([i, j, 0]) for i in (-1, 0, 1) for j in (-1, 0, 1)]); UV = np.tile(UV, (9, 1)); me = mesh('siepe_tessera', V, np.arange(len(V)).reshape(-1, 4).tolist(), UV, me_e); o = bpy.data.objects.new('t', me); s2.collection.objects.link(o)
+    fd = bpy.data.materials.new('fondo'); fd.use_nodes = True; e = fd.node_tree.nodes.new('ShaderNodeEmission'); e.inputs['Color'].default_value = (0.006, 0.010, 0.003, 1); fd.node_tree.links.new(e.outputs[0], next(n for n in fd.node_tree.nodes if n.type == 'OUTPUT_MATERIAL').inputs['Surface'])
+    pf = bpy.data.objects.new('f', mesh('f', [(-1, -1, -.12), (2, -1, -.12), (2, 2, -.12), (-1, 2, -.12)], [(0, 1, 2, 3)], [(0, 0)] * 4, fd)); s2.collection.objects.link(pf)
+    cam2.data.ortho_scale = 1; cam2.location = (.5, .5, 5); cam2.rotation_euler = (0, 0, 0); cam2.data.clip_start = 1; cam2.data.clip_end = 9; s2.render.resolution_x = s2.render.resolution_y = 1024; s2.cycles.samples = 64
+    s2.render.filepath = os.path.join(RAD, 'Blender', 'textures', 'siepe_foglie_diff_1k.png'); bpy.ops.render.render(write_still=True, scene=s2.name); s2.render.resolution_x = s2.render.resolution_y = 512
+    for q in (o, pf): s2.collection.objects.unlink(q)
+    # due ciuffi: foglie dentro un tondo irregolare, piu' rade verso il bordo, tutte attaccate al mucchio
+    for k in range(2):
+        npr = np.random.default_rng(300 + k); r = P['raggio']; a = npr.random(420) * 6.283; d = r * 0.84 * npr.random(420) ** 0.62 * (1 + 0.16 * np.sin(a * 3 + k) + 0.1 * np.sin(a * 5 + 2 * k)) / 1.2
+        C = np.stack([d * np.cos(a), d * np.sin(a), npr.uniform(-.05, 0, 420) - d * .25], 1); V, F, UV = quadri(C, np.tile([0., 0., 1.], (420, 1)), P['fo'], npr); o = bpy.data.objects.new('t', mesh('t', V, F, UV, me_e)); s2.collection.objects.link(o)
+        cam2.data.ortho_scale = 2 * r; cam2.location = (0, 0, 5); s2.render.filepath = os.path.join(WEB, f'ciuffi_siepe_{k}.png'); bpy.ops.render.render(write_still=True, scene=s2.name); s2.collection.objects.unlink(o)
+    npr = np.random.default_rng(17); C, N_ = pelle(P['foglie'], npr, 0.02); V, F, UV = quadri(C, N_, P['fo'], npr); c = bpy.data.collections.new('siepe_0'); c.objects.link(bpy.data.objects.new('siepe_0_foglie', mesh('siepe_0_foglie', V, F, UV, mf)))
+    # carte del sito: appoggiate alla pelle, un po' inclinate, normale della pelle (luce morbida)
+    npr = np.random.default_rng(23); C, N_ = pelle(P['carte'], npr, 0.012); V, UV, ns, cl = [], [], [], []
+    for i, (q, m) in enumerate(zip(C, N_)):
+        n = Vector(m) + Vector(npr.normal(size=3)) * 0.26; n.normalize(); t = n.orthogonal().normalized(); t.rotate(Matrix.Rotation(npr.random() * 6.283, 3, n)); b = n.cross(t); s = P['raggio'] * npr.uniform(0.75, 1.2); ao = 0.55 + 0.45 * min(1, max(0, q[2] / P['alto']))
+        for a, c_, uu, vv in ((-1, -1, 0, 0), (1, -1, 1, 0), (1, 1, 1, 1), (-1, 1, 0, 1)): V.append(Vector(q) + t * a * s + b * c_ * s); UV.append(casella('siepe', i % 2, uu, vv)); ns.append(tuple((Vector(m) + Vector((0, 0, .5))).normalized())); cl += [ao, ao, ao, 1]
+    me = mesh('siepe_0_chioma', V, np.arange(len(V)).reshape(-1, 4).tolist(), UV, mf); me.normals_split_custom_set_from_vertices(ns); at = me.color_attributes.new('AO', 'FLOAT_COLOR', 'CORNER'); vi = np.empty(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', vi); at.data.foreach_set('color', np.array(cl, np.float32).reshape(-1, 4)[vi].ravel()); me.color_attributes.active_color = at
+    print('SIEPE foglie', P['foglie'], 'carte', P['carte'], flush=True); return c, me
+
 def main():
     t0 = time.time(); cort = materiale_corteccia(); info = {}; vicini = []; coll = []
     s, cam = scena_render(1024); s2, cam2 = scena_render(512); cort_e = emetti(cort, 1.5, 0.35)
-    for ns_, (sp, P) in enumerate(SPECIE.items()):
-        mf = materiale_foglie(sp); mf_e = emetti(mf, 0.16 * P['h'] ** 0.9, 0.36)
+    for sp, P in SPECIE.items():
+        mf = materiale_foglie(P.get('come', sp)); mf_e = emetti(mf, 0.16 * P['h'] ** 0.9, 0.36)
         for var in range(P['varianti']):
             nome = f'{sp}_{var}'; rng = random.Random(nome); npr = np.random.default_rng(sum(map(ord, nome)) + 5)
             N, padre, figli, R = scheletro(P, rng, npr)
@@ -208,10 +259,11 @@ def main():
                 assert fatti == 2, nome; s2.collection.objects.unlink(o)
             for me, m in ((me_l, cort), (me_f, mf)): me.materials[0] = m
             lo, hi = np.percentile(cen, 2, 0), np.percentile(cen, 98, 0); cc = (lo + hi) / 2; semi = (hi - lo) / 2
-            mv = mesh(nome + '_tronco', *legno(N, padre, figli, R, lambda r: 9 if r > g else 5 if r > g * .35 else 3, P['punta'] * 2.6, 2), cort); mc = carte(P, cen, cc, semi, lo, hi, rng, npr, (ns_, 0)); mc.name = nome + '_chioma'
+            mv = mesh(nome + '_tronco', *legno(N, padre, figli, R, lambda r: 9 if r > g else 5 if r > g * .35 else 3, P['punta'] * (4.2 if P.get('fini') else 2.6), 2), cort); mc = carte(P, cen, cc, semi, lo, hi, rng, npr, sp); mc.name = nome + '_chioma'
             for me in (mv, mc): o = bpy.data.objects.new(me.name, me); sc.collection.objects.link(o); vicini.append(o)
             info[nome] = dict(lato=round(float(lato), 3), cx=round(float((x0 + x1) / 2), 3), h=round(float(z1), 2), centro=[round(float(v), 3) for v in cc], semi=[round(float(v), 3) for v in semi], tri=[sum(len(p.vertices) - 2 for p in m.polygons) for m in (mv, mc)])
             print('ALBERO', nome, 'nodi', len(N), 'raggio tronco', round(float(R[1]), 2), info[nome], round(time.time() - t0, 1), 's', flush=True)
+    c, me = siepe(s2, cam2); coll.append(c); o = bpy.data.objects.new(me.name, me); sc.collection.objects.link(o); vicini.append(o)
     # ciuffi d'erba e fiori: tre carte incrociate alte 1 m (immagini di crea_foglie.py), solo per la scena di Blender
     for k in range(5):
         m = bpy.data.materials.new(f'ciuffo_{k}'); m.use_nodes = True; nt = m.node_tree; b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'); t = nt.nodes.new('ShaderNodeTexImage')

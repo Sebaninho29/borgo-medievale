@@ -18,13 +18,14 @@ const b = fs.readFileSync(D + 'terreno.bin'), ab = b.buffer.slice(b.byteOffset, 
 const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ab, 0, C.vertici * 3), 3)); g.setIndex(new THREE.BufferAttribute(Uint32Array.from(new Uint16Array(ab, C.vertici * 36, C.indici)), 1));
 g.boundsTree = new MeshBVH(g); g.computeBoundingBox(); const ray = new THREE.Ray(new V3(), new V3(0, -1, 0));
 const terra = (x, z) => { ray.origin.set(x, 500, z); return g.boundsTree.raycastFirst(ray, THREE.DoubleSide)?.point.y ?? NaN; };
-const righe = [], nota = (cosa, versione, d) => { d = d.filter((x) => !Number.isNaN(x)).sort((p, q) => p - q); const so = d.filter((x) => x > TOLL).length; male += so; righe.push({ cosa, versione, quanti: d.length, 'piu\' interrato (m)': +d[0].toFixed(3), mediana: +d[d.length >> 1].toFixed(3), 'piu\' alto (m)': +d.at(-1).toFixed(3), sospesi: so }); };
+const righe = [], nota = (cosa, versione, d) => { d = d.filter((x) => !Number.isNaN(x)).sort((p, q) => p - q); if (!d.length) return; const so = d.filter((x) => x > TOLL).length; male += so; righe.push({ cosa, versione, quanti: d.length, 'piu\' interrato (m)': +d[0].toFixed(3), mediana: +d[d.length >> 1].toFixed(3), 'piu\' alto (m)': +d.at(-1).toFixed(3), sospesi: so }); };
 
 // scala dei modelli vicini come la applica campagna.js
 const PARI = Object.fromEntries([...fs.readFileSync('src/campagna.js', 'utf8').matchAll(/(\w+): \{ scala: \[([\d., ]+)\]/g)].map((m) => [m[1], m[2].split(',').map(Number)]));
 const nodi = {}; for (const n of (await io.read(D + 'alberi.glb')).getRoot().listNodes()) if (n.getMesh()) nodi[n.getName()] = n;
 const vertici = (n) => { const M = new THREE.Matrix4().fromArray(n.getWorldMatrix()), p = n.getMesh().listPrimitives()[0].getAttribute('POSITION'), e = [], o = []; for (let i = 0; i < p.getCount(); i++) o.push(new V3().fromArray(p.getElement(i, e)).applyMatrix4(M)); return o; };
-const dentro = Object.entries(C.piante).flatMap(([v, L]) => L.filter((p) => !v.startsWith('ciuffo') && p[6]).map((p) => ({ v, p })));   // alberi dentro le mura: in fondo
+const dentro = Object.entries(C.piante).flatMap(([v, L]) => L.filter((p) => !/^(ciuffo|siepe)/.test(v) && p[6]).map((p) => ({ v, p })));   // alberi dentro le mura: in fondo
+delete C.piante.siepe_0;   // le siepi dei giardini stanno sul prato del borgo, a quota fissa
 const lontano = {};   // sagoma del cartello di ogni specie: quota del piede, larghezza del tronco li', punti pieni della chioma
 for (const [v, tutti] of Object.entries(C.piante)) { const L = v.startsWith('ciuffo') ? tutti : tutti.filter((p) => !p[6]);
   if (v.startsWith('ciuffo')) { nota(v, 'unica', L.map((p) => p[1] - terra(p[0], p[2]))); continue; }

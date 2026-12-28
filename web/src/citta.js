@@ -343,12 +343,12 @@ function conAO(mat) {
         #endif`);
     }
     if (comune) {   // un solo programma per tutti i materiali comuni: con uno per tipo i cambi costavano 2-5 fps sul telefono
-      Object.assign(sh.uniforms, uniformiBase); sh.uniforms.uTipoBase = { value: legno ? 1 : /^fango/.test(mat.name) ? 4 : !suolo ? 0 : /^terra/.test(mat.name) ? 3 : 2 };
+      Object.assign(sh.uniforms, uniformiBase); sh.uniforms.uTipoBase = { value: legno ? 1 : /^fango/.test(mat.name) ? 4 : /^(prato|siepe)/.test(mat.name) ? 5 : !suolo ? 0 : /^terra/.test(mat.name) ? 3 : 2 };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvNormaleMuro = mat3(modelMatrix) * objectNormal;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTipoBase;\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;\n' + BASE_GLSL)
         .replace('#include <map_fragment>', `#include <map_fragment>
-        if (uTipoBase > 3.5) { if (vPosMondo.y > 0.0) { float luT = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = vec3(0.165, 0.112, 0.064) * (0.45 + 5.0 * min(luT, 0.2)); } }   // terra sotto lo zoccolo della chiesa: il bruno delle fughe (quella delle sponde resta com'e')
+        if (uTipoBase > 4.5) {} else if (uTipoBase > 3.5) { if (vPosMondo.y > 0.0) { float luT = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = vec3(0.165, 0.112, 0.064) * (0.45 + 5.0 * min(luT, 0.2)); } }   // terra sotto lo zoccolo della chiesa: il bruno delle fughe (quella delle sponde resta com'e')
         else if (uTipoBase > 1.5) diffuseColor.rgb = baseStrada(diffuseColor.rgb, diffuseColor.rgb, vPosMondo, uTipoBase > 2.5 ? 0.0 : 1.0);
         else if (uTipoBase > 0.5 && abs(vNormaleMuro.y) < 0.5) diffuseColor.rgb = baseParete(diffuseColor.rgb, vPosMondo, vNormaleMuro);`);
     }
@@ -375,7 +375,8 @@ function conAO(mat) {
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>
         { float a = mix(1.0, max(vAO, 0.4), uForzaAO);
           reflectedLight.indirectDiffuse *= a; reflectedLight.indirectSpecular *= a;
-          reflectedLight.directDiffuse *= mix(1.0, a, uAODiretta);
+          reflectedLight.directDiffuse *= mix(1.0, a, uAODiretta);${comune ? `
+          if (uTipoBase > 4.5) { reflectedLight.directSpecular = vec3(0.0); reflectedLight.indirectSpecular *= 0.25; }   // erba e siepi: col riflesso radente, al sole diventavano color sabbia` : ''}
           reflectedLight.indirectDiffuse += diffuseColor.rgb * uLuceMinima; }   // niente nero pieno in ombra`);
   };
   mat.customProgramCacheKey = () => (vetro ? 'conAO_vetro' : intonaco ? 'conAO_intonaco' : sassi ? (/^pietra_mura/.test(mat.name) ? 'conAO_mura' : 'conAO_sassi') : pietra ? 'conAO_pietra' : vento ? 'conAO_vento'

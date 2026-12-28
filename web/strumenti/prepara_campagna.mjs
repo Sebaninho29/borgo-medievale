@@ -12,19 +12,27 @@ import zlib from 'node:zlib';
 
 const SRC = '_esportazione/campagna', DEST = 'public/citta/campagna', ERBA = '../Blender/modelli/campagna/textures', L = 512;
 for (const d of ['tex', 'tex512']) fs.mkdirSync(path.join(DEST, d), { recursive: true });
-const ALBERI = ['quercia_0', 'quercia_1', 'pioppo_0', 'pioppo_1', 'melo_0', 'biancospino_0', 'biancospino_1'];
+const ALBERI = ['querciab_0', 'querciab_1', 'melob_0', 'melob_1',   // dentro le mura: riga in piu' in cima all'atlante
+  'quercia_0', 'quercia_1', 'pioppo_0', 'pioppo_1', 'melo_0', 'biancospino_0', 'biancospino_1'];
 const CIUFFI = [0, 2, 3, 4];                                  // ciuffo_1 usa il disegno dello 0, a specchio
-const SPECIE = ['quercia', 'pioppo', 'melo', 'biancospino'];
+const SPECIE = ['quercia', 'pioppo', 'melo', 'biancospino', 'querciab', 'melob', 'siepe'];   // come ATLANTE in crea_alberi.py
+const DENTRO = /querciab|melob|siepe/;
 
 // i pixel trasparenti prendono il colore medio di quelli pieni: niente aloni scuri ai bordi e nelle mipmap
 async function tessera(file, guadagno = 1, foglie = false) {
+  if (!file) return Buffer.alloc(L * L * 4);
   const { data } = await sharp(file).resize(L, L, { kernel: 'lanczos3' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   // ciuffi di foglie: le immagini finivano dritte sul bordo e le chiome avevano spigoli; si tolgono foglia per foglia
   // (celle grandi come una foglia, tolte intere) quelle oltre un contorno tondo irregolare
   if (foglie) { const K = 17, c = (i, j, q) => { const s = Math.sin(i * 127.1 + j * 311.7 + q * 74.7) * 43758.5453; return s - Math.floor(s); };
     for (let y = 0; y < L; y++) for (let x = 0; x < L; x++) { const u = x / L * K, v = y / L * K; let b = 9, r = 0;
       for (let j = Math.floor(v) - 1; j <= v + 1; j++) for (let i = Math.floor(u) - 1; i <= u + 1; i++) { const cx = i + c(i, j, 1), cy = j + c(i, j, 2), a = c(i, j, 3) * 3.14, dx = u - cx, dy = v - cy, d = Math.hypot((dx * Math.cos(a) + dy * Math.sin(a)) * 0.62, -dx * Math.sin(a) + dy * Math.cos(a)); if (d < b) { b = d; const p = Math.abs(cx / K * 2 - 1), q = Math.abs(cy / K * 2 - 1); r = (p ** 2.6 + q ** 2.6) ** (1 / 2.6) + (c(i, j, 4) - 0.5) * 0.24; } }
-      if (r > 0.86) data[(y * L + x) * 4 + 3] = 0; } }
+      if (r > 0.86) data[(y * L + x) * 4 + 3] = 0; }
+    if (DENTRO.test(file)) {   // si guardano da un metro: resta solo il mucchio piu' grande (vicini entro 2 pixel), niente foglie staccate
+      const gr = new Int32Array(L * L), pila = [], pieno = (i) => data[i * 4 + 3] > 90, quanti = [0]; let n = 0;
+      for (let s = 0; s < L * L; s++) if (pieno(s) && !gr[s]) { gr[s] = ++n; quanti[n] = 0; pila.push(s);
+        while (pila.length) { const i = pila.pop(), x = i % L, y = (i / L) | 0; quanti[n]++; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const X = x + a, Y = y + b, j = Y * L + X; if (X >= 0 && Y >= 0 && X < L && Y < L && !gr[j] && pieno(j)) { gr[j] = n; pila.push(j); } } } }
+      const m = quanti.indexOf(Math.max(...quanti)); for (let i = 0; i < L * L; i++) if (gr[i] !== m) data[i * 4 + 3] = 0; } }
   const m = [0, 0, 0]; let n = 0;
   for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 200) { for (let k = 0; k < 3; k++) m[k] += data[i + k]; n++; }
   for (let i = 0; i < data.length; i += 4) { const a = data[i + 3] / 255; for (let k = 0; k < 3; k++) data[i + k] = Math.min(255, (a > 0.25 ? data[i + k] : m[k] / n) * guadagno); }
@@ -40,9 +48,9 @@ async function atlante(nome, colonne, righe, tessere, qualita) {
   await sharp(buf, { raw: { width: W, height: H, channels: 4 } }).webp(opz).toFile(path.join(DEST, 'tex', nome));
   await sharp(buf, { raw: { width: W, height: H, channels: 4 } }).resize(W / 2, H / 2).webp(opz).toFile(path.join(DEST, 'tex512', nome));
 }
-await atlante('sagome.webp', 4, 3, [...ALBERI.map((a) => tessera(`${SRC}/sagome/${a}.png`)), tessera(`${ERBA}/base_foglie.png`), ...CIUFFI.map((k) => tessera(`${ERBA}/ciuffo_${k}.png`))], 58);
+await atlante('sagome.webp', 4, 4, [...ALBERI.map((a) => tessera(`${SRC}/sagome/${a}.png`)), tessera(`${ERBA}/base_foglie.png`), ...CIUFFI.map((k) => tessera(`${ERBA}/ciuffo_${k}.png`))], 58);
 // foglie: colonna = specie; le UV delle carte (glTF) hanno v = 0 in alto: riga 0 = secondo ciuffo
-await atlante('foglie.webp', 4, 2, [1, 0].flatMap((k) => SPECIE.map((s) => tessera(`${SRC}/ciuffi_${s}_${k}.png`, 1, true))), 58);
+await atlante('foglie.webp', 4, 4, [1, 0].flatMap((g) => [1, 0].flatMap((k) => [0, 1, 2, 3].map((c) => SPECIE[g * 4 + c]).map((s) => tessera(s && `${SRC}/ciuffi_${s}_${k}.png`, 1, true)))), 58);
 const cort = sharp('../Blender/textures/bark_willow_02_diff_1k.jpg');
 await cort.clone().resize(512, 512).webp({ quality: 76 }).toFile(path.join(DEST, 'tex', 'corteccia.webp'));
 await cort.clone().resize(256, 256).webp({ quality: 74 }).toFile(path.join(DEST, 'tex512', 'corteccia.webp'));

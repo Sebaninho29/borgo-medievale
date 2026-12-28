@@ -22,7 +22,7 @@ La scena Blender non viene mai modificata: tutto cio' che serve al web sta in qu
 3. Campagna e alberi (sempre dopo il punto 2): `web\esporta_campagna.py` da Blender, poi `npm run campagna`.
 
 ## Alberi
-Dentro e fuori le mura gli stessi modelli, disegnati da `strumenti/crea_alberi.py`; i posti dentro le mura li sceglie
+Disegnati tutti da `strumenti/crea_alberi.py`; dentro le mura modelli propri, a misura vera e con foglie piu' fini, e siepi a moduli; i posti dentro le mura li sceglie
 `piante_borgo()` nel generatore. Entro `alberi` metri dal giocatore (preset: telefono e basso 15, medio 30, alto 45) il
 modello vero, oltre un cartello (`src/campagna.js`). Controllo: `node strumenti/prova_campagna.mjs`.
 I vecchi `esporta_alberi.py`, `prepara_alberi.mjs` e `npm run alberi` (modelli Poly Haven) non si usano piu'.

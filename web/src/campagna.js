@@ -12,7 +12,16 @@ const BORGO = { x: 10, z: 0, r: 104 };  // disco delle mura (three x, z)
 const OMBRE = { lato: 900, px: 1024, forza: 0.5 };   // texture delle ombre: metri coperti (centro nel borgo), pixel
 // albero vicino e cartello lontano devono essere lo stesso albero: scala del modello (la sua chioma sporgeva oltre la
 // sagoma) e luce della chioma, tarate con gli scatti a coppie
-const PARI = { quercia: { scala: [0.96, 0.92, 0.96], luce: 1.52 }, pioppo: { scala: [0.93, 0.98, 0.93], luce: 1.38 }, melo: { scala: [0.96, 0.94, 0.96], luce: 1.22 }, biancospino: { scala: [1, 0.96, 1], luce: 1.06 } };
+// dentro le mura (querciab, melob, siepe): verde piu' spento e meno giallo, vicino a quello che ha la campagna da lontano
+const PARI = { querciab: { scala: [0.97, 0.95, 0.97], luce: 1.06 }, melob: { scala: [0.97, 0.96, 0.97], luce: 0.95 }, siepe: { scala: [1, 1, 1], luce: 1.3 },
+  quercia: { scala: [0.96, 0.92, 0.96], luce: 1.52 }, pioppo: { scala: [0.93, 0.98, 0.93], luce: 1.38 }, melo: { scala: [0.96, 0.94, 0.96], luce: 1.22 }, biancospino: { scala: [1, 0.96, 1], luce: 1.06 } };
+const SIEPE_VISTA = 45;   // m: piu' lontano basta il nucleo, che ha lo stesso fogliame nell'immagine
+// chiome che si guardano da un metro: i ciuffi visti di taglio (foglie stirate) spariscono, il verde perde un po' di saturazione
+function pulita(sh) {
+  sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+    { vec3 nT = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); diffuseColor.a *= smoothstep(0.12, 0.34, abs(dot(nT, normalize(vViewPosition))));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))) * vec3(0.96, 1.0, 0.9), 0.22); }`);
+}
 const PRATO_MEDIO = 'vec3(0.0645, 0.0743, 0.0046)', TERRA_MEDIA = 'vec3(0.3256, 0.1834, 0.0887)';
 const RUMORE = `
 float hashC(vec2 p) { p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
@@ -203,7 +212,7 @@ export class Campagna {
     const im = new THREE.InstancedMesh(geo, mat, N); im.name = 'campagna:alberi';
     this.matrici = lista.map(({ d, p }, i) => {
       const caso = (q) => { const s = Math.sin(i * 12.9898 + q * 78.233) * 43758.5453; return s - Math.floor(s); }, sp = caso(1) < 0.5 ? -1 : 1;
-      cella.set([(d.cella[0] + (sp < 0 ? 1 : 0)) / 4, 1 - (d.cella[1] + 1) / 3, sp / 4, 1 / 3], i * 4); forma.set([d.lato, d.cx * sp], i * 2);
+      cella.set([(d.cella[0] + (sp < 0 ? 1 : 0)) / 4, 1 - (d.cella[1] + 1) / 4, sp / 4, 1 / 4], i * 4); forma.set([d.lato, d.cx * sp], i * 2);
       const t = 0.8 + (caso(2) - 0.5) * 0.22, k = (caso(3) - 0.5) * 0.2; im.setColorAt(i, col.setRGB(t * (1.04 + k), t, t * (0.8 - k * 0.5), THREE.LinearSRGBColorSpace));
       const m = new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), new THREE.Quaternion(), new THREE.Vector3(p[4], p[5], p[4])); im.setMatrixAt(i, m); return m;
     });
@@ -216,7 +225,7 @@ export class Campagna {
         .replace('#include <begin_vertex>', 'vec3 transformed = destra * (position.x * aForma.x + aForma.y) + vec3(0.0, position.y * aForma.x, 0.0);');
       // mipmap: da lontano l'alfa media cala e la chioma si dirada; la si rialza con il livello della mipmap
       sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `vec4 tC = texture2D(map, vMapUv); vec2 pT = fwidth(vMapUv) * vec2(textureSize(map, 0));
-        tC.a *= 1.0 + 0.3 * max(0.0, log2(max(pT.x, pT.y))); diffuseColor *= tC; if (tC.r > tC.g) diffuseColor.rgb *= vec3(0.4, 0.38, 0.4); else diffuseColor.rgb *= 0.92;   // corteccia come quella del modello vicino`);
+        tC.a *= 1.0 + 0.3 * max(0.0, log2(max(pT.x, pT.y))); diffuseColor *= tC; if (tC.r > tC.g) diffuseColor.rgb *= vec3(0.4, 0.38, 0.4); else { diffuseColor.rgb *= 0.92; if (vMapUv.y > 0.75) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))) * vec3(0.96, 1.0, 0.9), 0.22); }   // corteccia come quella del modello vicino`);
       fogliaPiatta(sh); foschia(sh, this.vista, this.uniformi);
     };
     im.computeBoundingSphere(); im.boundingSphere.radius += 12; im.raycast = () => {}; this.imp = im; this.vicino = new Uint8Array(N); this.citta.scena.add(im);
@@ -248,13 +257,13 @@ export class Campagna {
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setIndex(ind);
     const cella = new Float32Array(lista.length * 4), mat = new THREE.MeshStandardMaterial({ map: sagome, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.95 }); mat.name = 'campagna_erba';
     const im = new THREE.InstancedMesh(geo, mat, lista.length), q = new THREE.Quaternion(), su = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
-    lista.forEach(({ v, p, piatto = -1 }, i) => { const sp = i % 2; cella.set(piatto < 0 ? [(CELLA[v] + sp) / 4, 0, sp ? -0.25 : 0.25, 1 / 3] : [0.75 + (piatto % 2) / 8, 1 / 3 + (piatto >> 1) / 6, 1 / 8, 1 / 6], i * 4); const t = 0.92 + (i * 0.618 % 1) * 0.2; im.setColorAt(i, col.setRGB(t * p[6], t * p[7], t * p[8], THREE.LinearSRGBColorSpace));   // verde del prato in quel punto
+    lista.forEach(({ v, p, piatto = -1 }, i) => { const sp = i % 2; cella.set(piatto < 0 ? [(CELLA[v] + sp) / 4, 0, sp ? -0.25 : 0.25, 1 / 4] : [0.75 + (piatto % 2) / 8, 1 / 4 + (piatto >> 1) / 8, 1 / 8, 1 / 8], i * 4); const t = 0.92 + (i * 0.618 % 1) * 0.2; im.setColorAt(i, col.setRGB(t * p[6], t * p[7], t * p[8], THREE.LinearSRGBColorSpace));   // verde del prato in quel punto
       im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), q.setFromAxisAngle(su, p[3]), new THREE.Vector3(p[4], p[5], p[4]))); });
     geo.setAttribute('aCella', new THREE.InstancedBufferAttribute(cella, 4));
     mat.onBeforeCompile = (sh) => { ventoChioma(sh, 0, 1); fogliaPiatta(sh); foschia(sh, this.vista, this.uniformi);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCella;').replace('#include <uv_vertex>', 'vMapUv = aCella.xy + uv * aCella.zw;')
-        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif (aCella.y > 0.3) objectNormal = vec3(0.0, 1.0, 0.0);')
-        .replace('#include <project_vertex>', `if (aCella.y > 0.3) {   // stesi a terra: tre chiazze girate; oltre 45 m spariscono (sarebbero un tremolio di punti)
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif (aCella.y > 0.2) objectNormal = vec3(0.0, 1.0, 0.0);')
+        .replace('#include <project_vertex>', `if (aCella.y > 0.2) {   // stesi a terra: tre chiazze girate; oltre 45 m spariscono (sarebbero un tremolio di punti)
           float jT = floor(float(gl_VertexID) / 4.0), aT = jT * 2.1; vec2 qT = uv - 0.5, oT = jT > 0.5 ? vec2(cos(aT * 1.7), sin(aT * 1.7)) * 0.3 : vec2(0.0);
           transformed = vec3(cos(aT) * qT.x - sin(aT) * qT.y + oT.x, 0.002 * jT, sin(aT) * qT.x + cos(aT) * qT.y + oT.y) * step(distance((modelMatrix * instanceMatrix[3]).xyz, cameraPosition), 45.0);
         }
@@ -267,16 +276,19 @@ export class Campagna {
   }
 
   modelli(radice, foglie, corteccia) {
-    this.veri = {}; radice.updateMatrixWorld(true); const mesh = {}; radice.traverse((o) => { if (o.isMesh) mesh[o.name] = o; });
-    for (const [v, d] of Object.entries(this.dati.alberi)) {
+    this.veri = {}; this.siepi = []; radice.updateMatrixWorld(true); const mesh = {}; radice.traverse((o) => { if (o.isMesh) mesh[o.name] = o; });
+    for (const [v, d] of [...Object.entries(this.dati.alberi), ['siepe_0', { h: 0.8 }]]) {
+      const dentro = /b_|siepe/.test(v), siepe = v === 'siepe_0';
       const N = (this.dati.piante[v] || []).length; if (!N) continue; this.veri[v] = [];
-      for (const parte of ['tronco', 'chioma']) {
+      for (const parte of siepe ? ['chioma'] : ['tronco', 'chioma']) {
         const o = mesh[`${v}_${parte}`]; if (!o) { console.warn('campagna: manca', v, parte); continue; }
         const geo = inFloat(o.geometry).applyMatrix4(o.matrixWorld).scale(...PARI[v.split('_')[0]].scala), ch = parte === 'chioma'; if (!ch) geo.deleteAttribute('color'); else this.addolcisci(geo);
         const mat = new THREE.MeshStandardMaterial(ch ? { map: foglie, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: 0.95, color: new THREE.Color().setRGB(0.83, 0.8, 0.64, THREE.LinearSRGBColorSpace).multiplyScalar(PARI[v.split('_')[0]].luce) } : { map: corteccia, roughness: 0.95, color: new THREE.Color().setRGB(0.86, 0.67, 0.49, THREE.LinearSRGBColorSpace) });
-        mat.name = `campagna_${parte}`; mat.onBeforeCompile = (sh) => { ventoChioma(sh, 0, d.h); if (ch) fogliaPiatta(sh); };
-        const im = new THREE.InstancedMesh(geo, mat, Math.min(N, 220)); im.count = 0; im.visible = false; im.castShadow = true; im.receiveShadow = !ch; im.name = `campagna:${v}:${parte}`; im.raycast = () => {};
+        mat.name = `campagna_${parte}`; if (ch && dentro) mat.customProgramCacheKey = () => 'chioma_dentro'; mat.onBeforeCompile = (sh) => { ventoChioma(sh, 0, d.h); if (ch) fogliaPiatta(sh); if (ch && dentro) pulita(sh); };
+        const im = new THREE.InstancedMesh(geo, mat, siepe ? N : Math.min(N, 220)); im.count = 0; im.visible = false; im.castShadow = true; im.receiveShadow = !ch; im.name = `campagna:${v}:${parte}`; im.raycast = () => {};
         im.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, ...(ch ? { map: foglie, alphaTest: 0.4 } : {}) }); im.customDepthMaterial.onBeforeCompile = (sh) => ventoChioma(sh, 0, d.h);
+        if (siepe) { this.dati.piante[v].forEach((p, i) => im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), p[3]), new THREE.Vector3(p[4], p[5], 1))));
+          im.count = N; im.castShadow = false; im.receiveShadow = true; im.computeBoundingSphere(); this.siepi.push(im); delete this.veri[v]; this.citta.scena.add(im); continue; }   // l'ombra la fa il nucleo
         this.citta.scena.add(im); this.veri[v].push(im);
       }
     }
@@ -297,6 +309,7 @@ export class Campagna {
     for (const m of this.poderiMesh || []) { const c = m.geometry.boundingSphere, L = m.name.includes('pagliai') ? this.dati.pagliai.map((p) => [p[0], p[1], 4]) : [[c.center.x, c.center.z, c.radius]]; m.castShadow = L.some(([x, z, r]) => Math.hypot(x - pos.x, z - pos.z) < r + 38); }
     const D = this.citta.distanzaAlberi || 0, D1 = D * D, D2 = (D + 3) * (D + 3); let cambiato = false;
     this.lista.forEach(({ p }, i) => { const dx = p[0] - pos.x, dz = p[2] - pos.z, d = dx * dx + dz * dz, ora = D > 0 && d < (this.vicino[i] ? D2 : D1) ? 1 : 0; if (ora !== this.vicino[i]) { this.vicino[i] = ora; cambiato = true; } });
+    for (const im of this.siepi || []) im.visible = this.dati.piante.siepe_0.some((p) => Math.hypot(p[0] - pos.x, p[2] - pos.z) < SIEPE_VISTA);
     if (!cambiato) return;
     const conta = {}, m = new THREE.Matrix4(), q = new THREE.Quaternion(), su = new THREE.Vector3(0, 1, 0), nullo = new THREE.Matrix4().makeScale(0, 0, 0); this.vicini = 0;
     this.lista.forEach(({ v, p }, i) => {
