@@ -20,7 +20,7 @@ export const uniformiAO = { forza: { value: 1.0 }, sulDiretta: { value: 0.3 }, m
 // colature_davanzali, canale G dell'AO), poche crepe, tutte diverse (crepa), piu' scuro sotto la gronda (canale A)
 // tono per pezzo, come la variazione per isola di Blender: tinta ruotata di t.y giri attorno al grigio (la rotazione
 // della tinta di HSV, senza passare per HSV: con la conversione HSV la GPU dava pelli e fiori viola) e valore per t.x
-const TONO_GLSL = `
+export const TONO_GLSL = `
 vec3 tonoPezzo(vec3 c, vec2 t) {
   if (abs(t.x - 1.0) < 0.002 && abs(t.y) < 0.002) return c;
   float a = t.y * 6.2831853, ca = cos(a), sa = sin(a);
@@ -30,7 +30,7 @@ vec3 tonoPezzo(vec3 c, vec2 t) {
 }
 `;
 const GRONDA = 20;   // esporta_borgo.py, GRONDA_MAX
-const INTONACO_GLSL = `
+export const INTONACO_GLSL = `
 #define GRONDA ${GRONDA.toFixed(1)}
 varying vec3 vPosMondo;
 varying vec3 vNormaleMuro;
@@ -91,7 +91,7 @@ vec3 intonacoVissuto(vec3 c, vec3 P, float dav, float a, float cr) {
 // muri di sassi irregolari senza ripetizioni: ogni zona di qualche metro legge la texture da un punto diverso; il
 // confine fra due zone e' una fascia stretta (meno di un sasso) che segue il chiaro e lo scuro dei sassi. Solo li' si
 // legge la texture due volte. Colore e normale usano gli stessi punti
-const SASSI_GLSL = `
+export const SASSI_GLSL = `
 vec2 gSassoA, gSassoB, gDx, gDy; float gSasso;
 vec2 puntoSasso(float i) { return fract(vec2(i * 0.7548777 + 0.13, i * 0.5698403 + 0.37)); }
 vec4 sassiColore(sampler2D t, vec2 uv, vec3 P) {
@@ -348,7 +348,7 @@ function acqua(m) {
 // come uno specchio e a incidenza radente diventavano bianchi
 // Il riflesso del cielo lo calcola conAO (VETRO): una parte del cielo dell'ambiente, VETRO.fronte guardando la finestra
 // di fronte e fino a VETRO.sbieco di sbieco; rugosita' bassa perche' il cielo si legga, senza diventare uno specchio
-const VETRO = { fronte: 0.08, sbieco: 1.0, esponente: 3.0 };
+export const VETRO = { fronte: 0.08, sbieco: 1.0, esponente: 3.0 };
 // acqua del fossato: colore (sRGB), cielo riflesso di fronte / di sbieco; fango: moltiplicatore della terra del fossato
 const ACQUA_FOSSATO = { colore: 0x2e3220, fronte: 0.04, sbieco: 0.6, esponente: 4.0, cielo: [0.78, 0.86, 0.66],
   fango: [0.45, 0.4, 0.34], fangoRuvido: 0.5 };   // cielo: tinta del riflesso (verde-bruno: l'acqua non diventa azzurra)   // raddoppiato; di sbieco al massimo il cielo intero
@@ -359,7 +359,7 @@ function vetri(m) {
 
 // legni molto scuri (albedo media 0.04-0.06 contro 0.3 della pietra): senza la luce rimbalzata di Cycles in ombra
 // diventano neri. Il colore del materiale moltiplica la texture: li porto verso 0.09-0.1, come legno vecchio
-const SCHIARISCI = { tavole_web: 2.4, assi_web: 1.7, vimini_web: 1.4, imposte_blu_web: 1.6,
+export const SCHIARISCI = { tavole_web: 2.4, assi_web: 1.7, vimini_web: 1.4, imposte_blu_web: 1.6,
   imposte_rosse_web: 1.6, imposte_verdi_web: 1.6 };
 function schiarisci(m) {
   const k = SCHIARISCI[m.name]; if (k) m.color.multiplyScalar(k);
@@ -683,7 +683,7 @@ async function unisciZona(radice, nomeZona, ombre, riquadro = 0) {
 }
 
 // un file che manca (404) da' un errore chiaro, non "Unexpected token <" dalla pagina d'errore del server
-async function leggiJSON(url) {
+export async function leggiJSON(url) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`file non trovato (${r.status}): ${url}`);
   return r.json();
@@ -691,7 +691,7 @@ async function leggiJSON(url) {
 
 export class Citta {
   // riquadro: lato in m dei riquadri della citta' (0 = i 4 quadranti), vedi chiaveRiquadro
-  constructor(scena, base, texRidotte, riquadro = 0) {
+  constructor(scena, base, texRidotte, riquadro = 0) { this.texRidotte = texRidotte;
     this.riquadro = riquadro; this.riquadri = [];
     this.ombre = new THREE.Group(); this.ombre.name = 'ombre_tessere'; this.ombre.visible = false; scena.add(this.ombre);
     this.scena = scena; this.base = base; this.collisori = []; this.zoneCaricate = 0; this.gruppiZone = [];
@@ -796,7 +796,7 @@ export class Citta {
     const { inizi, materiali } = geoPrimo.userData.parti, v = primo.face.a;
     let lo = 0, hi = inizi.length - 1;   // ultimo pezzo che comincia prima del vertice
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (inizi[m] <= v) lo = m; else hi = m - 1; }
-    const materiale = MATERIALI_COLLISIONE[materiali[lo]];
+    const materiale = geoPrimo.userData.materialeDi?.(primo) ?? MATERIALI_COLLISIONE[materiali[lo]];
     return { superficie: superficieDi(materiale), materiale };
   }
 
@@ -805,6 +805,11 @@ export class Citta {
     if (this.merce) this.merce.mesh.visible = Math.hypot(pos.x, pos.z) <= distanza + MERCE_PIAZZA;
     for (const { m, box } of this.riquadri) { m.visible = box.distanceToPoint(pos) <= distanza; visibili += m.visible; }
     return visibili;
+  }
+
+  // geometria gia' pronta (con boundsTree) da aggiungere agli ostacoli e al suolo: la campagna
+  aggiungiCollisore(geo, materiale) {
+    geo.userData.parti = { inizi: new Uint32Array([0]), materiali: new Uint16Array([idMateriale(materiale)]) }; this.collisori.push(geo);
   }
 
   async impostori() {
@@ -895,7 +900,7 @@ export class Citta {
           mat.onBeforeCompile = (sh) => ventoChioma(sh, d.base, d.altezza);
         }
         const im = new THREE.InstancedMesh(geo, mat, alb.lista.length);
-        im.count = 0;
+        im.count = 0; im.visible = false;
         im.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking,
           ...(foglie ? { map, alphaTest: 0.45 } : {}) });
         im.customDepthMaterial.onBeforeCompile = (sh) => ventoChioma(sh, d.base, d.altezza);
@@ -932,7 +937,7 @@ export class Citta {
           else alb.imp.setMatrixAt(nl++, alb.matrici[i]);
         }
         alb.imp.count = nl;
-        for (const mm of alb.veri) mm.count = nv;
+        for (const mm of alb.veri) { mm.count = nv; mm.visible = nv > 0; }   // a zero istanze three preparerebbe comunque lo shader
         for (const mm of [alb.imp, ...alb.veri]) { mm.instanceMatrix.needsUpdate = true; mm.computeBoundingSphere(); }
       }
       vicini += alb.veri[0].count;
@@ -958,7 +963,7 @@ const TINTA_CESPUGLI = 0xd8d8d8;
 // foglie al vento, appena percettibili: la chioma ondeggia di pochi centimetri (nulla alla base, al massimo in cima)
 // nel verso del vento, con un tremolio fine; fase diversa per ogni albero. Uguale nell'ombra, negli impostori e negli
 // alberi veri (stessa formula: il passaggio dall'uno all'altro non si vede). base e lato in unita' del modello
-function ventoChioma(sh, base, lato) {
+export function ventoChioma(sh, base, lato) {
   Object.assign(sh.uniforms, uniformiVento);
   sh.uniforms.uBase = { value: base }; sh.uniforms.uLato = { value: lato };
   sh.vertexShader = sh.vertexShader
@@ -976,7 +981,7 @@ function ventoChioma(sh, base, lato) {
 
 // stessa normale davanti e dietro: con DoubleSide three la capovolge sul retro e mezza chioma finiva in ombra.
 // Niente riflesso speculare: su un piano al sole o in controluce copriva le foglie con un velo color crema
-function fogliaPiatta(sh) {
+export function fogliaPiatta(sh) {
   sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
     THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
     .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.directSpecular = vec3(0.0); reflectedLight.indirectSpecular = vec3(0.0);');
@@ -1000,7 +1005,7 @@ function chiomaComeImpostore(geo, C, imp) {
 }
 
 // attributi quantizzati (meshopt: interi normalizzati, a volte interleaved) -> Float32, per poter applicare la matrice
-function inFloat(g) {
+export function inFloat(g) {
   const geo = new THREE.BufferGeometry();
   for (const [k, a] of Object.entries(g.attributes)) {
     const n = a.count, s = a.itemSize, arr = new Float32Array(n * s), get = [a.getX, a.getY, a.getZ, a.getW];

@@ -9,7 +9,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "modello": "gltf-transform meshopt _esportazione/prototipo.glb public/modelli/prototipo.glb",
     "citta": "node strumenti/prepara_citta.mjs",
-    "alberi": "node strumenti/prepara_alberi.mjs"
+    "alberi": "node strumenti/prepara_alberi.mjs",
+    "campagna": "node strumenti/prepara_campagna.mjs"
   },
   "dependencies": {
     "n8ao": "^2.0.1",

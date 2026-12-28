@@ -20,6 +20,9 @@ obbligo di attribuzione, qui per correttezza). Le persone hanno i loro crediti i
   Ferro: `rusty_metal`. Tessuti: `fabric_pattern_05`.
 - Cupola del forno: argilla da `clay_plaster`, con crepe e fuliggine aggiunte da `strumenti/crea_texture_legna_forno.py`.
   Gli anelli sulle teste dei tronchi sono disegnati dallo stesso script, senza immagini di partenza.
+- Campagna fuori dalle mura: terreno, campi, poderi, pagliai (paglia disegnata da `strumenti/crea_paglia.py`), querce, pioppi, meli, biancospini, erba e fiori creati per questo
+  progetto (`strumenti/crea_foglie.py`, `strumenti/crea_alberi.py`, `genera_quartiere.py`), nessuna sorgente esterna; da Poly Haven
+  (CC0) solo la corteccia (`bark_willow_02`), il prato (`sparse_grass`) e la terra battuta (`stony_dirt_path`).
 - Merci dei banchi del mercato, piante degli orti (cavoli, insalate, zucche a fiasco), botteghe di Via Maestra (merce, fondi e insegne), tele delle tende, brace del forno e tela di juta dei sacchi: immagini, pezzi interi (frutta, pane, carne, chicchi) e modelli creati per questo progetto
   (`strumenti/crea_texture_merci.py` e `genera_quartiere.py`), nessuna sorgente esterna; la trama in rilievo della juta e'
   `fabric_pattern_05` di Poly Haven.

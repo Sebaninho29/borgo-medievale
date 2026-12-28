@@ -1,0 +1,228 @@
+# A cosa serve: costruisce gli alberi della campagna (quercia, pioppo, melo, biancospino), tutti creati per il progetto:
+# i rami crescono verso punti sparsi nel volume della chioma (space colonization), lo spessore viene dai rami che
+# portano, le foglie stanno sui rametti. Corteccia: bark_willow_02 (Poly Haven, CC0). Foglie: strumenti\crea_foglie.py.
+# uso (Blender chiuso, serve solo se si cambiano gli alberi):
+#   blender -b --factory-startup --python-exit-code 1 --python strumenti\crea_alberi.py [-- prova]
+# scrive  Blender\modelli\campagna\campagna_cache.blend        alberi completi per la scena (una collezione per variante)
+#         web\_esportazione\campagna\sagome\*.png, ciuffi_*.png  immagini per il sito (poi: npm run campagna)
+#         web\_esportazione\campagna\alberi.glb + alberi.json    versioni da vicino e misure
+import bpy, bmesh, os, sys, math, random, json, time
+import numpy as np
+from mathutils import Vector, Matrix
+from mathutils.kdtree import KDTree
+RAD = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MOD = os.path.join(RAD, 'Blender', 'modelli', 'campagna'); TEX = os.path.join(MOD, 'textures')
+WEB = os.path.join(RAD, 'web', '_esportazione', 'campagna'); os.makedirs(os.path.join(WEB, 'sagome'), exist_ok=True)
+PROVA = 'prova' in sys.argv
+# lobi: (x, y, z, rx, ry, rz) in metri; tronco = altezza libera dai rami; foglie = quante; fo = lato della foglia (m);
+# punta = raggio dei rametti; esp = legge degli spessori (piu' alto = tronco piu' sottile); carte = ciuffi da vicino
+SPECIE = {
+    'quercia': dict(varianti=2, h=12.5, tronco=2.6, punti=2000, passo=0.36, foglie=62000, fo=0.23, punta=0.011, esp=2.5, rmax=0.36, carte=620, raggio=0.85,
+        lobi=[(0, 0, 7.4, 4.3, 4.3, 4.0), (3.6, 0.8, 6.3, 2.9, 2.8, 2.5), (-3.4, 1.4, 6.6, 3.0, 2.7, 2.7), (0.4, -3.5, 6.2, 2.9, 2.8, 2.5), (-0.8, 3.4, 7.2, 2.8, 2.7, 2.7), (1.0, 0.2, 9.8, 3.0, 2.9, 2.3), (-2.0, -0.6, 9.3, 2.6, 2.6, 2.2)]),
+    'pioppo': dict(varianti=2, h=18.0, tronco=3.6, punti=1500, passo=0.38, foglie=42000, fo=0.19, punta=0.010, esp=2.6, rmax=0.25, carte=560, raggio=0.85,
+        lobi=[(0, 0, 8.2, 2.5, 2.5, 4.4), (0.5, 0.3, 12.4, 2.2, 2.2, 3.8), (-0.3, 0.2, 15.6, 1.4, 1.4, 2.7), (1.2, -0.7, 7.0, 1.9, 1.9, 2.4), (-1.3, 0.6, 9.4, 1.8, 1.8, 2.6)]),
+    'melo': dict(varianti=1, h=4.6, tronco=1.25, punti=900, passo=0.17, foglie=17000, fo=0.105, punta=0.006, esp=2.4, rmax=0.105, carte=330, raggio=0.42,
+        lobi=[(0, 0, 2.95, 1.6, 1.6, 1.3), (1.15, 0.3, 2.6, 1.0, 1.0, 0.8), (-1.05, 0.5, 2.7, 1.05, 1.0, 0.85), (0.1, -1.15, 2.65, 1.0, 1.0, 0.8), (-0.1, 0.2, 3.7, 1.0, 1.0, 0.75)]),
+    'biancospino': dict(varianti=2, h=2.4, tronco=0.12, punti=900, passo=0.13, foglie=17000, fo=0.085, punta=0.005, esp=2.3, rmax=0.035, carte=260, raggio=0.36,
+        lobi=[(0, 0, 1.15, 1.05, 0.95, 1.05), (0.85, 0.2, 0.85, 0.8, 0.8, 0.8), (-0.8, -0.1, 0.95, 0.85, 0.8, 0.9), (0.15, 0.1, 1.7, 0.75, 0.75, 0.65)]),
+}
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene
+
+def materiale_foglie(sp):
+    m = bpy.data.materials.new(sp + '_leaves'); m.use_nodes = True; nt = m.node_tree; b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    t = nt.nodes.new('ShaderNodeTexImage'); t.image = bpy.data.images.load(os.path.join(TEX, sp + '_leaves_diff.png'))
+    nt.links.new(t.outputs['Color'], b.inputs['Base Color']); nt.links.new(t.outputs['Alpha'], b.inputs['Alpha']); b.inputs['Roughness'].default_value = 0.7
+    return m
+def materiale_corteccia():
+    m = bpy.data.materials.new('campagna_bark'); m.use_nodes = True; nt = m.node_tree; b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED')
+    t = nt.nodes.new('ShaderNodeTexImage'); t.image = bpy.data.images.load(os.path.join(RAD, 'Blender', 'textures', 'bark_willow_02_diff_1k.jpg'))
+    nt.links.new(t.outputs['Color'], b.inputs['Base Color']); b.inputs['Roughness'].default_value = 0.9
+    return m
+
+def scheletro(P, rng, npr):
+    """Nodi (posizione, padre) e raggi. Punti di richiamo soprattutto vicino alla superficie dei lobi."""
+    lobi = [tuple(v * (rng.uniform(0.86, 1.14) if i > 2 else 1) + (rng.uniform(-0.12, 0.12) * l[3] if i < 2 else 0) for i, v in enumerate(l)) for l in P['lobi']]
+    vol = np.array([l[3] * l[4] * l[5] for l in lobi]); A = []
+    while len(A) < P['punti']:
+        l = lobi[npr.choice(len(lobi), p=vol / vol.sum())]; d = npr.normal(size=3); d /= np.linalg.norm(d)
+        q = np.array(l[:3]) + d * np.array(l[3:]) * npr.uniform(0.25, 1.0) ** 0.5
+        if q[2] > P['tronco'] * 0.8 + 0.1:
+            A.append(q)
+    A = np.array(A); D = P['passo']; N = [np.array([0.0, 0.0, 0.0])]; padre = [-1]; pend = npr.normal(0, 0.05, 2)
+    cespo = P['tronco'] < 0.3
+    if cespo:   # cespuglio: tanti fusti da terra
+        for k in range(9):
+            a = k * 0.7 + rng.random(); N.append(np.array([math.cos(a) * 0.25 * rng.uniform(.4, 1.6), math.sin(a) * 0.2, 0.12])); padre.append(0)
+    else:
+        while N[-1][2] < P['tronco']:
+            z = N[-1][2]; N.append(N[-1] + np.array([pend[0] + 0.10 * math.sin(z * 1.3 + pend[0] * 90), pend[1] + 0.10 * math.cos(z * 1.1 + pend[1] * 70), 1.0]) * D * 0.9); padre.append(len(N) - 2)
+    vivi = np.ones(len(A), bool)
+    for giro in range(140):
+        kd = KDTree(len(N))
+        for i, p in enumerate(N): kd.insert(p, i)
+        kd.balance(); tira = {}
+        for j in np.nonzero(vivi)[0]:
+            _, i, dist = kd.find(A[j])
+            if dist < D * 1.7: vivi[j] = False
+            elif dist < D * (30 if giro < 30 else 14):
+                v = A[j] - N[i]; tira.setdefault(i, []).append(v / np.linalg.norm(v))
+        if not tira: break
+        for i, vs in tira.items():
+            v = np.sum(vs, 0) + npr.normal(0, 0.28, 3) * math.sqrt(len(vs)) + np.array([0, 0, 0.10 * len(vs)])
+            n = np.linalg.norm(v)
+            if n < 1e-3: continue
+            q = N[i] + v / n * D
+            if kd.find(q)[2] > D * 0.45: N.append(q); padre.append(i)
+    N = np.array(N); padre = np.array(padre); figli = [[] for _ in N]
+    for i, p in enumerate(padre):
+        if p >= 0: figli[p].append(i)
+    R = np.zeros(len(N))
+    for i in range(len(N) - 1, -1, -1):
+        R[i] = P['punta'] if not figli[i] else sum(R[f] ** P['esp'] for f in figli[i]) ** (1 / P['esp'])
+    r0 = R[1:10].max() if cespo else R[1]; q = np.clip((R - P['punta']) / (r0 - P['punta']), 0, 1)   # il tronco ha lo spessore voluto (rmax), i rametti restano sottili
+    R = P['punta'] + (P['rmax'] - P['punta']) * q ** 1.15
+    if not cespo: R *= 1 + 0.55 * np.exp(-N[:, 2] / 0.35) * (N[:, 2] < P['tronco'])   # il tronco si allarga al piede
+    # una lisciata: i rami non fanno angoli a ogni passo
+    for _ in range(2):
+        M = N.copy()
+        for i in range(1, len(N)):
+            if len(figli[i]) == 1 and N[i][2] > 0.2: M[i] = 0.5 * N[i] + 0.25 * (N[padre[i]] + N[figli[i][0]])
+        N = M
+    return N, padre, figli, R
+
+def legno(N, padre, figli, R, lati, minimo, salta=1):
+    """Tubi lungo i rami: da ogni biforcazione il ramo piu' grosso prosegue, gli altri ripartono dal centro."""
+    V, F, UV = [], [], []; pila = [0]; partenze = [(0, -1)] if len(figli[0]) == 1 else [(f, 0) for f in figli[0]]
+    while partenze:
+        i, da = partenze.pop(); catena = [da] if da >= 0 else []
+        while True:
+            catena.append(i); fs = [f for f in figli[i] if R[f] > minimo]
+            if not fs: break
+            fs.sort(key=lambda f: -R[f]); partenze += [(f, i) for f in fs[1:]]; i = fs[0]
+        if len(catena) < 2: continue
+        if salta > 1: catena = catena[:1] + catena[1:-1][::salta] + catena[-1:]
+        P = N[catena]; r = R[catena].copy()
+        if da >= 0: r[0] = min(r[0], r[1] * 1.25)
+        k = max(3, int(lati(r[min(1, len(r) - 1)]))); u = Vector((1, 0, 0)); v0 = 0.0; base = len(V)
+        for j in range(len(P)):
+            t = Vector(P[min(j + 1, len(P) - 1)] - P[max(j - 1, 0)]).normalized(); u = (u - t * u.dot(t)); u = u.normalized() if u.length > 1e-3 else t.orthogonal().normalized(); w = t.cross(u)
+            if j: v0 += float(np.linalg.norm(P[j] - P[j - 1]))
+            for a in range(k + 1):
+                an = 2 * math.pi * a / k; V.append(Vector(P[j]) + (u * math.cos(an) + w * math.sin(an)) * r[j]); UV.append((a / k * max(1, round(2 * math.pi * r[0] / 0.6)), v0 / 0.9))
+            if j:
+                for a in range(k):
+                    s = base + (j - 1) * (k + 1) + a; F.append((s, s + 1, s + k + 2, s + k + 1))
+    return V, F, UV
+
+def mesh(nome, V, F, UV, mat):
+    me = bpy.data.meshes.new(nome); me.from_pydata([tuple(v) for v in V], [], F); l = me.uv_layers.new(name='UVMap'); vi = np.empty(len(me.loops), np.int64); me.loops.foreach_get('vertex_index', vi)
+    l.data.foreach_set('uv', np.array(UV, np.float32)[vi].ravel()); me.materials.append(mat); me.polygons.foreach_set('use_smooth', [True] * len(me.polygons)); me.update(); return me
+
+def foglie(P, N, padre, R, npr):
+    rami = np.nonzero((R < P['punta'] * 3.2) & (padre >= 0))[0]; pesi = 1 / R[rami]; pesi /= pesi.sum(); n = P['foglie']
+    i = npr.choice(rami, n, p=pesi); t = npr.random(n)[:, None]; c = N[i] * t + N[padre[i]] * (1 - t) + npr.normal(0, P['passo'] * 0.42, (n, 3))
+    c[:, 2] = np.maximum(c[:, 2], 0.05); centro = N[rami].mean(0); fuori = c - centro; fuori /= np.linalg.norm(fuori, axis=1)[:, None] + 1e-6
+    nr = npr.normal(size=(n, 3)) * 0.75 + fuori * 0.55 + np.array([0, 0, 0.75]); nr /= np.linalg.norm(nr, axis=1)[:, None]
+    giu = npr.normal(size=(n, 3)) * 0.6 + np.array([0, 0, -0.5]) + fuori * 0.5; b = giu - nr * (giu * nr).sum(1)[:, None]; b /= np.linalg.norm(b, axis=1)[:, None] + 1e-6; a = np.cross(nr, b)
+    s = (P['fo'] * npr.uniform(0.7, 1.25, n))[:, None] / 2; V = np.stack([c - a * s, c + a * s, c + a * s + b * 2 * s, c - a * s + b * 2 * s], 1).reshape(-1, 3)
+    k = npr.integers(0, 4, n)
+    if P is SPECIE['melo']: k = np.where((k == 3) & (npr.random(n) > 0.02), npr.integers(0, 3, n), k)   # poche mele
+    u0, v0 = (k % 2) * 0.5, 0.5 - (k // 2) * 0.5; UV = np.stack([np.stack([u0 + x * .5, v0 + y * .5], 1) for x, y in ((0, 0), (1, 0), (1, 1), (0, 1))], 1).reshape(-1, 2)
+    F = np.arange(4 * n).reshape(-1, 4); return V, F.tolist(), UV, c
+
+def scena_render(lato):
+    s = bpy.data.scenes.new('_r'); s.render.engine = 'CYCLES'; s.cycles.samples = 48; s.cycles.use_denoising = False
+    s.render.film_transparent = True; s.render.resolution_x = s.render.resolution_y = lato; s.view_settings.view_transform = 'Standard'
+    s.render.image_settings.file_format = 'PNG'; s.render.image_settings.color_mode = 'RGBA'; s.cycles.transparent_max_bounces = 24
+    for p in s.render.bl_rna.properties:
+        if p.identifier.startswith('use_stamp') and not p.is_readonly: setattr(s.render, p.identifier, False)
+    try:
+        pr = bpy.context.preferences.addons['cycles'].preferences
+        for tipo in ('OPTIX', 'CUDA', 'HIP'):
+            try: pr.compute_device_type = tipo; pr.get_devices(); break
+            except TypeError: pass
+        for d in pr.devices: d.use = True
+        s.cycles.device = 'GPU'
+    except Exception as ex: print('GPU no:', ex)
+    w = bpy.data.worlds.new('_r'); w.use_nodes = True; w.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.0; s.world = w
+    cd = bpy.data.cameras.new('_c'); cd.type = 'ORTHO'; cam = bpy.data.objects.new('_c', cd); s.collection.objects.link(cam); s.camera = cam
+    return s, cam
+def emetti(mat, dist, minimo):
+    """Copia del materiale in emissione: colore x occlusione (la luce la mette il sito)."""
+    m = mat.copy(); nt = m.node_tree; out = next(n for n in nt.nodes if n.type == 'OUTPUT_MATERIAL'); t = next(n for n in nt.nodes if n.type == 'TEX_IMAGE')
+    ao = nt.nodes.new('ShaderNodeAmbientOcclusion'); ao.inputs['Distance'].default_value = dist; ao.samples = 8
+    mr = nt.nodes.new('ShaderNodeMapRange'); mr.inputs['To Min'].default_value = minimo; mr.inputs['From Max'].default_value = 0.75; nt.links.new(ao.outputs['AO'], mr.inputs['Value'])
+    e = nt.nodes.new('ShaderNodeEmission'); vm = nt.nodes.new('ShaderNodeVectorMath'); vm.operation = 'SCALE'; nt.links.new(t.outputs['Color'], vm.inputs[0]); nt.links.new(mr.outputs[0], vm.inputs['Scale']); nt.links.new(vm.outputs[0], e.inputs['Color'])
+    if 'leaves' in mat.name:
+        tr = nt.nodes.new('ShaderNodeBsdfTransparent'); mx = nt.nodes.new('ShaderNodeMixShader'); nt.links.new(t.outputs['Alpha'], mx.inputs[0]); nt.links.new(tr.outputs[0], mx.inputs[1]); nt.links.new(e.outputs[0], mx.inputs[2]); nt.links.new(mx.outputs[0], out.inputs['Surface'])
+    else: nt.links.new(e.outputs[0], out.inputs['Surface'])
+    return m
+
+def carte(P, centri, cc, semi, lo, hi, rng, npr, tile):
+    """Chioma da vicino: ciuffi (carte) sparsi dove stanno le foglie, normali a sfera e occlusione nei colori."""
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new('UVMap'); col = bm.loops.layers.float_color.new('AO'); ns = []
+    for i in npr.choice(len(centri), P['carte'], replace=False):
+        p = Vector(centri[i]); s = P['raggio'] * rng.uniform(0.85, 1.3); est = Vector([(p[j] - cc[j]) / semi[j] for j in range(3)]); est = est.normalized() if est.length > 1e-4 else Vector((0, 0, 1))
+        n = (Vector(npr.normal(size=3)).normalized() + est * 0.9).normalized(); t = n.cross(Vector(npr.normal(size=3))).normalized(); b = n.cross(t); k = rng.randrange(2); fl = rng.random() < .5; vs = []
+        for a, c, uu, vv in ((-1, -1, 0, 0), (1, -1, 1, 0), (1, 1, 1, 1), (-1, 1, 0, 1)):
+            vs.append((bm.verts.new(p + t * a * s + b * c * s), ((tile[0] + (1 - uu if fl else uu)) / 4, (k + vv) / 2)))
+        f = bm.faces.new([v for v, _ in vs])
+        for l, (_, q) in zip(f.loops, vs):
+            l[uv].uv = q; w = l.vert.co; e = math.sqrt(sum(((w[j] - cc[j]) / semi[j]) ** 2 for j in range(3))); al = min(1, max(0, (w.z - lo[2]) / (hi[2] - lo[2])))
+            ao = (0.5 + 0.5 * min(1, max(0, (e - .25) / .75))) * (0.75 + 0.25 * al); l[col] = (ao, ao, ao, 1)
+    me = bpy.data.meshes.new('c'); bm.to_mesh(me); bm.free()
+    for v in me.vertices:
+        d = Vector([(v.co[j] - cc[j]) / semi[j] for j in range(3)]); ns.append(tuple((d.normalized() * .8 + Vector((0, 0, .35))).normalized()))
+    me.normals_split_custom_set_from_vertices(ns); me.color_attributes.active_color = me.color_attributes['AO']; return me
+
+def main():
+    t0 = time.time(); cort = materiale_corteccia(); info = {}; vicini = []; coll = []
+    s, cam = scena_render(1024); s2, cam2 = scena_render(512); cort_e = emetti(cort, 1.5, 0.35)
+    for ns_, (sp, P) in enumerate(SPECIE.items()):
+        mf = materiale_foglie(sp); mf_e = emetti(mf, 0.16 * P['h'] ** 0.9, 0.36)
+        for var in range(P['varianti']):
+            nome = f'{sp}_{var}'; rng = random.Random(nome); npr = np.random.default_rng(sum(map(ord, nome)) + 5)
+            N, padre, figli, R = scheletro(P, rng, npr)
+            g = 0.1 if P['h'] > 6 else 0.03
+            me_l = mesh(nome + '_legno', *legno(N, padre, figli, R, lambda r: 16 if r > g else 7 if r > g * .3 else 4, 0.0), cort)
+            V, F, UV, cen = foglie(P, N, padre, R, npr); me_f = mesh(nome + '_foglie', V, F, UV, mf)
+            c = bpy.data.collections.new(nome); coll.append(c)
+            for me in (me_l, me_f): c.objects.link(bpy.data.objects.new(me.name, me))
+            # sagoma: vista di lato, tutto l'albero
+            for me, m in ((me_l, cort_e), (me_f, mf_e)): me.materials[0] = m
+            obs = list(c.objects)
+            for o in obs: s.collection.objects.link(o)
+            x0, x1, z1 = V[:, 0].min(), V[:, 0].max(), V[:, 2].max(); lato = max(x1 - x0, z1) * 1.03
+            cam.data.ortho_scale = lato; cam.location = ((x0 + x1) / 2, -60, lato / 2); cam.rotation_euler = (math.pi / 2, 0, 0)
+            s.render.filepath = os.path.join(WEB, 'sagome', nome + '.png'); bpy.ops.render.render(write_still=True, scene=s.name)
+            for o in obs: s.collection.objects.unlink(o)
+            if var == 0:   # due ciuffi per specie, presi da un cubo dentro la chioma
+                o = next(o for o in obs if 'foglie' in o.name); s2.collection.objects.link(o); prove = 0; fatti = 0; ord_ = npr.permutation(len(cen))
+                while fatti < 2 and prove < 60:
+                    q = Vector(cen[ord_[prove]]); prove += 1; r = P['raggio']; a = rng.uniform(0, 6.28); el = rng.uniform(-.2, .7); d = Vector((math.cos(a) * math.cos(el), math.sin(a) * math.cos(el), math.sin(el)))
+                    cam2.data.ortho_scale = 2 * r; cam2.location = q + d * (r + 5); cam2.rotation_euler = (-d).to_track_quat('-Z', 'Y').to_euler(); cam2.data.clip_start = 5; cam2.data.clip_end = 5 + 1.4 * r
+                    f = os.path.join(WEB, f'ciuffi_{sp}_{fatti}.png'); s2.render.filepath = f; bpy.ops.render.render(write_still=True, scene=s2.name)
+                    im = bpy.data.images.load(f); px = np.array(im.pixels[:], np.float32).reshape(512, 512, 4); bpy.data.images.remove(im)
+                    if (px[..., 3] > .5).mean() > 0.42: fatti += 1
+                assert fatti == 2, nome; s2.collection.objects.unlink(o)
+            for me, m in ((me_l, cort), (me_f, mf)): me.materials[0] = m
+            lo, hi = np.percentile(cen, 2, 0), np.percentile(cen, 98, 0); cc = (lo + hi) / 2; semi = (hi - lo) / 2
+            mv = mesh(nome + '_tronco', *legno(N, padre, figli, R, lambda r: 9 if r > g else 5 if r > g * .35 else 3, P['punta'] * 2.6, 2), cort); mc = carte(P, cen, cc, semi, lo, hi, rng, npr, (ns_, 0)); mc.name = nome + '_chioma'
+            for me in (mv, mc): o = bpy.data.objects.new(me.name, me); sc.collection.objects.link(o); vicini.append(o)
+            info[nome] = dict(lato=round(float(lato), 3), cx=round(float((x0 + x1) / 2), 3), h=round(float(z1), 2), centro=[round(float(v), 3) for v in cc], semi=[round(float(v), 3) for v in semi], tri=[sum(len(p.vertices) - 2 for p in m.polygons) for m in (mv, mc)])
+            print('ALBERO', nome, 'nodi', len(N), 'raggio tronco', round(float(R[1]), 2), info[nome], round(time.time() - t0, 1), 's', flush=True)
+    # ciuffi d'erba e fiori: tre carte incrociate alte 1 m (immagini di crea_foglie.py), solo per la scena di Blender
+    for k in range(5):
+        m = bpy.data.materials.new(f'ciuffo_{k}'); m.use_nodes = True; nt = m.node_tree; b = next(n for n in nt.nodes if n.type == 'BSDF_PRINCIPLED'); t = nt.nodes.new('ShaderNodeTexImage')
+        t.image = bpy.data.images.load(os.path.join(TEX, f'ciuffo_{k}.png')); nt.links.new(t.outputs['Color'], b.inputs['Base Color']); nt.links.new(t.outputs['Alpha'], b.inputs['Alpha']); V, F, UV = [], [], []
+        for j in range(3):
+            c_, s_ = math.cos(j * math.pi / 3) / 2, math.sin(j * math.pi / 3) / 2; F.append(tuple(range(4 * j, 4 * j + 4))); V += [(-c_, -s_, 0), (c_, s_, 0), (c_, s_, 1), (-c_, -s_, 1)]; UV += [(0, 0), (1, 0), (1, 1), (0, 1)]
+        c = bpy.data.collections.new(f'ciuffo_{k}'); c.objects.link(bpy.data.objects.new(f'ciuffo_{k}', mesh(f'ciuffo_{k}', V, F, UV, m))); coll.append(c)
+    for o in vicini: o.select_set(True)
+    bpy.context.view_layer.objects.active = vicini[0]
+    bpy.ops.export_scene.gltf(filepath=os.path.join(WEB, 'alberi.glb'), export_format='GLB', use_selection=True, export_materials='NONE', export_vertex_color='ACTIVE', export_yup=True, export_normals=True, export_texcoords=True)
+    json.dump(info, open(os.path.join(WEB, 'alberi.json'), 'w'), indent=1)
+    bpy.data.libraries.write(os.path.join(MOD, 'campagna_cache.blend'), set(coll), path_remap='RELATIVE', compress=True)
+    print('FATTO', round(time.time() - t0, 1), 's')
+main()

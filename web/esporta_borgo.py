@@ -633,7 +633,7 @@ def togli_metadati_png(path):
 
 def impostori():
     """Un'immagine per variante (vista di lato, sfondo trasparente, chioma infittita) e la lista delle istanze."""
-    istanze = [o for o in bpy.context.scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection]
+    istanze = [o for o in bpy.context.scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection and not o.name.startswith('camp_')]
     varianti = sorted({o.instance_collection.name for o in istanze})
     info = {}
     sc = bpy.data.scenes.new("_impostori")
@@ -1450,7 +1450,7 @@ def main():
     # oggetti da esportare
     scelti = []
     for ob in list(sc.objects):
-        if ob.type not in ('MESH', 'CURVE') or not ob.visible_get() or ob.name.startswith(('Foschia', 'Vegetazione')):
+        if ob.type not in ('MESH', 'CURVE') or not ob.visible_get() or ob.name.startswith(('Foschia', 'Vegetazione', 'Campagna')):   # campagna: esporta_campagna.py
             continue
         for mo in [mo for mo in ob.modifiers if mo.type == 'BEVEL']:
             ob.modifiers.remove(mo)

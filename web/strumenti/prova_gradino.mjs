@@ -94,6 +94,14 @@ for (const z of dati.zone) {
     }
   }
 }
+{   // terreno della campagna: file a parte (campagna/terreno.bin, gia' in coordinate three)
+  const C = JSON.parse(fs.readFileSync('public/citta/campagna/campagna.json', 'utf8')), b = fs.readFileSync('public/citta/campagna/terreno.bin'), ab = b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+  const V = new Float32Array(ab, 0, C.vertici * 3), I = new Uint16Array(ab, C.vertici * 36, C.indici);
+  for (let i = 0; i < I.length; i += 3) {
+    const w = [0, 1, 2].map((k) => [V[3 * I[i + k]], V[3 * I[i + k] + 1], V[3 * I[i + k] + 2]]), xs = w.map((q) => q[0]), ys = w.map((q) => -q[2]);
+    if (vicino(Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys))) for (const q of w) tri.push(...q);
+  }
+}
 const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(tri, 3));
 geo.boundsTree = new MeshBVH(geo); geo.computeBoundingBox();
 console.log('triangoli vicini ai punti di prova:', tri.length / 9, '- salita del gradino:', FISICA.GRADINO ?? 'assente');

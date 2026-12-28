@@ -13,6 +13,8 @@ import bpy, bmesh, math, random, os, time, heapq
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
+from mathutils import noise as mnoise
 
 # ============================== PARAMETRI ==============================
 SEED          = 11            # cambia per ottenere un quartiere diverso
@@ -38,6 +40,33 @@ SPONDE = dict(erba=-0.36, erba_var=0.2, fango=0.3, fango_var=0.08, ciglio=0.32, 
 CANNE = dict(steli_totali=1560, quota_fuori=0.68, ciuffi=(5, 10), passo=(0.8, 2.0), steli=(10, 18),
              altezza=(1.2, 2.0), raggio=(0.3, 0.7), fuori=0.45, larghezza=(0.035, 0.05),
              libero_ponte=6.0, pieno_ponte=35.0, rado=0.3, spighe=0.12)
+# campagna fuori dal fossato (generatore casuale proprio, SEED + 71..74). Metri, colori lineari
+CAMPAGNA = dict(
+    piano=30.0,                 # fino a tanti m dalle mura il terreno resta piatto, a quota 0 (dove si cammina non cambia nulla)
+    onde=2.4,                   # ampiezza delle ondulazioni vicine (m)
+    mezza_strada=4.2,           # mezza larghezza della fascia della strada (carreggiata + margini d'erba)
+    # strade sterrate: dopo 58 m diritti dal ponte passano per questi punti
+    strade={'Via_Maestra': [(236, 47), (288, 80), (342, 104), (400, 104), (455, 74), (520, 40), (600, 30)],
+            'Via_Artigiani': [(-6, -205), (-34, -256), (-84, -300), (-146, -326), (-215, -330), (-290, -345)]},
+    colline=[(352, 22, 62, 17), (-20, -365, 75, 15), (-330, -30, 90, 16), (40, 340, 95, 15), (250, 270, 80, 13), (-250, 250, 95, 18), (240, -260, 90, 15)],   # x, y, raggio, altezza
+    # campi a strisce: centro, direzione dei solchi (gradi), lunghezza dei solchi, larghezza totale, colture in ordine
+    campi=[(226, -34, 100, 92, 96, ('grano', 'stoppia', 'fave', 'maggese')), (218, 122, 20, 96, 88, ('grano', 'prato_falciato', 'stoppia', 'orzo')),
+           (300, -150, 60, 110, 110, ('maggese', 'grano', 'fave', 'orzo')), (72, -196, 82, 100, 92, ('orzo', 'fave', 'stoppia', 'grano')),
+           (-92, -196, 118, 92, 84, ('grano', 'maggese', 'prato_falciato', 'stoppia')), (-196, -70, 96, 110, 100, ('fave', 'grano', 'stoppia', 'orzo')),
+           (-205, 96, 60, 100, 100, ('grano', 'maggese', 'fave', 'stoppia')), (-60, 214, 8, 116, 92, ('orzo', 'stoppia', 'fave', 'grano')),
+           (120, 205, 150, 100, 88, ('fave', 'grano', 'maggese', 'stoppia')), (330, 190, 35, 120, 100, ('grano', 'fave', 'stoppia', 'maggese'))],
+    casolari=[(262, 26, 231), (20, -262, 264)],   # poderi: centro dell'aia, verso (gradi; le facciate guardano verso -90)
+    aia=(21.0, 44.0),           # raggio spianato attorno a ogni aia e raggio dove finisce il raccordo (m)
+    prato=((0.60, 0.95, 1.6), (1.95, 1.62, 5.0)),   # tono fresco e tono secco, rispetto al colore medio della texture
+    bosco=(0.022, 0.036, 0.011),   # colore dei boschi lontani
+    boschi=[(196, -118, 30, 16, 0.1), (196, 74, 15, 7, 0.0), (352, 30, 44, 34, 0.0), (150, 128, 22, 11, 0.2), (150, -62, 12, 5, 0.0), (-30, -330, 46, 26, 0.1), (-152, -146, 20, 10, 0.2),
+            (-160, 20, 18, 9, 0.0), (-150, 150, 28, 15, 0.1), (30, 160, 20, 10, 0.3), (-20, -150, 9, 4, 0.0), (430, 130, 46, 28, 0.1), (300, 90, 13, 6, 0.0), (120, -150, 20, 10, 0.2), (-128, -58, 9, 3, 0.0), (-104, -128, 7, 3, 0.5), (60, 122, 8, 3, 0.0), (-215, -345, 48, 28, 0.0), (430, -40, 50, 26, 0.0)],   # x, y, raggio, quanti, parte di pioppi
+    pioppi=[(172, 52, 214, 74, 8), (285, -30, 292, -92, 9), (34, -132, 62, -138, 6), (-128, -150, -150, -96, 9), (-142, 70, -132, 118, 8), (70, 142, 118, 150, 8), (330, 62, 392, 82, 9)],   # filari: da, a, quanti
+    frutteti=[(170, -28, 12, 5, 4, 6.5), (243, 52, 20, 5, 3, 6.5), (44, -238, 80, 5, 4, 6.5), (-26, 128, 0, 6, 3, 6.5)],   # x, y, verso, righe, file, passo
+    ciuffi=1900, erba_fino=85.0)   # ciuffi d'erba e fiori per strada; fino a tanti m dal ponte
+# colture del Trecento: colore, quanta texture d'erba, forza dei solchi
+COLTURE = dict(grano=((0.36, 0.215, 0.040), 0.6, 0.20), orzo=((0.24, 0.195, 0.055), 0.6, 0.20), stoppia=((0.27, 0.19, 0.075), 0.7, 0.32), maggese=((0.135, 0.085, 0.05), 0.35, 0.5),
+               fave=((0.070, 0.092, 0.018), 0.7, 0.55), prato_falciato=((0.13, 0.165, 0.035), 0.7, 0.0))
 N_BANCARELLE  = 10
 FESTONI       = True          # bandierine sopra il mercato
 # insegna della Locanda del Cinghiale: scritta pirografata (primo carattere che esiste; se nessuno, quello di Blender)
@@ -5654,7 +5683,12 @@ def conceria(coll, pav):
 def pozzo(coll):
     """Pozzo degli artigiani: gradino ottagonale, vera in pietra con l'acqua, castello di legno con tettuccio,
     verricello con manovella, secchio; accanto un abbeveratoio e una panca."""
-    det = nuovo_bm(); M = T(POZZO[0], POZZO[1], 0); f8 = math.pi / 8
+    det = nuovo_bm(); vera_e_castello(det, T(POZZO[0], POZZO[1], 0))
+    ob = oggetto("Pozzo_degli_Artigiani", det, MB, coll); uv_finale(ob); smussa(ob, 0.008)
+
+def vera_e_castello(det, M, vasca=False):
+    """Pozzo con abbeveratoio (a +x) e panca (a -x): degli artigiani e del podere sud (vasca = abbeveratoio cavo, con l'acqua)."""
+    f8 = math.pi / 8
     pc, lg = I['pietra_cornici'], I['legno_travi']
     lathe(det, [(1.6, 0.0), (1.6, 0.18), (1.25, 0.18)], 8, pc, M, liscio=False, fase=f8)
     lathe(det, [(1.0, 0.18), (1.0, 1.0), (1.08, 1.05), (1.08, 1.15), (0.78, 1.15), (0.78, 0.25)], 20, pc, M, chiuso=False)
@@ -5669,12 +5703,13 @@ def pozzo(coll):
     _bx(det, M, (1.22, -0.03, 2.2), (1.28, 0.03, 2.48), 'ferro')
     _bx(det, M, (-0.01, -0.01, 1.55), (0.01, 0.01, 2.33), 'juta')
     lathe(det, [(0.13, 1.25), (0.16, 1.55), (0.17, 1.57)], 12, I['legno_grezzo'], M, cap1=False)
-    _bx(det, M, (1.9, -1.2, 0), (2.5, 0.9, 0.65), 'pietra_muro')
+    if vasca:
+        for p, q in (((1.9, -1.2, 0), (2.02, 0.9, 0.65)), ((2.38, -1.2, 0), (2.5, 0.9, 0.65)), ((2.02, -1.2, 0), (2.38, -1.08, 0.65)), ((2.02, 0.78, 0), (2.38, 0.9, 0.65))): _bx(det, M, p, q, 'pietra_cornici')
+    else: _bx(det, M, (1.9, -1.2, 0), (2.5, 0.9, 0.65), 'pietra_muro')
     _bx(det, M, (2.0, -1.1, 0.45), (2.4, 0.8, 0.58), 'acqua')
     _bx(det, M, (-2.6, -1.0, 0.42), (-2.25, 1.0, 0.5), 'pietra_cornici')
     for y in (-0.8, 0.7):
         _bx(det, M, (-2.55, y, 0), (-2.3, y + 0.12, 0.42), 'pietra_cornici')
-    ob = oggetto("Pozzo_degli_Artigiani", det, MB, coll); uv_finale(ob); smussa(ob, 0.008)
 
 def edifici_ruolo(coll):
     """Passo 4: gli edifici con un ruolo sui lotti riservati della pianta."""
@@ -5924,57 +5959,489 @@ def dist_mura(p):
         best = min(best, (Vector(p) - a - ab * t).length)
     return best
 
-def vegetazione(coll, porte):
-    """Alberi e cespugli in campagna, piu' fitti lungo le strade sterrate; un cono libero davanti a ogni
-    porta perche' nessun albero la copra."""
-    MC = mura_orarie()
-    blocchi = []; stato = {'det': nuovo_bm(), 'n': 0}
-    def pianta(fn, M, scala):
-        # mesh piccole: la creazione delle sfere rallenta man mano che la mesh cresce
-        fn(stato['det'], M, scala); stato['n'] += 1
-        if stato['n'] % 25 == 0:
-            blocchi.append(oggetto(f"Vegetazione_{len(blocchi):02d}", stato['det'], MB, coll)); stato['det'] = nuovo_bm()
-    strade = []
+PRATO_MEDIO = (0.0645, 0.0743, 0.0046)   # colore medio (lineare) del prato: i toni della campagna sono rapporti con questo
+_CAMP = {}                               # dati calcolati da prepara_campagna
+
+def _passo_liscio(a, b, x):
+    t = max(0.0, min(1.0, (x - a) / (b - a))); return t * t * (3 - 2 * t)
+
+def _rumore(x, y, onda, seme=0.0):
+    """Rumore liscio, circa in [-1, 1], con lunghezza d'onda in metri."""
+    return mnoise.noise(Vector((x / onda + 17.3 + seme, y / onda - 5.1 + seme * 1.7, seme)))
+
+def _curva(P, passo):
+    """Catmull-Rom attraverso i punti, campionata ogni 'passo' m."""
+    P = [Vector(p) for p in P]; P = [2 * P[0] - P[1]] + P + [2 * P[-1] - P[-2]]; out = []
+    for a, b, c, d in zip(P, P[1:], P[2:], P[3:]):
+        n = max(1, round((c - b).length / passo))
+        for i in range(n):
+            t = i / n
+            out.append(0.5 * ((2 * b) + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t ** 3))
+    return out + [P[-2]]
+
+def _vicino_strade(x, y):
+    """(scostamento laterale con segno, indice del punto, strada) della strada sterrata piu' vicina."""
+    best = (1e9, 0, None)
+    for S in _CAMP['strade']:
+        _, i, _ = S['kd'].find((x, y, 0.0)); A = S['asse']; j = max(0, min(len(A) - 2, i - 1 if i else 0)); p = Vector((x, y))
+        for k in (j, min(len(A) - 2, j + 1)):
+            a, b = A[k], A[k + 1]; ab = b - a; t = max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared)); q = p - a - ab * t; d = q.length
+            if d < abs(best[0]):
+                best = (d if q.dot(Vector((-ab.y, ab.x))) >= 0 else -d, k + t, S)
+    return best
+
+def _quota_libera(x, y):
+    d = dist_mura((x, y)); C = CAMPAGNA
+    if d <= C['piano']:
+        return 0.0
+    z = _passo_liscio(C['piano'], C['piano'] + 70, d) * (C['onde'] * (_rumore(x, y, 85) + 0.45 * _rumore(x, y, 38, 3)) + 0.25)
+    c = _CAMP['centro']; r = math.hypot(x - c.x, y - c.y)
+    z += _passo_liscio(180, 420, r) * 13.0 * max(0.0, _rumore(x, y, 240, 7) + 0.25)
+    az = math.atan2(y - c.y, x - c.x)   # colline all'orizzonte: due creste sfalsate, mai alla stessa altezza
+    cr = lambda k, s: mnoise.noise(Vector((math.cos(az) * k + s, math.sin(az) * k, s)))
+    z += _passo_liscio(430, 820, r) * (1 - 0.35 * _passo_liscio(900, 1150, r)) * (30 + 34 * cr(2.3, 4.0))
+    z += _passo_liscio(1050, 1700, r) * (52 + 46 * cr(3.1, 9.0) + 14 * cr(8.0, 2.0))
+    for (hx, hy, rg, alt) in C['colline']:
+        q = ((x - hx) ** 2 + (y - hy) ** 2) / rg ** 2
+        if q < 9: z += alt * math.exp(-q)
+    for A in _CAMP.get('aie', ()):   # aia piana sotto gli edifici, raccordo morbido
+        k = _passo_liscio(*C['aia'], math.hypot(x - A['c'].x, y - A['c'].y)); z = A['z'] + (z - A['z']) * k
+    return max(z, -0.9)   # mai sotto il piano di fondo del sito (-1,6 m)
+
+# disposizione dei due poderi, nel riferimento dell'aia (ingresso da sud, y negative): casa e stalla (larghezza, profondita',
+# piani, x, y, giro, lati con finestre, porta), fienile (x, y, giro), legnaia, rami di terra battuta, pagliai, staccionate
+PODERI = (dict(case=(('casa', 9.4, 6.8, 2, -9.0, 5.0, 0, (True, False), 1), ('stalla', 5.2, 5.4, 1, 0.4, 6.0, 0, (False, False), 0)), fienile=(10.4, 5.6, -90), legnaia=(5.6, 6.2),
+               rami=((10.2, 1.4),), pagliai=((14.5, -13.0), (19.5, -9.5)),
+               steccati=(((-9.6, 9.0), (-15.0, 8.0), (-15.5, -3.0), (-10.0, -8.5), (-3.2, -9.3)), ((3.4, -9.3), (9.0, -8.6), (15.5, -4.6)))),
+          dict(case=(('casa', 7.8, 7.2, 2, 8.6, 5.0, -90, (True, True), 2), ('stalla', 6.0, 5.4, 1, -1.2, 6.6, 0, (False, False), 1)), fienile=(-10.0, 6.0, 0), legnaia=(4.8, 6.8),
+               rami=((-5.8, 5.6), (8.0, 0.5)), pagliai=((-16.5, 10.0), (-18.8, 4.2)),
+               steccati=(((-10.6, 7.5), (-14.2, 5.0), (-14.8, -3.0), (-10.5, -8.6), (-3.4, -9.4)), ((3.6, -9.4), (9.5, -8.2), (12.0, -3.2)))))
+
+def quota_campagna(x, y):
+    """Quota del terreno fuori dalle mura: piatto (come prima) fino a CAMPAGNA['piano'] m dalle mura, poi ondulato; le
+    strade sterrate stanno su un nastro senza pendenza trasversale."""
+    z = _quota_libera(x, y); lat, k, S = _vicino_strade(x, y)
+    if S and abs(lat) < 26:
+        i = min(len(S['z']) - 2, int(k)); zs = S['z'][i] + (S['z'][i + 1] - S['z'][i]) * (k - i)
+        z = zs + (z - zs) * _passo_liscio(5.0, 26.0, abs(lat))
+    return z
+
+def prepara_campagna(porte):
+    """Assi delle strade sterrate (dal ponte in poi) con il loro profilo, e le strisce dei campi."""
+    MC = mura_orarie(); _CAMP.clear(); _CAMP['centro'] = sum(MC, Vector((0, 0))) / len(MC); _CAMP['strade'] = []; aie = []
+    for (x, y, ang) in CAMPAGNA['casolari']:   # quota media del terreno sotto gli edifici
+        q = [_quota_libera(x + math.cos(a) * r_, y + math.sin(a) * r_) for r_ in (0, 7, 14) for a in (0, 1.05, 2.09, 3.14, 4.19, 5.24)]; aie.append(dict(c=Vector((x, y)), ang=ang, z=sum(q) / len(q)))
+    _CAMP['aie'] = aie
     for g in porte:
-        n = Vector((-math.sin(g['ang']), math.cos(g['ang'])))
-        strade.append((g['punto'], n, g['punto'] + n * 14.0, g['dir']))
-    def posto_ok(p, alto):
-        if dentro_poligono(p, MC) or dist_mura(p) < (18.0 if alto else 16.0):
-            return False
-        for (G, n, s0, d) in strade:
-            v = Vector(p) - G
-            lungo = v.dot(n); lato = abs(v.dot(Vector((-n.y, n.x))))
-            if 0 < lungo < (110 if alto else 45) and lato < 8.0 + lungo * 0.4:   # cono di vista della porta
-                return False
-            w = Vector(p) - s0; t = max(0.0, min(60.0, w.dot(d)))
-            if (w - d * t).length < 3.6:                                 # carreggiata
-                return False
-        return True
-    xs = [p.x for p in MC]; ys = [p.y for p in MC]
-    box_ = (min(xs) - 70, min(ys) - 70, max(xs) + 70, max(ys) + 70)
-    for _ in range(420):   # sparsi
-        p = (rr(box_[0], box_[2]), rr(box_[1], box_[3]))
-        alto = RNG.random() < 0.3
-        if posto_ok(p, alto):
-            pianta(albero if alto else cespuglio, T(p[0], p[1], 0) @ RZ(rr(0, 6.3)), rr(1.1, 1.6) if alto else 1.0)
-    for _ in range(5):   # oliveti a filari
-        c = Vector((rr(box_[0], box_[2]), rr(box_[1], box_[3]))); a = rr(0, math.pi)
-        e = Vector((math.cos(a), math.sin(a))); f = Vector((-e.y, e.x))
-        for i in range(-3, 4):
-            for j in range(-2, 3):
-                q = c + e * (i * 7.5 + rr(-0.6, 0.6)) + f * (j * 7.5 + rr(-0.6, 0.6))
-                if posto_ok(tuple(q), True):
-                    albero(None, T(q.x, q.y, 0), rr(1.0, 1.3), 'island_tree_02')
-    for (G, n, s0, d) in strade:   # lungo le strade sterrate
-        for t in [6.0 + 3.2 * i for i in range(17)]:
-            for lato in (-1, 1):
-                q = s0 + d * t + Vector((-d.y, d.x)) * lato * rr(3.8, 6.5)
-                alto = t > 30 and RNG.random() < 0.45
-                if RNG.random() < 0.75 and posto_ok(tuple(q), alto):
-                    pianta(albero if alto else cespuglio, T(q.x, q.y, 0) @ RZ(rr(0, 6.3)), rr(1.0, 1.4) if alto else 1.0)
-    # niente UV: chiome a tinta unita, tronchi a colore medio
-    blocchi.append(oggetto(f"Vegetazione_{len(blocchi):02d}", stato['det'], MB, coll))
-    return blocchi
+        n = Vector((-math.sin(g['ang']), math.cos(g['ang']))); p0 = g['punto'] + n * 14.0
+        A = _curva([p0, p0 + g['dir'] * 30.0, p0 + g['dir'] * 58.0] + [Vector(p) for p in CAMPAGNA['strade'][g['strada']]], 3.0)
+        kd = KDTree(len(A))
+        for i, p in enumerate(A): kd.insert((p.x, p.y, 0.0), i)
+        kd.balance(); z = [_quota_libera(p.x, p.y) for p in A]
+        for _ in range(30):   # profilo dolce: niente gobbe sulla carreggiata
+            z = [z[0]] + [0.25 * a + 0.5 * b + 0.25 * c for a, b, c in zip(z, z[1:], z[2:])] + [z[-1]]
+        z = [0.0 if dist_mura(tuple(p)) <= CAMPAGNA['piano'] else v for p, v in zip(A, z)]
+        _CAMP['strade'].append(dict(asse=A, kd=kd, z=z, punto=g['punto'], n=n, dir=g['dir'], s0=p0))
+    rng = random.Random(SEED + 71); campi = []
+    for (cx, cy, ang, W, D, tipi) in CAMPAGNA['campi']:   # W = lunghezza dei solchi, D = larghezza di tutte le strisce
+        a = math.radians(ang); u = Vector((math.cos(a), math.sin(a))); v = Vector((-u.y, u.x)); c = Vector((cx, cy)); y = -D / 2; k = 0
+        while y < D / 2 - 5:
+            l = min(D / 2 - y, rng.uniform(9, 17)); s0, s1 = -W / 2 + rng.uniform(-5, 5), W / 2 + rng.uniform(-5, 5); sg = rng.uniform(-3, 3)
+            P = [c + u * s0 + v * y, c + u * s1 + v * y, c + u * (s1 + sg) + v * (y + l - 0.9), c + u * (s0 + sg) + v * (y + l - 0.9)]
+            if min((c + u * a + v * b - A['c']).length for A in aie for a in (s0, 0, s1) for b in (y, y + l)) > 27 and all(abs(_vicino_strade(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t)[0]) > 8 and dist_mura((p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t)) > CAMPAGNA['piano'] - 6
+                   for p, q in zip(P, P[1:] + P[:1]) for t in (0, .125, .25, .375, .5, .625, .75, .875)):
+                tp = tipi[k % len(tipi)]; tono = rng.uniform(0.88, 1.12); campi.append(dict(P=P, v=v, tipo=tp, tono=tono, u=u, W=W))
+            y += l; k += 1
+    _CAMP['campi'] = campi
+    for A, D_ in zip(aie, PODERI):   # sentiero di terra dalla strada all'aia (solo colore, il terreno resta com'e')
+        p = A['c'] + Vector((math.sin(math.radians(A['ang'])), -math.cos(math.radians(A['ang'])))) * 8.0; S = min(_CAMP['strade'], key=lambda S: S['kd'].find((*p, 0))[2]); q = S['asse'][S['kd'].find((*p, 0))[1]]
+        A['pianta'] = D_; A['rami'] = [(T(*A['c'], 0) @ RZ(math.radians(A['ang'])) @ Vector((*p_, 0))).xy for p_ in D_['rami']]
+        A['sentiero'] = _curva([q, q.lerp(p, 0.5) + (p - q).normalized().orthogonal() * 4.0, p, A['c'] - (A['c'] - p) * 0.2], 2.5)
+
+def _scosto_terra(x, y):
+    """|scostamento| dalla carreggiata piu' vicina: strade, sentieri dei poderi e aie (terra battuta anche li')."""
+    best = abs(_vicino_strade(x, y)[0]); p = Vector((x, y))
+    for A in _CAMP['aie']:
+        if (p - A['c']).length > 70: continue
+        best = min(best, max(0.95, (p - A['c']).length - 6.5 + 1.5 * _rumore(x, y, 6, 41)))
+        for a, b in [*zip(A['sentiero'], A['sentiero'][1:]), *((A['c'], r_) for r_ in A['rami'])]:
+            ab = b - a; best = min(best, (p - a - ab * max(0.0, min(1.0, (p - a).dot(ab) / ab.length_squared))).length * 1.25)
+        if (p - A['c']).length < 12.5: best = max(best, 1.15)   # nell'aia niente solchi ne' erba in mezzo
+    return best
+
+def suolo_c(x, y):
+    """Quota del terreno DISEGNATO (i triangoli), non della formula: e' quella su cui appoggiano alberi, pagliai ed erba."""
+    h = _CAMP['bvh'].ray_cast(Vector((x, y, 500.0)), Vector((0, 0, -1)))[0]
+    return h.z if h else quota_campagna(x, y)
+
+def base_c(x, y, r, sotto):
+    """Quota di posa: il punto piu' basso del terreno sotto un piede di raggio r, meno 'sotto' m (tronchi interrati)."""
+    return min(suolo_c(x + a * r, y + b * r) for a, b in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (.7, .7), (-.7, .7), (.7, -.7), (-.7, -.7))) - sotto
+
+def _tono_prato(x, y, d):
+    """Tono del prato (rapporto col colore medio della texture): verde fresco, verde secco, chiazze; 1 sul ciglio."""
+    a = _rumore(x, y, 46, 11); b = _rumore(x, y, 17, 13); c = _rumore(x, y, 150, 15)
+    t = max(0.0, min(1.0, 0.42 + 0.8 * a + 0.5 * b + 0.35 * c)); fresco, secco = CAMPAGNA['prato']
+    m = [f + (s - f) * t for f, s in zip(fresco, secco)]; k = _passo_liscio(13.5, 21.0, d)
+    return [1 + (v - 1) * k for v in m]
+
+def materiale_campagna():
+    """Blender: colore della texture del prato (o fondo piatto dei campi) per il tono dei vertici 'Tinta' (alfa = quanta
+    texture), solchi da 'solco', carreggiata in terra battuta da 'strada' (scostamento laterale in m)."""
+    m = pbr('campagna', 'sparse_grass', tile=2.0, tinta=(0.81, 1.55, 0.6), var=0.0, sporco=0.0, rilievo=0.3)
+    nt, b, src = _base(m); L = nt.links; X = 1800
+    def mat(op, a, c, **k):
+        n = _n(nt, 'ShaderNodeMath', X, -300); n.operation = op
+        for i, v in enumerate((a, c)):
+            if v is None: continue
+            if isinstance(v, (int, float)): n.inputs[i].default_value = v
+            else: L.new(v, n.inputs[i])
+        return n.outputs[0]
+    def mix(f, a, c, tipo='MIX'):
+        n = _mix(nt, X, 300); n.blend_type = tipo
+        for nome, s, v in (('Factor', 'VALUE', f), ('A', 'RGBA', a), ('B', 'RGBA', c)):
+            k = _in(n, nome, s)
+            if isinstance(v, (int, float)): k.default_value = v
+            elif isinstance(v, tuple): k.default_value = (*v, 1)
+            else: L.new(v, k)
+        return _out(n, 'Result', 'RGBA')
+    at = _n(nt, 'ShaderNodeAttribute', 1500, 500); at.attribute_name = 'Tinta'
+    so = _n(nt, 'ShaderNodeAttribute', 1500, 100); so.attribute_name = 'solco'
+    st = _n(nt, 'ShaderNodeAttribute', 1500, -100); st.attribute_name = 'strada'
+    ca = _n(nt, 'ShaderNodeAttribute', 1500, 300); ca.attribute_name = 'campo'
+    col = mix(ca.outputs['Alpha'], mix(1.0, src, at.outputs['Color'], 'MULTIPLY'), ca.outputs['Color'])
+    sep = _n(nt, 'ShaderNodeSeparateXYZ', 1600, 100); L.new(so.outputs['Vector'], sep.inputs[0])   # solchi: righe chiare e scure
+    onda = mat('MULTIPLY', mat('ADD', mat('SINE', mat('MULTIPLY', sep.outputs[0], 2 * math.pi / 0.9), None), 1.0), mat('MULTIPLY', sep.outputs[1], 0.5))
+    col = mix(onda, col, (0.02, 0.015, 0.008))
+    no = _n(nt, 'ShaderNodeTexNoise', 1500, -400); _in(no, 'Scale').default_value = 0.9
+    gc = _n(nt, 'ShaderNodeNewGeometry', 1300, -400); L.new(gc.outputs['Position'], no.inputs['Vector'])
+    lat = mat('ADD', mat('ABSOLUTE', st.outputs['Fac'], None), mat('MULTIPLY', mat('SUBTRACT', no.outputs['Fac'], 0.5), 1.6))
+    mr = _n(nt, 'ShaderNodeMapRange', 1700, -400); mr.inputs['From Min'].default_value = 2.1; mr.inputs['From Max'].default_value = 2.7
+    mr.inputs['To Min'].default_value = 1.0; mr.inputs['To Max'].default_value = 0.0; L.new(lat, mr.inputs['Value'])
+    sol = _n(nt, 'ShaderNodeMapRange', 1700, -600); L.new(mat('ABSOLUTE', mat('SUBTRACT', mat('ABSOLUTE', st.outputs['Fac'], None), 0.75), None), sol.inputs['Value'])
+    sol.inputs['From Min'].default_value = 0.1; sol.inputs['From Max'].default_value = 0.38
+    terra = mix(sol.outputs[0], (0.13, 0.085, 0.05), (0.25, 0.17, 0.10))
+    L.new(mix(mr.outputs[0], col, terra), b.inputs['Base Color'])
+    return m
+
+def campagna(coll, porte):
+    """Terreno fuori dal fossato in un solo oggetto: anelli sempre piu' larghi fino alle colline dell'orizzonte, tagliato
+    lungo le strade e le strisce dei campi. Attributi per il sito e per Blender: Tinta, solco, strada."""
+    from mathutils.geometry import delaunay_2d_cdt
+    prepara_campagna(porte); materiale_campagna(); rng = random.Random(SEED + 72); MC = mura_orarie()
+    bordo = scosta_chiusa(MC, 13.5 if FOSSATO else 5.0); c = _CAMP['centro']; pts = [tuple(p) for p in bordo]; lati = [(i, (i + 1) % len(bordo)) for i in range(len(bordo))]
+    def bordo_a(a):
+        r = c + Vector((math.cos(a), math.sin(a))) * 900
+        for k in range(len(bordo)):
+            tu = _incrocio(c, r, bordo[k], bordo[(k + 1) % len(bordo)])
+            if tu: return tu[0] * 900
+        return 100.0
+    linee = []   # bordi delle strade
+    SEMI = CAMPAGNA['mezza_strada']
+    for S in _CAMP['strade']:
+        A = S['asse']; no = [(A[min(i + 1, len(A) - 1)] - A[max(i - 1, 0)]).normalized() for i in range(len(A))]
+        passi = [i for i in range(len(A)) if i % 2 == 0 or i == len(A) - 1]
+        S['fino'] = [A[i] for i in passi]
+        for s in (-1, 1):
+            linee.append(([tuple(A[i] + Vector((-no[i].y, no[i].x)) * s * SEMI) for i in passi], False))
+        linee.append(([tuple(A[i]) for i in passi], False))
+    for f in _CAMP['campi']:
+        P = f['P']; Q = []
+        for p, q in zip(P, P[1:] + P[:1]):
+            n = max(1, round((q - p).length / 22)); Q += [tuple(p.lerp(q, i / n)) for i in range(n)]
+        f['Q'] = Q; linee.append((Q, True)); cc = sum(P, Vector((0, 0))) / 4; J = []   # contorno interno: fra i due il campo sfuma nel prato
+        for a, b, c_ in zip(P[-1:] + P[:-1], P, P[1:] + P[:1]):
+            n1, n2 = [(lambda e: Vector((-e.y, e.x)) if Vector((-e.y, e.x)).dot(cc - b) > 0 else Vector((e.y, -e.x)))((q - p).normalized()) for p, q in ((a, b), (b, c_))]; J.append(b + (n1 + n2) / (1 + n1.dot(n2)) * 1.9)
+        f['J'] = [tuple(p.lerp(q, i / n)) for p, q in zip(J, J[1:] + J[:1]) for n in [max(1, round((q - p).length / 22))] for i in range(n)]; linee.append((f['J'], True))
+    for A in _CAMP['aie']:   # maglia fitta sotto gli edifici e lungo i sentieri
+        no = [(b - a).normalized() for a, b in zip(A['sentiero'], A['sentiero'][1:])]
+        pts += [tuple(p + Vector((-n.y, n.x)) * s) for p, n in zip(A['sentiero'], no) for s in (-3.2, -1.5, 0.0, 1.5, 3.2) if (p - A['c']).length > 12]
+        pts += [(A['c'].x + math.cos(6.2832 * i / n + d) * d, A['c'].y + math.sin(6.2832 * i / n + d) * d) for d, n in ((0, 1), (4, 6), (8, 12), (12, 18), (16.5, 22), (21, 26), (26, 26), (31, 26), (37, 26), (44, 26)) for i in range(n) if abs(_vicino_strade(A['c'].x + math.cos(6.2832 * i / n + d) * d, A['c'].y + math.sin(6.2832 * i / n + d) * d)[0]) > SEMI + 1.2]
+    for Q, chiusa in linee:
+        b0 = len(pts); pts += Q; lati += [(b0 + i, b0 + i + 1) for i in range(len(Q) - 1)] + ([(b0 + len(Q) - 1, b0)] if chiusa else [])
+    kd = KDTree(len(pts))
+    for i, p in enumerate(pts): kd.insert((*p, 0.0), i)
+    kd.balance()
+    for d in (3, 8, 14, 21, 29, 38, 47, 57, 68, 80, 93, 108, 124, 142, 162, 184, 208, 235, 265, 298, 335, 376, 422, 474, 532, 598, 672, 756, 850, 960, 1090, 1240, 1420, 1650, 1950, 2400):
+        passo = max(6.0, d * 0.13); R = 105 + d; n = max(24, int(2 * math.pi * R / passo)); f0 = rng.random()
+        for i in range(n):
+            a = 2 * math.pi * (i + f0) / n; fine = d >= 2400; r = bordo_a(a) + d * (1 if fine else rng.uniform(0.98, 1.02)); p = c + Vector((math.cos(a), math.sin(a))) * r
+            if kd.find((p.x, p.y, 0.0))[2] > min(passo * 0.45, 9.0) and abs(_vicino_strade(p.x, p.y)[0]) > SEMI + 1.2:
+                pts.append(tuple(p))
+    vco, _, facce, *_ = delaunay_2d_cdt([Vector(p) for p in pts], lati, [], 0, 1e-5)
+    bm = nuovo_bm(); V = [bm.verts.new((v.x, v.y, quota_campagna(v.x, v.y))) for v in vco]
+    tin = bm.loops.layers.float_color.new('Tinta'); cam = bm.loops.layers.float_color.new('campo'); sol = bm.loops.layers.float_vector.new('solco'); stl = bm.loops.layers.float.new('strada'); uv = bm.loops.layers.uv.verify()
+    memo = {}
+    campi = [(min(p.x for p in f['P']), max(p.x for p in f['P']), min(p.y for p in f['P']), max(p.y for p in f['P']), f) for f in _CAMP['campi']]
+    for t in facce:
+        q = sum((vco[i] for i in t), Vector((0, 0))) / len(t)
+        if dentro_poligono(tuple(q), [tuple(p) for p in bordo]):
+            continue
+        f = bm.faces.new([V[i] for i in t]); f.smooth = True
+        campo = next((k for (x0, x1, y0, y1, k) in campi if x0 <= q.x <= x1 and y0 <= q.y <= y1 and dentro_poligono(tuple(q), [tuple(p) for p in k['P']])), None)
+        for l in f.loops:
+            v = l.vert
+            if v not in memo:
+                x, y = v.co.xy; d = dist_mura((x, y)); lat = _scosto_terra(x, y); tono = _tono_prato(x, y, d)
+                bosco = _passo_liscio(0.05, 0.32, _rumore(x, y, 210, 21) + 0.0009 * max(0, d - 300)) * _passo_liscio(260, 430, d)   # boschi lontani
+                tono = [a + (b / m - a) * bosco * 0.85 for a, b, m in zip(tono, CAMPAGNA['bosco'], PRATO_MEDIO)]
+                memo[v] = (tono, min(9.0, abs(lat)))   # senza segno: fra due strade non passa per lo zero
+            tono, lat = memo[v]; l[uv].uv = v.co.xy; l[stl] = lat if campo is None else 9.0; l[tin] = (*tono, 1.0); l[sol] = (0.0, 0.0, 0.0); l[cam] = (0.0, 0.0, 0.0, 0.0)
+            if campo is not None:
+                a, tex, forza = COLTURE[campo['tipo']]; P = campo['P']; dl = min(abs((v.co.xy - p).cross(q - p)) / (q - p).length for p, q in zip(P, P[1:] + P[:1]))
+                l[cam] = (*[k * campo['tono'] for k in a], min(1.0, dl / 1.85)); l[sol] = (v.co.xy.dot(campo['v']), forza, 0.0)
+    for v in [v for v in bm.verts if not v.link_faces]: bm.verts.remove(v)
+    in_su(bm)
+    _CAMP['bvh'] = BVHTree.FromBMesh(bm); ob = oggetto("Campagna", bm, ['campagna'], coll, ricalcola=False)
+    print("Campagna: facce", len(ob.data.polygons), "strisce coltivate", len(_CAMP['campi']))
+    return ob
+
+def _contesto_isolato(seme):
+    """Per usare fuori dalle mura le funzioni delle case del borgo senza toccarlo: numeri casuali propri e registri
+    (aperture, cantonali, zone libere...) rimessi com'erano alla fine. Restituisce la funzione che ripristina."""
+    st, sd = RNG.getstate(), RNG_D.getstate(); RNG.seed(seme); RNG_D.seed(seme + 1)
+    reg = [APERTURE, INFO_AP, CANTONALI, VICINO_CANTONALE, ZONE_LIBERE, INGRESSI, INGRESSI_VICINI, FACCIATE, BOTTEGHE, PORTA_EDIFICIO, PALAZZI, BALCONI]
+    copie = [type(r)(r) for r in reg]
+    def ripristina():
+        for r, c in zip(reg, copie):
+            r.clear(); r.extend(c) if isinstance(r, list) else r.update(c)
+        RNG.setstate(st); RNG_D.setstate(sd)
+    return ripristina
+
+def fienile(det, W, D, H, M):
+    """Fienile di campagna: zoccolo e pilastri in pietra, pareti di tavole, portone a due ante, apertura del fieno nel
+    timpano, tetto di paglia come nel borgo. Facciata a y = 0 verso -y. Restituisce la mezza larghezza del portone."""
+    pm, tv, lg = I['pietra_muro'], I['tavole'], I['legno_travi']; xm = W / 2; a = 1.35; hp = 2.75; n0 = len(det.verts)
+    for (L, F) in facce_casa(W, D):
+        fr = F == facce_casa(W, D)[0][1]
+        for (x0, x1) in (((0.0, xm - a - 0.18), (xm + a + 0.18, L)) if fr else ((0.0, L),)):
+            box(det, (x0, 0.0, 0.0), (x1, 0.38, 0.95), pm, F); box(det, (x0, 0.08, 0.95), (x1, 0.2, H), tv, F)
+            box(det, (x0, -0.03, 0.95), (x1, 0.3, 1.03), I['pietra_cornici'], F)
+        if fr: box(det, (xm - a - 0.18, 0.08, hp + 0.2), (xm + a + 0.18, 0.2, H), tv, F)
+        n = max(2, round(L / 1.7))
+        for i in range(1, n):   # montanti
+            x = L * i / n
+            if not (fr and abs(x - xm) < a + 0.4): box(det, (x - 0.08, 0.0, 1.03), (x + 0.08, 0.09, H), lg, F)
+        box(det, (0.0, -0.02, H - 0.2), (L, 0.1, H), lg, F)
+    for x, y in ((0, 0), (W, 0), (0, D), (W, D)):   # pilastri d'angolo
+        box(det, (x - 0.32, y - 0.32, 0.0), (x + 0.32, y + 0.32, H - 0.2), pm)
+    zr = tetto_fronte(det, W, 0.0, D, H, math.radians(47), 'paglia', True)
+    for y0, y1 in ((0.05, 0.17), (D - 0.17, D - 0.05)):   # timpani di tavole
+        prism(det, [(0, H), (W, H), (xm, zr)], y0, y1, tv, 'y')
+    zf = H + 0.55; hf = min(1.5, (zr - H) * 0.42)   # apertura del fieno: telaio e fieno che la riempie
+    for (x0, x1, z0, z1) in ((xm - 0.85, xm - 0.7, zf - 0.12, zf + hf), (xm + 0.7, xm + 0.85, zf - 0.12, zf + hf), (xm - 0.95, xm + 0.95, zf + hf, zf + hf + 0.15), (xm - 0.95, xm + 0.95, zf - 0.26, zf - 0.12)):
+        box(det, (x0, -0.12, z0), (x1, 0.06, z1), lg)
+    box(det, (xm - 0.7, 0.02, zf - 0.12), (xm + 0.7, 0.045, zf + hf), I['interno_buio'])
+    box(det, (xm - a, 0.1, 0.0), (xm + a, 0.13, hp + 0.1), I['interno_buio'])   # dietro le ante: niente fessure sul prato
+    for s in (-1, 1):   # due ante di assi con bandelle, telaio
+        x0, x1 = sorted((xm + s * 0.015, xm + s * a)); box(det, (x0, 0.02, 0.03), (x1, 0.09, hp), I['assi'])
+        for z in (0.45, 1.35, 2.25): box(det, (x0 + 0.04, -0.03, z), (x1 - 0.04, 0.02, z + 0.13), I['assi'])
+        for z in (0.49, 2.29): box(det, (min(xm + s * 0.45, xm + s * a), -0.045, z), (max(xm + s * 0.45, xm + s * a), -0.03, z + 0.05), I['ferro'])
+        x0, x1 = sorted((xm + s * a, xm + s * (a + 0.18))); box(det, (x0, -0.06, 0.0), (x1, 0.2, hp + 0.2), lg)
+    box(det, (xm - a - 0.18, -0.06, hp), (xm + a + 0.18, 0.2, hp + 0.2), lg)
+    det.verts.ensure_lookup_table(); bmesh.ops.transform(det, matrix=M, verts=det.verts[n0:])
+    return a
+
+def steccato_c(det, punti, rng, M):
+    """Staccionata di pali spaccati e due stanghe, un po' irregolare."""
+    for a, b in zip(punti, punti[1:]):
+        a, b = Vector((*a, 0)), Vector((*b, 0)); L = (b - a).length; n = max(1, round(L / 1.9)); R = M @ T(*a) @ RZ(math.atan2(b.y - a.y, b.x - a.x))
+        for i in range(n + 1):
+            x = L * i / n; box(det, (x - 0.06, -0.055, -0.35), (x + 0.06, 0.055, 1.12 + rng.uniform(-0.06, 0.1)), I['legno_grezzo'], R @ T(0, rng.uniform(-.03, .03), 0) @ RY(rng.uniform(-.03, .03)))
+        for z in (0.48, 0.92):
+            for i in range(n):
+                z0, z1 = z + rng.uniform(-.04, .04), z + rng.uniform(-.04, .04); x0, x1 = L * i / n - 0.12, L * (i + 1) / n + 0.12
+                prism(det, [(x0, z0), (x1, z1), (x1, z1 + 0.09), (x0, z0 + 0.09)], 0.05, 0.1, I['legno_grezzo'], 'y', R)
+
+def casali(coll):
+    """I due poderi fuori dalle porte, con le stesse funzioni e gli stessi materiali delle case del borgo: casa, stalla,
+    fienile, legnaia e staccionata attorno a un'aia spianata, disposti come in PODERI. A est carretto e abbeveratoio, a sud
+    il pozzo, le botti e il ceppo per la legna. Da chiamare per ultima."""
+    fine = _contesto_isolato(SEED + 73); rng = random.Random(SEED + 75)
+    try:
+        for k, (A, stile, muri) in enumerate(zip(_CAMP['aie'], ('intonaco', 'intonaco'), (dict(tetto='coppi'), dict(tetto='coppi_vecchi')))):
+            RNG.seed(SEED + (73, 91)[k])
+            C = T(A['c'].x, A['c'].y, A['z']) @ RZ(math.radians(A['ang'])); parti = []; ZONE_LIBERE.clear(); porte = []; impronta = []
+            for nome, W, D, n, x, y, giro, lati, porta in A['pianta']['case']:
+                st = stile if nome == 'casa' else 'pietra'
+                RNG.seed(SEED + 73 + 18 * k + (9 if nome == 'stalla' else 0)); M = C @ T(x, y, 0) @ RZ(math.radians(giro)); parti.append(edificio(f"Casale_{k}_{nome}", W, D, n, st, 'lato', M, coll, lati=lati, Z=dict(muri, palazzo=False), porta=porta))
+                impronta += [M @ Vector((a, b, 0)) for a in (0, W / 2, W) for b in (0, D / 2, D)]
+            porte = [[*z[3], z[6]] for z in ZONE_LIBERE if z[1] == 'porta']
+            det = nuovo_bm(); xf, yf, gf = A['pianta']['fienile']; MF = C @ T(xf, yf, 0) @ RZ(math.radians(gf)); a = fienile(det, 8.4, 6.6, 3.3, MF)
+            impronta += [MF @ Vector((p, q, 0)) for p in (0, 4.2, 8.4) for q in (0, 3.3, 6.6)]; porte.append([*(MF @ Vector((4.2, 0, 0))), a])
+            tettoia(det, 5.0, 1.9, C @ T(*A['pianta']['legnaia'], 0) @ RZ(math.pi / 2))      # legnaia contro il fianco della stalla
+            if k:
+                vera_e_castello(det, C @ T(-7.2, -2.2, 0) @ RZ(0.35), vasca=True)
+                for x, y in ((-0.75, 6.12), (-0.05, 6.05)): botte(det, x, y, I['legno_grezzo'], I['ferro'], C)
+                lathe(det, [(0.34, -0.05), (0.31, 0.12), (0.3, 0.5)], 14, I['legno_grezzo'], C @ T(5.5, 5.7, 0))   # ceppo e legna spaccata
+                for i in range(7): prism(det, [(-0.08, 0.0), (0.09, 0.0), (0.0, 0.13)], -0.2, 0.2, I['legno_grezzo'], 'x', C @ T(5.4 + rng.uniform(-0.6, 0.5), 4.9 + rng.uniform(-0.35, 0.2), 0) @ RZ(rng.uniform(0, 3.1)))
+            else: carretto(det, C @ T(-6.6, -2.6, 0) @ RZ(0.5))
+            Ma = C @ T(7.9, 4.4, 0) @ RZ(0.12)                                            # abbeveratoio di pietra
+            for (p, q) in () if k else (((-0.9, -0.35, 0), (0.9, -0.23, 0.55)), ((-0.9, 0.23, 0), (0.9, 0.35, 0.55)), ((-0.9, -0.23, 0), (-0.78, 0.23, 0.55)), ((0.78, -0.23, 0), (0.9, 0.23, 0.55))): box(det, p, q, I['pietra_cornici'], Ma)
+            if not k: box(det, (-0.78, -0.23, 0.3), (0.78, 0.23, 0.44), I['acqua'], Ma)
+            for st_ in A['pianta']['steccati']: steccato_c(det, st_, rng, C)
+            d = oggetto(f"Casale_{k}_det", det, MB, coll); uv_finale(d); parti.append(d)
+            for o in parti:
+                for mo in list(o.modifiers): o.modifiers.remove(mo)
+                o.data.transform(o.matrix_world); o.matrix_world = Matrix.Identity(4)
+            ob = unisci(parti, f"Campagna_casale_{k}"); S = min(_CAMP['strade'], key=lambda S: (S['kd'].find((*A['c'], 0))[2])); fin = S['kd'].find((*A['sentiero'][0], 0))[1]
+            via = [S['punto'] - S['dir'] * 6.0] + [p for p in S['asse'][:fin + 1:3]] + A['sentiero'] + [A['c']]; ob['percorso'] = [v for p in via for v in p]; ob['centro'] = [A['c'].x, A['c'].y, float(A['ang'])]   # per il controllo a piedi
+            ob['porte'] = [v for p in porte for v in p]; ob['impronta'] = [v for p in impronta for v in p]
+            print(f"Casale {k}: facce {len(ob.data.polygons)}, porte {len(porte)}, quota {A['z']:.2f}")
+    finally:
+        fine()
+
+def pagliai(coll):
+    """Pagliai tondi attorno allo stollo: fianco che si gonfia e ricade, contorno irregolare, ciocche di paglia che
+    sporgono (pagliaio_fili, con trasparenza) e paglia sparsa alla base, appoggiata al terreno vero."""
+    rng = random.Random(SEED + 76); bm = nuovo_bm(); uv = bm.loops.layers.uv.verify(); tex = os.path.join(MODELLI, 'campagna', 'textures')
+    for m in ('pagliaio', 'pagliaio_fili'):
+        if m in MAT: continue
+        _, nt, b, _ = nuovo_mat(m); t = _n(nt, 'ShaderNodeTexImage', 300, 0); t.image = bpy.data.images.load(os.path.join(tex, m + '_diff.png')); nt.links.new(t.outputs['Color'], b.inputs['Base Color']); b.inputs['Roughness'].default_value = 0.9
+        if m.endswith('fili'): nt.links.new(t.outputs['Alpha'], b.inputs['Alpha'])
+    def quad(P, Q, mi):
+        f = bm.faces.new([bm.verts.new(p) for p in P]); f.material_index = mi; f.smooth = True
+        for l, q in zip(f.loops, Q): l[uv].uv = q
+    posti = []
+    for f in _CAMP['campi']:
+        if f['tipo'] == 'stoppia':
+            c = sum(f['P'], Vector((0, 0))) / 4
+            for s in (-0.32, 0.02, 0.34):
+                if rng.random() < 0.6: posti.append(c + f['u'] * f['W'] * (s + rng.uniform(-0.08, 0.08)))
+                else: rng.random()
+    for A in _CAMP['aie']:
+        M = T(A['c'].x, A['c'].y, 0) @ RZ(math.radians(A['ang'])); posti += [(M @ Vector(p)).xy for p in [(*p_, 0) for p_ in A['pianta']['pagliai']]]
+    dati = []; _CAMP['pagliai'] = posti
+    for q in posti:
+        h = rng.uniform(2.9, 3.9); r = h * rng.uniform(0.43, 0.5); N = 26; s = rng.uniform(0, 99); terra = [suolo_c(q.x + math.cos(a) * r, q.y + math.sin(a) * r) for a in [i * math.pi / 8 for i in range(16)]]; z = min(terra) - 0.06
+        prof = [(0.90, 0.0), (0.97, 0.08), (1.0, 0.2), (0.97, 0.34), (0.87, 0.49), (0.71, 0.64), (0.50, 0.78), (0.28, 0.9), (0.12, 0.98), (0.03, 1.03)]
+        def P(j, i, out=0.0, dz=0.0):
+            R_, H_ = prof[j]; a = 2 * math.pi * (i % N) / N
+            g = 1 + 0.07 * mnoise.noise(Vector((math.cos(a) * 1.6 + s, math.sin(a) * 1.6, H_ * 2.2))) + 0.045 * mnoise.noise(Vector((math.cos(a) * 5 + s, math.sin(a) * 5, H_ * 6)))
+            rr_ = R_ * r * g + out; return Vector((q.x + math.cos(a) * rr_, q.y + math.sin(a) * rr_, z + H_ * h * (1 + 0.025 * math.sin(a * 2 + s)) + dz))
+        V = [[bm.verts.new(P(j, i)) for i in range(N)] for j in range(len(prof))]; giro = max(2, round(2 * math.pi * r / 2.0)); al = [0.0]
+        for j in range(1, len(prof)): al.append(al[-1] + math.hypot((prof[j][0] - prof[j - 1][0]) * r, (prof[j][1] - prof[j - 1][1]) * h) / 2.0)
+        for j in range(len(prof) - 1):
+            for i in range(N):
+                f = bm.faces.new((V[j][i], V[j][(i + 1) % N], V[j + 1][(i + 1) % N], V[j + 1][i])); f.smooth = True
+                for l, (a, b) in zip(f.loops, ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))): l[uv].uv = (a / N * giro, al[b])
+        for _ in range(64):   # ciocche infilate nel fianco: escono, ricadono e nascondono l'attaccatura
+            j = rng.randrange(1, 8); i = rng.randrange(N); t = rng.random(); k = rng.uniform(0.3, 0.6); w = 2 if j < 5 else 3 if j < 7 else 5
+            a, b = [P(j, i_, -0.05).lerp(P(j + 1, i_, -0.05), t) for i_ in (i, i + w)]; g = Vector((a.x + b.x - 2 * q.x, a.y + b.y - 2 * q.y, 0)).normalized(); o = rng.choice((0, .125, .25, .375)); st_ = rng.uniform(-0.12, 0.12)
+            pend_ = max(0.0, (prof[j][0] - prof[j + 1][0]) * r / ((prof[j + 1][1] - prof[j][1]) * h)); giu = g * (k * min(1.2, pend_) + rng.uniform(0.1, 0.2)) - Vector((0, 0, k)) + Vector((-g.y, g.x, 0)) * st_
+            if min(a.z, b.z) - k > z + 0.04: quad([a + giu, b + giu, b, a], [(o, 0), (o + .125, 0), (o + .125, 1), (o, 1)], 1)
+        for i in range(5):    # ciuffo in cima attorno allo stollo
+            a = i * 1.257; e = Vector((math.cos(a), math.sin(a), 0)); w = Vector((-e.y, e.x, 0)) * 0.22; c = Vector((q.x, q.y, z + h * 1.07)); quad([c + e * 0.42 - w - Vector((0, 0, .42)), c + e * 0.42 + w - Vector((0, 0, .42)), c + w * .5, c - w * .5], [(0, 0), (.125, 0), (.125, 1), (0, 1)], 1)
+        cu = [(rng.uniform(0, 6.283), rng.uniform(0.35, 0.9)) for _ in range(4)]   # mucchietti: dove la paglia caduta e' piu' fitta e arriva piu' lontano
+        for k_ in range(36):   # paglia caduta a terra: chiazze di fili sciolti girate a caso, fitte contro il pagliaio e sempre piu' rade
+            if k_ < 18: a = 6.283 * (k_ + rng.random()) / 18; d = rng.uniform(-0.25, 0.12)
+            else: a0, am = cu[k_ % 4]; a = a0 + rng.gauss(0, 0.45) if k_ % 3 else rng.uniform(0, 6.283); d = min(1.5, rng.expovariate(1 / 0.4) * (0.6 + am))
+            g = rng.uniform(0, 6.283); l = rng.uniform(0.32, 0.5); u = Vector((math.cos(g), math.sin(g))) * l; v = Vector((-u.y, u.x)); c = q + Vector((math.cos(a), math.sin(a))) * (r * 0.95 + d); t0 = rng.choice((0, 0.5))
+            Q = [Vector((*p, suolo_c(*p))) for p in (c - u - v, c + u - v, c + u + v, c - u + v)]; su = 0.0   # dove il terreno fa una piega la chiazza piatta si alza quanto basta per non esserne tagliata
+            for a_ in (0, .25, .5, .75, 1):
+                for b_ in (0, .25, .5, .75, 1):
+                    p = Q[0] + (Q[1] - Q[0]) * a_ + (Q[2] - Q[1]) * b_ if b_ <= a_ else Q[0] + (Q[3] - Q[0]) * b_ + (Q[2] - Q[3]) * a_; su = max(su, suolo_c(p.x, p.y) - p.z)
+            quad([p + Vector((0, 0, su + 0.008 + 0.0007 * k_)) for p in Q], [(.5, t0), (1, t0), (1, t0 + .5), (.5, t0 + .5)], 1)
+        for i in range(6):    # lo stollo
+            a, b = i * math.pi / 3, (i + 1) * math.pi / 3; quad([Vector((q.x + math.cos(t) * .045, q.y + math.sin(t) * .045, z + zz)) for t, zz in ((a, h * .95), (b, h * .95), (b, h + .75), (a, h + .75))], [(0, 0), (.1, 0), (.1, 1), (0, 1)], 2)
+        dati += [q.x, q.y, r * 0.9, z, h]
+    for A in _CAMP['aie']:   # fieno che trabocca dall'apertura del fienile (casali, fienile)
+        M = T(A['c'].x, A['c'].y, A['z']) @ RZ(math.radians(A['ang'])) @ T(*A['pianta']['fienile'][:2], 0) @ RZ(math.radians(A['pianta']['fienile'][2])) @ T(4.2, 0.02, 3.3 + 0.43); G = []
+        for j in range(6):   # cumulo: mezza cupola appoggiata alla parete
+            t = j / 5; G.append([bm.verts.new(M @ Vector((-0.7 + 1.4 * i / 10, -(0.2 + 0.05 * math.sin(i * 2.1)) * math.sin(math.pi * min(1, 0.25 + 0.75 * t)) if j < 5 else 0.0, (0.78 - 0.5 * abs(i / 5 - 1) ** 2.2 + 0.05 * math.sin(i * 1.7)) * t))) for i in range(11)])
+        for j in range(5):
+            for i in range(10):
+                f = bm.faces.new((G[j][i], G[j][i + 1], G[j + 1][i + 1], G[j + 1][i])); f.smooth = True
+                for l, (a, b) in zip(f.loops, ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))): l[uv].uv = (a * 0.07, b * 0.08)
+        for i in range(12):
+            x = -0.62 + 1.24 * i / 11; z0 = rng.uniform(0.1, 0.5) if i % 3 else 0.06; k = rng.uniform(0.3, 0.5); o = (i % 4) * .125
+            quad([M @ Vector(p) for p in ((x - 0.17, -0.32, z0 - k), (x + 0.17, -0.32, z0 - k), (x + 0.13, -0.14, z0), (x - 0.13, -0.14, z0))], [(o, 0), (o + .125, 0), (o + .125, 1), (o, 1)], 1)
+    ob = oggetto("Campagna_pagliai", bm, ['pagliaio', 'pagliaio_fili', 'legno_grezzo'], coll, ricalcola=False); ob['pagliai'] = dati
+    print("Pagliai:", len(posti), "facce", len(ob.data.polygons)); return ob
+
+def carica_alberi_campagna():
+    """Collezioni degli alberi creati da strumenti\\crea_alberi.py (e i ciuffi d'erba), fuori dalla vista della scena."""
+    f = os.path.join(MODELLI, 'campagna', 'campagna_cache.blend')
+    if not os.path.isfile(f):
+        print("Alberi della campagna mancanti: eseguire strumenti\\crea_alberi.py"); return {}
+    with bpy.data.libraries.load(f) as (src, dst):
+        dst.collections = list(src.collections)
+    base = collezione("_Modelli_campagna"); out = {}
+    for c in dst.collections:
+        base.children.link(c); out[c.name] = c
+    lc = bpy.context.view_layer.layer_collection.children.get(base.name)
+    if lc: lc.exclude = True
+    return out
+
+def alberi_campagna(coll):
+    """Alberi a gruppi: boschetti di querce, filari e macchie di pioppi lungo le bassure, frutteti presso i casolari,
+    siepi di biancospino fra i campi; ciuffi d'erba e fiori solo lungo le strade e presso i ponti. Davanti a ogni porta
+    resta un cono libero, le carreggiate anche."""
+    modelli = carica_alberi_campagna(); rng = random.Random(SEED + 74); messi = []; conta = {}
+    griglia = {}; campi = [[tuple(p) for p in f['P']] for f in _CAMP['campi']]
+    if not modelli: return
+    def libero(p, dist, raggio, nei_campi=False):
+        x, y = p; d = dist_mura(p)
+        if d < dist or dentro_poligono(p, [tuple(q) for q in mura_orarie()]): return False
+        if abs(_vicino_strade(x, y)[0]) < 3.6 + raggio * 0.55: return False
+        for S in _CAMP['strade']:   # cono di vista della porta
+            v = Vector(p) - S['punto']; lu = v.dot(S['n'])
+            if raggio > 1.6 and 0 < lu < 105 and abs(v.dot(Vector((-S['n'].y, S['n'].x)))) < 8.0 + raggio + lu * 0.36: return False
+        if not nei_campi and any(dentro_poligono(p, P) for P in campi): return False
+        if any((Vector(p) - Vector(c[:2])).length < 23 + raggio for c in CAMPAGNA['casolari']): return False
+        if any((Vector(p) - q).length < 3 + raggio for q in _CAMP['pagliai']): return False
+        kx, ky = int(x // 12), int(y // 12)
+        return all((q - Vector(p)).length > (raggio + r) * 0.62 for i in (-1, 0, 1) for j in (-1, 0, 1) for q, r in griglia.get((kx + i, ky + j), ()))
+    PIEDE = dict(quercia=0.75, pioppo=0.5, melo=0.3, biancospino=0.55, ciuffo=0.12)   # raggio di posa (m)
+    def metti(nome, p, s, sz=None, raggio=0.0, giu=0.05, tinta=None):
+        e = bpy.data.objects.new('camp_' + nome, None); e.instance_type = 'COLLECTION'; e.instance_collection = modelli[nome]
+        e.matrix_world = T(p[0], p[1], base_c(p[0], p[1], PIEDE[nome.split('_')[0]] * s, giu)) @ RZ(rng.uniform(0, 2 * math.pi)) @ Matrix.Diagonal((s, s, sz or s, 1.0)); coll.objects.link(e)
+        if tinta: e.color = (*tinta, 1.0)
+        conta[nome] = conta.get(nome, 0) + 1
+        if raggio: griglia.setdefault((int(p[0] // 12), int(p[1] // 12)), []).append((Vector(p), raggio))
+    RAGGI = dict(quercia=6.0, pioppo=2.9, melo=2.2, biancospino=1.5)
+    def albero_c(sp, p, s, dist=19.0, nei_campi=False):
+        r = RAGGI[sp] * s
+        if not libero(p, dist + r * 0.5, r, nei_campi): return False
+        metti(sp + ('_%d' % rng.randrange(2) if sp != 'melo' else '_0'), p, s, s * rng.uniform(0.92, 1.1), r, 0.08); return True
+    for (x, y, rag, n, misto) in CAMPAGNA['boschi']:   # boschetti: piu' fitti al centro, cespugli al margine
+        fatti = 0
+        for _ in range(n * 6):
+            if fatti >= n: break
+            a, k = rng.uniform(0, 6.283), rng.random() ** 0.6; p = (x + math.cos(a) * rag * k * 1.25, y + math.sin(a) * rag * k)
+            sp = 'pioppo' if rng.random() < misto else 'quercia'; fatti += albero_c(sp, p, rng.uniform(0.72, 1.18))
+        for _ in range(n // 2):
+            a = rng.uniform(0, 6.283); albero_c('biancospino', (x + math.cos(a) * rag * 1.4, y + math.sin(a) * rag * 1.12), rng.uniform(0.7, 1.3))
+    for (x0, y0, x1, y1, n) in CAMPAGNA['pioppi']:   # filari
+        for i in range(n):
+            t = (i + rng.uniform(-0.25, 0.25)) / max(1, n - 1); albero_c('pioppo', (x0 + (x1 - x0) * t + rng.uniform(-1, 1), y0 + (y1 - y0) * t + rng.uniform(-1, 1)), rng.uniform(0.75, 1.12))
+    for (x, y, ang, a, b, passo) in CAMPAGNA['frutteti']:
+        u = Vector((math.cos(math.radians(ang)), math.sin(math.radians(ang)))); v = Vector((-u.y, u.x))
+        for i in range(a):
+            for j in range(b):
+                if rng.random() < 0.9: albero_c('melo', tuple(Vector((x, y)) + u * ((i - a / 2) * passo + rng.uniform(-.5, .5)) + v * ((j - b / 2) * passo + rng.uniform(-.5, .5))), rng.uniform(0.82, 1.15))
+    for f in _CAMP['campi']:   # siepi: lungo i lati corti e ogni tanto fra una striscia e l'altra, con varchi
+        P = f['P']
+        for a, b, q in ((P[1], P[2], 0.75), (P[3], P[0], 0.75), (P[2], P[3], 0.3)):
+            if rng.random() > q: continue
+            L_ = (b - a).length; n = int(L_ / 1.9); t0 = rng.uniform(0, 0.2); t1 = rng.uniform(0.75, 1.0) if L_ > 30 else 1.0; fu = Vector(((b - a).y, -(b - a).x)).normalized() * (1.3 if q > .5 else 0.4)
+            for i in range(n):
+                t = (i + rng.random() * 0.5) / max(1, n)
+                if t0 < t < t1: 
+                    p = tuple(a.lerp(b, t) + fu + Vector((rng.uniform(-.4, .4), rng.uniform(-.4, .4))))
+                    if libero(p, 40, 0.4, True): metti('biancospino_%d' % rng.randrange(2), p, rng.uniform(0.75, 1.15), None, 0.6, 0.06)
+                    if rng.random() < 0.035: albero_c('quercia', p, rng.uniform(0.6, 0.9), 40, True)
+    # erba alta e fiori: ai bordi delle carreggiate nei primi 'erba_fino' m e attorno alla testa dei ponti
+    for S in _CAMP['strade']:
+        A = S['asse']; dmax = CAMPAGNA['erba_fino']
+        for _ in range(CAMPAGNA['ciuffi']):
+            q = rng.random() ** 1.35 * dmax; i = min(len(A) - 2, int(q / 3.0)); d = (A[i + 1] - A[i]).normalized(); lato = rng.choice((-1, 1))
+            off = 2.05 + (rng.expovariate(1 / 0.55) if rng.random() < 0.72 else rng.expovariate(1 / 2.6)) + (rng.uniform(0, 5) if q < 10 and rng.random() < 0.3 else 0)   # fitti sul bordo, radi allontanandosi
+            p = A[i].lerp(A[i + 1], rng.random()) + Vector((-d.y, d.x)) * lato * off; fi = _rumore(p.x, p.y, 7, 31); gr = _rumore(p.x, p.y, 3.2, 33)
+            if dist_mura(tuple(p)) < 14.3 or gr < -0.28: continue
+            fiore = off > 2.6 and rng.random() < 0.34; nome = 'ciuffo_%d' % ((2 if fi < 0.0 else 3 if fi < 0.3 else 4) if fiore else rng.randrange(2)); s = rng.uniform(0.22, 0.46) * (1.0 if off < 4 else 0.8)
+            t = _tono_prato(p.x, p.y, dist_mura(tuple(p))); metti(nome, tuple(p), s * 1.5, s * rng.uniform(0.75, 1.1), 0.0, 0.015, t)
+    print("Alberi della campagna:", dict(sorted(conta.items())))
 
 # ----------------------------------------------------------------------
 #  PIAZZA, FONTANA, MERCATO, OGGETTI
@@ -6033,7 +6500,7 @@ def fino_alle_mura(punti, oltre):
 
 def terreno(coll, porte):
     """Selciato su piazza, sagrato, piazzetta e strade; suolo erboso dentro le mura con la strada di ronda
-    in terra battuta; fuori una fascia di terra, il fossato asciutto, la campagna e le strade sterrate."""
+    in terra battuta; fuori una fascia di terra e il fossato (la campagna la fa campagna())."""
     rng = random.Random(SEED + 1)    # generatore a parte: non altera la sequenza delle case
     MC = mura_orarie()
     bm = nuovo_bm()
@@ -6053,22 +6520,10 @@ def terreno(coll, porte):
     bm = nuovo_bm()
     est = 3.4 if FOSSATO else 5.0
     anello(bm, scosta_chiusa(MC, -RONDA_DENTRO), scosta_chiusa(MC, est), 0.008, 0.008, rng, 0.0, 1.0)
-    for g in porte:   # strada sterrata verso la campagna
-        n = Vector((-math.sin(g['ang']), math.cos(g['ang'])))
-        p0 = g['punto'] + n * (14.0 if FOSSATO else est)
-        nastro(bm, [tuple(p0), tuple(p0 + g['dir'] * 60.0)], 2.4, 0.012, rng)
     in_su(bm); uv_finale(oggetto("Strada_di_ronda", bm, ['terra'], coll, ricalcola=False))
-    # fossato (con l'acqua, le sponde a fasce e le canne) e campagna
-    anelli = [(est, 0.0)] + ([(6.0, -1.4), (11.0, -1.4), (13.5, 0.0)] if FOSSATO else [])
+    # fossato (con l'acqua, le sponde a fasce e le canne)
     if FOSSATO:
         fossato(coll, MC, porte, est)
-    bm = nuovo_bm()
-    bordo = scosta_chiusa(MC, anelli[-1][0])
-    c = sum(bordo, Vector((0, 0))) / len(bordo)
-    vicina = scosta_chiusa(MC, anelli[-1][0] + P_CAMPAGNA_VICINA)   # le facce vicine al borgo restano piccole
-    anello(bm, bordo, vicina, 0.0, 0.0)
-    anello(bm, vicina, [c + (p - c).normalized() * 2500.0 for p in vicina], 0.0, 0.0)
-    in_su(bm); uv_finale(oggetto("Campagna", bm, ['prato'], coll, ricalcola=False))
     return ob
 
 def fossato(coll, MC, porte, est):
@@ -8387,7 +8842,7 @@ def main():
     c_ogg = collezione("Oggetti"); c_luci = collezione("Luci_Camere")
     PX, PY = PIAZZA_X, PIAZZA_Y
     porte = calcola_porte()
-    terreno(c_piazza, porte); fontana(c_piazza)
+    terreno(c_piazza, porte); campagna(c_piazza, porte); pagliai(c_piazza); fontana(c_piazza)
     # suolo gia' impegnato: piazza, strade, lotti per gli edifici con un ruolo
     for (nome, larg, punti, _) in STRADE:
         occupa_strada(punti, larg)
@@ -8481,13 +8936,15 @@ def main():
         print("    balcone", tuple(round(v, 1) for v in c), "verso", tuple(round(v, 2) for v in n))
     suolo_dei_luoghi(c_piazza, acc, inn)   # carta dei luoghi: lastricato, terra battuta, fondi degli orti, cordoli
     print("Suolo dei luoghi pronto", round(time.time() - t0, 1))
-    vegetazione(collezione("Campagna"), porte)   # per ultima: non altera la sequenza casuale del resto
-    print("Vegetazione pronta", round(time.time() - t0, 1))
+    alberi_campagna(collezione("Campagna"))   # generatore proprio: la sequenza del borgo non cambia
+    print("Alberi della campagna pronti", round(time.time() - t0, 1))
     liberi_davanti(tolte_ap)   # dopo tutto: sposta o toglie geometria gia' fatta, nessun numero casuale
     print("Spazio davanti a porte e botteghe controllato", round(time.time() - t0, 1))
     tende_vie(c_ogg)
     botteghe_via_maestra(c_ogg)   # per ultime: niente si sposta piu', numeri casuali propri
     print("Botteghe pronte", round(time.time() - t0, 1))
+    casali(c_piazza)   # registri e numeri casuali rimessi com'erano: il borgo non cambia
+    print("Casali pronti", round(time.time() - t0, 1))
     if SOVRAPPOSIZIONI:
         print("Sovrapposizioni a terra (superfici di terreno con un'altra sopra):")
         prima, nt = sovrapposizioni_terreno(taglia=True)

@@ -6,6 +6,7 @@ import { SunLight } from 'three/examples/jsm/lights/SunLight.js';
 import { OmbraSole, sfumaBordoOmbre } from './ombre.js';
 import { nebbiaRadiale, grigliaCielo, nebbiaDelCielo } from './nebbia.js';
 import { Citta, uniformiAO, opzioniTexture, opzioniCaricamento, pausa, uniformiVento, VENTO, areeCalpestabili } from './citta.js';
+import { Campagna } from './campagna.js';
 import { uniformiAcqua, creaSchizzi } from './fontana.js';
 import { Giocatore } from './giocatore.js';
 import { creaComposer } from './post.js';
@@ -212,6 +213,7 @@ function caricaCielo() {
 // --- avvio: centro subito, il resto in background ----------------------
 opzioniTexture.anisotropia = Math.min(renderer.capabilities.getMaxAnisotropy(), qualita.tex512 ? 4 : 8);
 const citta = new Citta(scena, BASE + 'citta/', qualita.tex512, VISTA ? VISTA.riquadro : 0);
+const campagna = new Campagna(citta, VISTA);
 // le copie per le ombre a tessere (citta.ombre) esistono solo per le mappe delle ombre, non per la vista
 const disegnaOmbre = renderer.shadowMap.render.bind(renderer.shadowMap);
 let triOmbre = 0;   // triangoli disegnati nelle mappe delle ombre in questo fotogramma (HUD del preset telefono)
@@ -297,7 +299,7 @@ async function avvia() {
   const centro = info.zone[0], altre = info.zone.slice(1);
   let pc = 0, pz = 0;
   const barra = () => { riempimento.style.width = `${Math.round((pz * 0.88 + pc * 0.12) * 100)}%`; };
-  await Promise.all([caricaCielo().then(() => { pc = 1; barra(); }), citta.caricaZona(centro, (f) => { pz = f; barra(); })]);
+  await Promise.all([caricaCielo().then(() => { pc = 1; barra(); }), citta.caricaZona(centro, (f) => { pz = f; barra(); }), campagna.carica(dirSole)]);
   await caricaPersone();
   if (!LEGGERO) { schizzi = creaSchizzi(uniformiVento); scena.add(schizzi); }   // fontana: niente schizzi nei preset leggeri
   $('caricamento').style.display = 'none';
@@ -350,7 +352,8 @@ async function avviaTutto(info) {
     await citta.caricaZona(z, (f) => barra(base + quota * 0.5 * f));   // scaricamento = prima meta' della quota
     prima += pesi[i]; barra(0.03 + 0.72 * prima / tot);
   }
-  stato.textContent = 'Gli alberi...';
+  stato.textContent = 'La campagna e gli alberi...';
+  await campagna.carica(dirSole);
   await citta.impostori();
   await citta.alberiVeri(parametri.has('alberi') ? Number(parametri.get('alberi')) : qualita.alberi);
   barra(0.8);
@@ -374,7 +377,7 @@ async function avviaTutto(info) {
 // un'istanza per il tempo di un fotogramma
 const GPU_VERTICI_PER_FOTOGRAMMA = 250000;
 async function preparaGPU(avanza) {
-  citta.aggiornaAlberi(camera.position, 1);
+  citta.aggiornaAlberi(camera.position, 1); campagna.aggiorna(camera.position, 1);
   camera.updateMatrixWorld();
   renderer.setRenderTarget(composer.readBuffer);
   await renderer.compileAsync(scena, camera);
@@ -395,10 +398,10 @@ async function preparaGPU(avanza) {
     for (let v = 0; i < mesh.length && (v === 0 || v + vertici(mesh[i]) <= GPU_VERTICI_PER_FOTOGRAMMA); i++) {
       v += vertici(mesh[i]); gruppo.push(mesh[i]);
     }
-    const stati = gruppo.map((o) => [o, o.frustumCulled, o.count]);
-    for (const o of gruppo) { o.frustumCulled = false; if (o.isInstancedMesh && o.count === 0) o.count = 1; }
+    const stati = gruppo.map((o) => [o, o.frustumCulled, o.count, o.visible]);
+    for (const o of gruppo) { o.frustumCulled = false; if (o.isInstancedMesh && o.count === 0) { o.count = 1; o.visible = true; } }
     composer.render(0);
-    for (const [o, fc, c] of stati) { o.frustumCulled = fc; if (o.isInstancedMesh) o.count = c; }
+    for (const [o, fc, c, v] of stati) { o.frustumCulled = fc; o.visible = v; if (o.isInstancedMesh) o.count = c; }
     avanza(0.5 + 0.5 * i / mesh.length);
     await pausa(true);
   }
@@ -419,7 +422,7 @@ function ciclo(t) {
     camera.position.copy(p); camera.lookAt(q.x, p.y, q.z);
     if (u >= 1) finisciBench();
   } else if (attivo || (BENCH && !fermo)) giocatore.aggiorna(dt);
-  citta.aggiornaAlberi(camera.position, dt);
+  citta.aggiornaAlberi(camera.position, dt); campagna.aggiorna(camera.position, dt);
   if (suoni) suoni.aggiorna(dt);
   if (persone) persone.aggiorna(dt);
   if (registra) uniformiVento.uTempo.value += registra.passo;   // test: tempo a passo fisso fra i fotogrammi salvati
@@ -552,7 +555,7 @@ window.__vento = (o = {}) => {
 };
 // test: tempo del vento impostato a mano (con __vento({ fermo: true }) resta fermo li': fotogrammi per le GIF)
 window.__tempoVento = (t) => { uniformiVento.uTempo.value = t; };
-window.__distanzaAlberi = (d) => { citta.distanzaAlberi = d; citta.tAlberi = 1; };   // 0.001 = tutti impostori
+window.__distanzaAlberi = (d) => { citta.distanzaAlberi = d; citta.tAlberi = 1; campagna.tempo = 1; };   // 0.001 = tutti impostori
 window.__chioma = (specie, tinta) => {                  // taratura: tinta lineare della chioma vera di una specie
   const m = citta.matChioma[specie]; if (!m) return null;
   if (tinta) m.color.setRGB(...tinta, THREE.LinearSRGBColorSpace);

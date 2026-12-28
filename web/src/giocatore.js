@@ -128,22 +128,29 @@ export function passoCapsula(stato, mossa, dt, collisori) {
   const mx = mossa.x * dt, mz = mossa.z * dt, voluto = Math.hypot(mx, mz);
   if (!eraATerra || voluto < 1e-6) return;
   if (((stato.pos.x - _p0.x) * mx + (stato.pos.z - _p0.z) * mz) / voluto > voluto * 0.5) return;
-  _prova.segmento = stato.segmento;
-  _prova.pos.set(_p0.x, _p0.y - 0.03, _p0.z);
-  if (spinta(_prova, collisori).y < 0.02) return;
   // pedata davanti al piede: raggio verticale verso il basso da GRADINO + 5 cm sopra i piedi; deve trovare una faccia
   // rivolta in su fra 2 cm e GRADINO sopra i piedi (dentro una cassa o una panca il raggio arriva a terra: niente pedata)
   const piedi = _p0.y + stato.segmento.end.y - RAGGIO, k = (RAGGIO + DAVANTI) / voluto;
-  _ray.origin.set(_p0.x + mx * k, piedi + GRADINO + 0.05, _p0.z + mz * k); _ray.direction.set(0, -1, 0);
-  let primo = null;
-  for (const geo of collisori) {
-    if (!geo.boundingBox.containsPoint(_ray.origin) && !_ray.intersectsBox(geo.boundingBox)) continue;
-    const hit = geo.boundsTree.raycastFirst(_ray, THREE.DoubleSide, 0, GRADINO + 0.05);
-    if (hit && (!primo || hit.distance < primo.distance)) primo = hit;
-  }
-  if (!primo || primo.face.normal.y < 0.7) return;
-  const alzata = _ray.origin.y - primo.distance - piedi;
-  if (alzata < 0.02 || alzata > GRADINO + 0.005) return;
+  _ray.direction.set(0, -1, 0);
+  const quota = (k) => {
+    _ray.origin.set(_p0.x + mx * k, piedi + GRADINO + 0.05, _p0.z + mz * k); let primo = null;
+    for (const geo of collisori) {
+      if (!geo.boundingBox.containsPoint(_ray.origin) && !_ray.intersectsBox(geo.boundingBox)) continue;
+      const hit = geo.boundsTree.raycastFirst(_ray, THREE.DoubleSide, 0, GRADINO + 0.05);
+      if (hit && (!primo || hit.distance < primo.distance)) primo = hit;
+    }
+    return primo && primo.face.normal.y >= 0.7 ? _ray.origin.y - primo.distance - piedi : -1;
+  };
+  const alzata = quota(k), pedata = alzata >= 0.02 && alzata <= GRADINO + 0.005;
+  // premuto contro una parete appena inclinata (la pancia di una botte) il passo spingeva in su senza andare avanti, e a
+  // forza di passi ci si arrampicava: se si sale piu' del doppio di quanto si avanza, e davanti non c'e' una pedata, il
+  // passo si annulla
+  const salito = stato.pos.y - _p0.y;
+  if (!pedata && salito > 5e-4 && salito > 2 * Math.hypot(stato.pos.x - _p0.x, stato.pos.z - _p0.z)) { stato.pos.copy(_p0); stato.vel.set(0, 0, 0); stato.aTerra = true; return; }
+  if (!pedata) return;
+  _prova.segmento = stato.segmento;
+  _prova.pos.set(_p0.x, _p0.y - 0.03, _p0.z);
+  if (spinta(_prova, collisori).y < 0.02) return;
   // alzati fin sopra la pedata e fai il passo intero: se si avanza quasi tutto, la si sale (poi ci si posa col peso)
   _prova.pos.set(_p0.x + mx, _p0.y + alzata + 0.01, _p0.z + mz);
   const d = spinta(_prova, collisori);
