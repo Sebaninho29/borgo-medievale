@@ -114,6 +114,55 @@ vec4 sassiNormale(sampler2D t, vec2 uv) {
 }
 `;
 
+// ========================= BASE DEI MURI ===========================
+// Fascia irregolare di sporco e umidita' al piede delle facciate (20-60 cm) e terra o muschio fra le pietre della strada
+// lungo i muri. Dove e quanto lo dice la mappa del generatore (BASE_MURI in genera_quartiere.py): R = vicinanza al muro,
+// G = forza (alta nel borgo popolare e sotto le mura, minima nelle vie spazzate, davanti alle porte e nelle stanze).
+// Rumore: una piccola immagine ripetibile creata al caricamento (16 celle per lato, due disegni in R e G); calcolarlo per
+// ogni pixel come nell'intonaco costava diversi fps sul telefono
+function rumoreBase(L = 256, C = 16) {
+  const d = new Uint8Array(L * L * 4), h = (i, j, s) => { const v = Math.sin(i * 127.1 + j * 311.7 + s * 74.7) * 43758.5453; return v - Math.floor(v); };
+  const vn2 = (x, y, n, s) => { const i = Math.floor(x), j = Math.floor(y); let a = x - i, b = y - j; a *= a * (3 - 2 * a); b *= b * (3 - 2 * b); const q = (u, w) => h((i + u) % n, (j + w) % n, s);
+    return (q(0, 0) * (1 - a) + q(1, 0) * a) * (1 - b) + (q(0, 1) * (1 - a) + q(1, 1) * a) * b; };
+  for (let y = 0; y < L; y++) for (let x = 0; x < L; x++) for (let k = 0; k < 2; k++) { const u = x / L * C, v = y / L * C;
+    d[(y * L + x) * 4 + k] = 255 * (vn2(u, v, C, 1 + k) + 0.5 * vn2(u * 2, v * 2, C * 2, 5 + k)) / 1.5; }
+  const t = new THREE.DataTexture(d, L, L); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t;
+}
+export const uniformiBase = { uRumoreBase: { value: rumoreBase() }, uBaseMuri: { value: null }, uBaseRett: { value: new THREE.Vector4(0, 0, 0, 0) } };
+const BASE_GLSL = `
+uniform sampler2D uBaseMuri; uniform sampler2D uRumoreBase; uniform vec4 uBaseRett;
+vec2 rumB(vec2 p) { return texture2D(uRumoreBase, p * 0.0625).rg; }   // p in celle
+vec2 baseMuri(vec2 p) { return uBaseRett.z > 0.0 ? texture2D(uBaseMuri, (vec2(p.x, -p.y) - uBaseRett.xy) * uBaseRett.zw).rg : vec2(0.0); }
+// facciate: si legge la forza 30 cm fuori dal muro, cosi' la faccia interna delle stanze resta pulita
+vec3 baseParete(vec3 c, vec3 P, vec3 N) {
+  if (P.y > 0.85 || P.y < -0.5) return c;
+  float f = baseMuri(P.xz + normalize(N.xz + 1e-4) * 0.3).g;
+  if (f < 0.02) return c;
+  vec2 q = vec2(dot(P.xz, normalize(vec2(N.z, -N.x) + 1e-4)), P.y);   // metri lungo la parete e in altezza
+  float larga = rumB(vec2(q.x * 0.9, N.x * 1.7 + 0.5)).r, fine = rumB(q * vec2(9.0, 5.0)).r;
+  float lim = (0.16 + 0.5 * smoothstep(0.25, 0.75, larga)) * (0.72 + 0.38 * f) + (fine - 0.5) * 0.24;   // altezza della fascia: 20-60 cm
+  float h = P.y / max(lim, 0.06), k = 1.0 - smoothstep(0.35, 1.05, h), forza = 0.42 + 0.58 * f;
+  float orlo = smoothstep(0.7, 0.95, h) * (1.0 - smoothstep(0.95, 1.2, h));   // segno dell'umidita' risalita e asciugata
+  c *= mix(vec3(1.0), vec3(0.42, 0.35, 0.265), k * forza * (0.72 + 0.4 * fine));
+  c *= 1.0 - 0.16 * orlo * forza;
+  float verde = smoothstep(0.5, 0.72, rumB(q * vec2(1.6, 2.0) + 7.3).g + (fine - 0.5) * 0.5) * (1.0 - smoothstep(0.1, 0.75, h)) * smoothstep(0.3, 0.95, f);
+  return mix(c, dot(c, vec3(0.3, 0.6, 0.1)) * vec3(1.0, 1.12, 0.38), verde * 0.75);
+}
+// strada: t = colore della pietra letto dalla texture (le fughe sono scure); vicino al muro la terra riempie le fughe e
+// sale sulle pietre piu' basse, allontanandosi resta solo nelle fughe
+vec3 baseStrada(vec3 c, vec3 t, vec3 P, float pietre) {
+  vec2 b = baseMuri(P.xz); if (b.x * b.y < 0.01) return c;
+  float larga = rumB(P.xz * 1.1).r, fine = rumB(P.zx * 11.0).g, forza = 0.35 + 0.65 * b.y;
+  float vic = smoothstep(0.0, 1.0, (b.x - (1.0 - (0.35 + 0.5 * b.y)) + (larga - 0.5) * 0.75) * 1.7 + 0.12) * smoothstep(0.02, 0.2, b.x) * forza;
+  float lu = dot(t, vec3(0.3, 0.6, 0.1)), riempi = mix(vic * 0.75, 1.0 - smoothstep(0.02, 0.09, lu - 0.3 * vic + (fine - 0.5) * 0.08), pietre) * smoothstep(0.0, 0.18, vic);
+  float verde = smoothstep(0.44, 0.62, rumB(P.xz * 1.7 + 8.7).g + (fine - 0.5) * 0.25) * smoothstep(0.35, 0.8, b.y);
+  verde = max(verde, smoothstep(0.0, 0.03, t.g - t.r));   // il muschio gia' disegnato fra le pietre resta
+  vec3 terra = mix(vec3(0.165, 0.112, 0.064), vec3(0.105, 0.112, 0.026), verde * 0.9) * (0.62 + 0.6 * fine) * (0.75 + 1.2 * min(lu, 0.35));
+  c *= 1.0 - 0.2 * vic;   // pietre un po' piu' sporche
+  return mix(c, terra, riempi * mix(0.6, 0.9, pietre));
+}
+`;
+
 // ============================== VENTO ==============================
 // Un'unica brezza leggera per tutto il borgo: il riferimento sono i festoni della piazza. VENTO.forza scala TUTTE le
 // ampiezze insieme (tele, festoni, insegna, foglie): 1 = brezza leggera, 0 = aria ferma.
@@ -227,6 +276,7 @@ function conAO(mat) {
   const intonaco = (mat.name || '').startsWith('intonaco');
   const pietra = /^(pietra_(muro|blocchi|mura|chiesa|campanile)|mattoni)/.test(mat.name || '');   // muri di pietra e mattoni: sporco alla base e toni larghi
   const sassi = /^pietra_(muro|blocchi|mura)/.test(mat.name || '');   // sassi irregolari: la texture cambia pezzo ogni pochi metri (SASSI_GLSL)
+  const suolo = /^(selciato|lastricato|terra_web|terra_erbosa|pietra_cordoli)/.test(mat.name || ''), legno = /^(tavole|assi|legno_travi|pietra_cornici)/.test(mat.name || '');   // base dei muri (BASE_GLSL)
   const vento = VENTO_MAT.test(mat.name || '') || mat.name === 'tinta_unita';
   mat.userData.vento = vento;
   const getto = (mat.name || '').startsWith('acqua_getto'), fossato = (mat.name || '').startsWith('acqua_fossato');
@@ -235,6 +285,7 @@ function conAO(mat) {
   // tele sottili: visibili e in ombra da entrambi i lati (a una faccia, nella mappa delle ombre three disegna solo il
   // retro e un telo con il dritto verso il sole non faceva ombra; alcune bancarelle sono specchiate)
   if (/^(stendardo|tenda|telo_|merci_orto)/.test(mat.name || '')) { mat.side = THREE.DoubleSide; mat.shadowSide = THREE.DoubleSide; }
+  const comune = !vento && !getto && !fossato && !vasca && !vetro && !intonaco && !pietra;
   mat.vertexColors = false;          // l'AO non deve tingere il colore di base
   mat.onBeforeCompile = (sh) => {
     if (vento) {
@@ -291,19 +342,29 @@ function conAO(mat) {
           reflectedLight.indirectSpecular = radiance * mix(uVetroFronte, uVetroSbieco, pow(1.0 - nv, ${VETRO.esponente.toFixed(1)})); }
         #endif`);
     }
+    if (comune) {   // un solo programma per tutti i materiali comuni: con uno per tipo i cambi costavano 2-5 fps sul telefono
+      Object.assign(sh.uniforms, uniformiBase); sh.uniforms.uTipoBase = { value: legno ? 1 : !suolo ? 0 : /^terra/.test(mat.name) ? 3 : 2 };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvNormaleMuro = mat3(modelMatrix) * objectNormal;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTipoBase;\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;\n' + BASE_GLSL)
+        .replace('#include <map_fragment>', `#include <map_fragment>
+        if (uTipoBase > 1.5) diffuseColor.rgb = baseStrada(diffuseColor.rgb, diffuseColor.rgb, vPosMondo, uTipoBase > 2.5 ? 0.0 : 1.0);
+        else if (uTipoBase > 0.5 && abs(vNormaleMuro.y) < 0.5) diffuseColor.rgb = baseParete(diffuseColor.rgb, vPosMondo, vNormaleMuro);`);
+    }
     if (intonaco || pietra) {
+      Object.assign(sh.uniforms, uniformiBase);
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;\nvarying float vDavanzale;\nvarying float vGronda;\nvarying vec3 vNormaleMuro;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvDavanzale = ao.b < 0.03 ? ao.g : 0.0;\nvGronda = ao.b < 0.03 ? ao.a : 0.0;\nvNormaleMuro = mat3(modelMatrix) * objectNormal;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vDavanzale;\nvarying float vGronda;\n' + INTONACO_GLSL + (sassi ? SASSI_GLSL : ''))
+        .replace('#include <common>', '#include <common>\nvarying float vDavanzale;\nvarying float vGronda;\n' + INTONACO_GLSL + BASE_GLSL + (sassi ? SASSI_GLSL : ''))
         .replace('#include <map_fragment>', (sassi ? THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'sassiColore(map, vMapUv, vPosMondo)') : '#include <map_fragment>')
           + (intonaco ? `
         { vec2 lm = normalize(vec2(vNormaleMuro.z, -vNormaleMuro.x) + 1e-5);   // metri lungo la parete
           vec2 qm = vec2(dot(vPosMondo.xz, lm), vPosMondo.y); vec3 dp = fwidth(vPosMondo);
           float cr = abs(vNormaleMuro.y) < 0.3 ? crepa(qm, 0.6 * max(dp.y, max(dp.x, dp.z)), normalize(vNormaleMuro.xz)) : 0.0;
           diffuseColor.rgb = intonacoVissuto(diffuseColor.rgb, vPosMondo, vDavanzale, vGronda, cr); }` : `
-        diffuseColor.rgb = toniLarghi(sporcoBase(diffuseColor.rgb, vPosMondo, vec3(0.12, 0.105, 0.08), 0.5), vPosMondo, vGronda, ${/^pietra_mura/.test(mat.name) ? '0.42' : '0.3'});`));
+        diffuseColor.rgb = toniLarghi(sporcoBase(diffuseColor.rgb, vPosMondo, vec3(0.12, 0.105, 0.08), 0.5), vPosMondo, vGronda, ${/^pietra_mura/.test(mat.name) ? '0.42' : '0.3'});`) + '\nif (abs(vNormaleMuro.y) < 0.5) diffuseColor.rgb = baseParete(diffuseColor.rgb, vPosMondo, vNormaleMuro);');
       if (sassi) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>',
         THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'sassiNormale(normalMap, vNormalMapUv)'));
     }

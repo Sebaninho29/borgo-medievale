@@ -266,6 +266,17 @@ SEPARATORI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_gial
               'mattoni', 'pietra_mura', 'tavole', 'pietra_chiesa', 'pietra_campanile', 'pietra_cornici', 'legno_grezzo', 'assi',
               'legno_corteccia', 'legno_anelli')
                               # materiali di muri, facciate e steccati: un confine sotto di loro non vuole cordolo
+# base dei muri (punto 8): fascia di sporco e umidita' sulle facciate, terra e muschio fra le pietre della strada, pochi
+# ciuffi, foglie e sassolini. Fasce e terra le disegna il sito (shader) seguendo la mappa fatta qui: R = vicinanza al muro
+# (1 sul muro, 0 a 'raggio' m), G = quanto e' marcata. passo = lato della mappa (m); zone = forza per zona; vie = tetto
+# nelle vie spazzate (una via che manca qui e' solo un po' piu' pulita dei vicoli); mura = fascia sotto le mura
+# (dentro, fuori); porta = resta questa parte davanti a porte e botteghe; ciuffi, foglie, sassi = quanti per metro quadro di
+# striscia lungo il muro dove la forza e' 1
+BASE_MURI = dict(passo=0.25, raggio=1.5, zone=dict(borgo=1.0, artigiani=0.72, mercanti=0.5, chiesa=0.3, nobili=0.26, misto=0.6),
+                 vie=dict(piazza=0.26, sagrato=0.12, Via_Maestra=0.28, Via_Nobili=0.16, Vicolo_Chiesa=0.42, Via_Sagrato=0.34),
+                 mura=(0.95, 0.9), porta=0.3, ciuffi=2.7, foglie=0.9, sassi=0.7)
+BASE_MATERIALI = ('pietra_blocchi', 'pietra_muro', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa', 'mattoni', 'pietra_mura',
+                  'tavole', 'pietra_chiesa', 'pietra_campanile')   # muri e pareti alla cui base si raccoglie lo sporco
 SEPARATORI_QUOTE = (0.3, 0.5) # quote (m) a cui si tagliano (le assi degli steccati degli orti stanno a 0,45)
 
 RNG = random.Random(SEED)
@@ -3889,17 +3900,18 @@ def accorcia_orti(*interni):
               else "tolto", "- sconfinava su:", ", ".join(f"{k} {a:.1f} m2" for k, a in sorted(motivi.items())))
     return esiti
 
-def _separatori(G):
+def _separatori(G, materiali=None, quote=None):
     """Celle della griglia G attraversate a SEPARATORI_QUOTE da facce con un materiale SEPARATORI (muri, facciate,
     steccati) di tutti gli oggetti della scena tranne il terreno: li' un cambio di materiale del suolo sta sotto un
-    elemento fisico e non serve il cordolo."""
+    elemento fisico e non serve il cordolo. Con 'materiali' e 'quote' si scelgono altri materiali e altre quote."""
+    materiali = materiali or SEPARATORI; quote = quote or SEPARATORI_QUOTE
     m = np.zeros(G.nx * G.ny, bool); vl = bpy.context.view_layer.objects; passo = G.passo
     for o in bpy.context.scene.objects:
         if o.type != 'MESH' or o.name not in vl or o.hide_render or o.name.startswith(P_SUOLO) or not len(o.data.polygons):
             continue
         nomi = [sl.material.name if sl.material else '' for sl in o.material_slots]
-        ok = np.array([n in SEPARATORI for n in nomi] or [False])
-        if not ok.any() or min((o.matrix_world @ Vector(c)).z for c in o.bound_box) > max(SEPARATORI_QUOTE):
+        ok = np.array([n in materiali for n in nomi] or [False])
+        if not ok.any() or min((o.matrix_world @ Vector(c)).z for c in o.bound_box) > max(quote):
             continue
         V, lv, ls, lt = _dati_mesh(o.data, o.matrix_world)
         mi = np.empty(len(ls), np.int64); o.data.polygons.foreach_get('material_index', mi)
@@ -3907,7 +3919,7 @@ def _separatori(G):
         if not len(q):
             continue
         lt2 = lt[q]; ls2 = np.cumsum(np.r_[0, lt2[:-1]]); lv2 = np.concatenate([lv[a:a + b] for a, b in zip(ls[q], lt2)])
-        segs, _ = _sezioni(V, lv2, ls2, lt2, quote=SEPARATORI_QUOTE)
+        segs, _ = _sezioni(V, lv2, ls2, lt2, quote=quote)
         if not len(segs):
             continue
         d = np.hypot(segs[:, 2] - segs[:, 0], segs[:, 3] - segs[:, 1]); n = np.ceil(d / (passo * 0.4)).astype(np.int64) + 1
@@ -6252,6 +6264,97 @@ def steccato_c(det, punti, rng, M):
             for i in range(n):
                 z0, z1 = z + rng.uniform(-.04, .04), z + rng.uniform(-.04, .04); x0, x1 = L * i / n - 0.12, L * (i + 1) / n + 0.12
                 prism(det, [(x0, z0), (x1, z1), (x1, z1 + 0.09), (x0, z0 + 0.09)], 0.05, 0.1, I['legno_grezzo'], 'y', R)
+
+def base_muri(coll):
+    """Punto 8, la base dei muri: mappa per il sito (BASE_MURI) e pochi oggetti veri - ciuffi d'erba negli angoli, nei vicoli
+    e dietro le case, foglie secche, sassolini - in un oggetto solo, 'Campagna_base_muri'. Quasi niente nelle vie, niente
+    davanti alle porte. Numeri casuali propri, da chiamare per ultima: il borgo non cambia."""
+    B = BASE_MURI; p = B['passo']; G = _GrigliaLeggera(margine=9.0, passo=p); ny, nx = G.ny, G.nx; R = int(B['raggio'] / p) + 1
+    muro = _separatori(G, BASE_MATERIALI, (0.12, 0.35)).reshape(ny, nx); chiuso = muro | _separatori(G).reshape(ny, nx)
+    # le porte del borgo: la facciata tagliata cosi' in basso risulta chiusa, si riapre l'arco (mezza larghezza come in porta())
+    for g in calcola_porte():
+        X, Y = np.meshgrid(G.x0 + (np.arange(nx) + 0.5) * p - g['punto'].x, G.y0 + (np.arange(ny) + 0.5) * p - g['punto'].y); a = g['ang']
+        s, e = X * math.cos(a) + Y * math.sin(a), Y * math.cos(a) - X * math.sin(a); m = (abs(s) < (2.3 if g['stile'] == 'grande' else 1.9) - 0.1) & (abs(e) < 5.0); muro[m] = False; chiuso[m] = False
+    # distanza dal muro piu' vicino e verso (in celle)
+    d = np.full((ny, nx), 99.0, np.float32); ox = np.zeros((ny, nx), np.int8); oy = np.zeros((ny, nx), np.int8)
+    for q, i, j in sorted((math.hypot(i, j), i, j) for i in range(-R, R + 1) for j in range(-R, R + 1)):
+        if q * p > B['raggio'] + p: break
+        a = np.zeros_like(muro); a[max(0, j):ny + min(0, j), max(0, i):nx + min(0, i)] = muro[max(0, -j):ny + min(0, -j), max(0, -i):nx + min(0, -i)]
+        n_ = a & (d > 90); d[n_] = q * p; ox[n_] = -i; oy[n_] = -j
+    # all'aperto: tutto quello che si raggiunge dalla piazza senza passare muri, porte e facciate
+    fuori = np.zeros((ny, nx), bool); fuori[int((-6.0 - G.y0) / p), int((0.0 - G.x0) / p)] = True; fuori[2, 2] = True; prima = 0   # le porte del borgo sono chiuse: si parte anche da fuori
+    seg = [np.cumsum(np.c_[np.ones((n, 1), bool), m[:, 1:] != m[:, :-1]].ravel()).reshape(m.shape) for m, n in ((chiuso, ny), (chiuso.T, nx))]
+    while fuori.sum() != prima:
+        prima = fuori.sum()
+        for asse in (0, 1):
+            f, s, c = (fuori, seg[0], chiuso) if asse == 0 else (fuori.T, seg[1], chiuso.T)
+            t = np.zeros(s.max() + 1, bool); t[s[f]] = True; r = t[s] & ~c; fuori = r if asse == 0 else r.T
+    # forza: zona, vie, mura, porte
+    X, Y = np.meshgrid(G.x0 + (np.arange(nx) + 0.5) * p, G.y0 + (np.arange(ny) + 0.5) * p); Q = np.c_[X.ravel(), Y.ravel()]
+    dentro = lambda P: _dentro_poligoni(Q, [np.asarray(P, float)])[0].reshape(ny, nx)
+    F = np.full((ny, nx), B['zone']['misto'], np.float32); luogo = np.full((ny, nx), 'vicoli e retro', object)
+    for nome, P in ZONE[::-1]: F[dentro(P)] = B['zone'][nome]
+    F = np.minimum(1.0, F * 1.15)
+    for nome, larg, punti, _ in STRADE:
+        P = fino_alle_mura(punti, 3.0); m = dentro(scosta(P, larg / 2 + 0.5) + scosta(P, -larg / 2 - 0.5)[::-1]); F[m] = np.minimum(F[m] * 0.72, B['vie'].get(nome, 1.0)); luogo[m] = nome
+    for nome, (x0, y0, x1, y1) in (('piazza', (-PIAZZA_X - 1, -PIAZZA_Y - 1, PIAZZA_X + 1, PIAZZA_Y + 1)), ('sagrato', tuple(a + b for a, b in zip(SAGRATO, (-0.5, -0.5, 0.5, 0.8))))):
+        m = dentro([(x0, y0), (x1, y0), (x1, y1), (x0, y1)]); F[m] = B['vie'][nome]; luogo[m] = nome
+    MC = mura_orarie(); asse_ = dentro([tuple(q) for q in MC]); interno = dentro([tuple(q) for q in scosta_chiusa(MC, -3.2)]); esterno = ~dentro([tuple(q) for q in scosta_chiusa(MC, 4.0)])
+    vie = np.isin(luogo, [s[0] for s in STRADE] + ['piazza', 'sagrato'])
+    m = asse_ & ~interno; F[m] = B['mura'][0]; luogo[m & ~vie] = 'sotto le mura'; F[~asse_] = B['mura'][1]; luogo[~asse_] = 'fuori'
+    for asse in (0, 1):   # passaggi sfumati fra una zona e l'altra (media su 1,75 m)
+        c = np.cumsum(np.pad(F, [(4, 3) if a == asse else (0, 0) for a in (0, 1)], 'edge'), axis=asse, dtype=np.float64); n = F.shape[asse]
+        F = ((np.take(c, range(7, n + 7), asse) - np.take(c, range(0, n), asse)) / 7).astype(np.float32)
+    porta = np.zeros((ny, nx), bool)
+    for (_, _, _, P0, t_, n_, hw) in ZONE_LIBERE:
+        i0, i1, j0, j1 = [int(v) for v in ((P0.x - 3 - G.x0) / p, (P0.x + 3 - G.x0) / p, (P0.y - 3 - G.y0) / p, (P0.y + 3 - G.y0) / p)]; w = (slice(max(0, j0), j1), slice(max(0, i0), i1))
+        s = (X[w] - P0.x) * t_.x + (Y[w] - P0.y) * t_.y; e = (X[w] - P0.x) * n_.x + (Y[w] - P0.y) * n_.y; porta[w] |= (abs(s) < hw + 0.3) & (e > -0.3) & (e < 1.7)
+    F = np.where(porta, F * B['porta'], F)
+    F = np.where(_dilata(fuori, 2.3), F, 0)   # nelle stanze niente fascia
+    # oggetti: solo all'aperto, dentro le mura, a filo del muro (ne' orti ne' giardini, che hanno le loro piante)
+    V, T_ = [], []
+    for o in bpy.context.scene.objects:
+        if o.type == 'MESH' and o.name.startswith(('Selciato', 'Strada_di_ronda', 'Vicoli_e_cortili', 'Vicoli_terra', 'Cordoli')):
+            n0 = len(V); Mw = o.matrix_world; V += [Mw @ v.co for v in o.data.vertices]; T_ += [tuple(n0 + i for i in f.vertices) for f in o.data.polygons]
+    terra = BVHTree.FromPolygons(V, T_); rng = random.Random(SEED + 77); posti = []; conta = {}
+    battenti = _dilata(_separatori(G, ('assi', 'imposte_rosse', 'imposte_verdi', 'imposte_blu'), (0.12, 0.35)).reshape(ny, nx), 0.7 / p)   # anche rimesse e porte sul retro: li' si passa
+    J, I_ = np.nonzero(fuori & asse_ & ~porta & ~battenti & (d > 0.05) & (d < 0.8) & (F > 0.1))
+    for j, i in zip(J.tolist(), I_.tolist()):
+        dm = float(d[j, i]); f = float(F[j, i]); lu = luogo[j, i]; via = bool(vie[j, i]); u = (ox[j, i] * p / dm, oy[j, i] * p / dm); x, y = float(X[j, i]), float(Y[j, i])
+        # angolo rientrante: c'e' un muro anche di lato
+        ang = any(muro[min(ny - 1, max(0, round(j + s * u[0] * k))), min(nx - 1, max(0, round(i - s * u[1] * k)))] for s in (-1, 1) for k in (1, 2, 3))
+        # a macchie irregolari, non in fila lungo il muro
+        mac = max(0.0, 0.2 + 1.6 * _rumore(x, y, 3.0, 51)) * max(0.0, 0.35 + 2.6 * _rumore(x, y, 0.9, 53)) * (2.1 if ang else 0.75) * f ** 1.4 * p * p
+        for tipo, q, dmax in (('ciuffo', B['ciuffi'] * (0.1 if via else 1.0), 0.42), ('foglie', B['foglie'] * (0.14 if via else 1.0), 0.7), ('sassi', B['sassi'] * (0.12 if via else 1.0), 0.8)):
+            r1, r2, r3, r4, r5, r6 = [rng.random() for _ in range(6)]
+            if dm > dmax or r1 > mac * q * (3.0 if tipo == 'ciuffo' else 2.0): continue
+            avanti = dm - (0.06 + 0.26 * r2 ** 1.5 if tipo == 'ciuffo' else 0.32 + 0.3 * r2); xx, yy = x + u[0] * avanti + (r3 - .5) * p * abs(u[1]), y + u[1] * avanti + (r3 - .5) * p * abs(u[0])
+            h = terra.ray_cast(Vector((xx, yy, 0.6)), Vector((0, 0, -1)))[0]
+            if h is None: continue
+            t = _tono_prato(xx, yy, 40.0)
+            if tipo == 'ciuffo': r4 *= r4 ** 0.7; s = 0.13 + 0.36 * r4 * (1.2 if ang else 0.9); posti.append((xx, yy, h.z - 0.01, r5 * 6.283, s, (0.07 + 0.2 * r4 + 0.09 * r6) * (1.15 if ang else 0.9), 0 if r4 < 0.6 else 1, *[c * k for c, k in zip(t, (0.98, 0.8, 0.8))]))
+            else: s = 0.34 + 0.3 * r4; posti.append((xx, yy, h.z + 0.006, r5 * 6.283, s, 1.0, (2 if tipo == 'foglie' else 4) + int(r6 * 2), *(0.8 + 0.3 * r3,) * 3))
+            k_ = conta.setdefault(lu, {}); k_[tipo] = k_.get(tipo, 0) + 1
+    # in Blender: tre piani incrociati per ciuffo, tre chiazze a terra girate per foglie e sassi (come nel sito)
+    bm = nuovo_bm(); uv = bm.loops.layers.uv.verify(); tex = os.path.join(MODELLI, 'campagna', 'textures'); nomi = []
+    for m_, file in (('base_ciuffo_0', 'ciuffo_0'), ('base_ciuffo_1', 'ciuffo_1'), ('base_foglie', 'base_foglie')):
+        nomi.append(m_)
+        if m_ in MAT: continue
+        _, nt, b, _ = nuovo_mat(m_); t = _n(nt, 'ShaderNodeTexImage', 300, 0); t.image = bpy.data.images.load(os.path.join(tex, file + '.png')); nt.links.new(t.outputs['Color'], b.inputs['Base Color']); nt.links.new(t.outputs['Alpha'], b.inputs['Alpha']); b.inputs['Roughness'].default_value = 0.95
+    for (x, y, z, rot, s, h, k, *_c) in posti:
+        for a in range(3):
+            if k < 2: c_, s_ = math.cos(rot + a * math.pi / 3) * s / 2, math.sin(rot + a * math.pi / 3) * s / 2; P = [(x - c_, y - s_, z), (x + c_, y + s_, z), (x + c_, y + s_, z + h), (x - c_, y - s_, z + h)]; U = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            else:
+                g_ = rot + a * 2.1; e = (math.cos(g_) * s / 2, math.sin(g_) * s / 2); c = (x + math.cos(g_ * 1.7) * s * 0.3 * (a > 0), y + math.sin(g_ * 1.7) * s * 0.3 * (a > 0), z + 0.002 * a); u0, v0 = ((k - 2) % 2) * .5, ((k - 2) // 2) * .5
+                P = [(c[0] + e[0] * q[0] - e[1] * q[1], c[1] + e[1] * q[0] + e[0] * q[1], c[2]) for q in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; U = [(u0, v0), (u0 + .5, v0), (u0 + .5, v0 + .5), (u0, v0 + .5)]
+            f = bm.faces.new([bm.verts.new(q) for q in P]); f.material_index = min(k, 2)
+            for l, q in zip(f.loops, U): l[uv].uv = q
+    ob = oggetto("Campagna_base_muri", bm, nomi, coll, ricalcola=False)
+    ob['posti'] = [float(v) for q in posti for v in q]; ob['davanti'] = [float(v) for z in ZONE_LIBERE for v in (z[3].x, z[3].y, z[4].x, z[4].y, z[5].x, z[5].y, z[6])]
+    px = np.zeros((ny, nx, 4), np.float32); px[..., 0] = np.clip(1 - d / B['raggio'], 0, 1); px[..., 1] = F; px[..., 3] = 1
+    im = bpy.data.images.new('base_muri_mappa', nx, ny, alpha=False); im.colorspace_settings.name = 'Non-Color'; im.pixels.foreach_set(px.ravel()); im.pack(); im.use_fake_user = True
+    ob['mappa'] = [G.x0, G.y0, nx * p, ny * p]
+    print("Base dei muri: mappa", nx, "x", ny, "-", len(posti), "fra ciuffi, foglie e sassi:", {k: v for k, v in sorted(conta.items())}); return ob
 
 def casali(coll):
     """I due poderi fuori dalle porte, con le stesse funzioni e gli stessi materiali delle case del borgo: casa, stalla,
@@ -8952,6 +9055,8 @@ def main():
         dopo, _ = sovrapposizioni_terreno(taglia=False)
         riassunto_sovrapposizioni(dopo, "DOPO il taglio")
         print("Sovrapposizioni a terra controllate", round(time.time() - t0, 1))
+    base_muri(c_piazza)   # dopo il controllo del suolo: numeri casuali propri
+    print("Base dei muri pronta", round(time.time() - t0, 1))
     cielo_e_sole(c_luci)
     impostazioni_render()
     # camere definitive: piazza, una per zona, la campagna con la porta e l'aerea con la pianta intera

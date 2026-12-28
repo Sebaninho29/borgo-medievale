@@ -86,6 +86,11 @@ for o in bpy.context.scene.objects:
         p, r, s = o.matrix_world.decompose(); v = o.instance_collection.name; riga = [round(p.x, 2), round(p.z, 3), round(-p.y, 2), round(r.to_euler().z, 2), round(s.x, 2), round(s.z, 2)]
         if v.startswith('ciuffo'): riga += [round(c, 2) for c in o.color[:3]]
         piante.setdefault(v, []).append(riga)
+# ---- base dei muri (punto 8): mappa a due canali (vicinanza al muro, forza) e posti di ciuffi, foglie e sassolini
+b_ = O['Campagna_base_muri']; im_ = bpy.data.images['base_muri_mappa']; px = np.empty(im_.size[0] * im_.size[1] * 4, np.float32); im_.pixels.foreach_get(px)
+px = b8(px.reshape(im_.size[1], im_.size[0], 4)[::-1, :, :3]); open(os.path.join(DEST, 'base_muri.bin'), 'wb').write(px.tobytes())
+p_ = np.array(b_['posti']).reshape(-1, 10); D['base'] = dict(lati=list(im_.size), riquadro=[round(v, 2) for v in b_['mappa']],
+    posti=[[round(x, 2), round(z, 3), round(-y, 2), round(r, 1), round(s, 2), round(h, 2), int(k), *[round(c, 2) for c in t]] for x, y, z, r, s, h, k, *t in p_.tolist()])
 D.update(ombre=[[round(x, 1) for x in o] for o in om], edifici=edifici, pezzi=pezzi, nomi_materiali=mats, piante=dict(sorted(piante.items())))
 json.dump(D, open(os.path.join(DEST, 'campagna.json'), 'w'), separators=(',', ':'))
 print('CAMPAGNA terreno', D['vertici'], D['indici'] // 3, 'pezzi', [(p['nome'], p['vertici'], p['indici'] // 3) for p in pezzi], 'materiali', len(mats))

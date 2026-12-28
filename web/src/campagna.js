@@ -5,7 +5,7 @@
 // Le ombre degli alberi lontani sono disegnate qui, all'avvio, in una texture stesa sul terreno: niente da scaricare.
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
-import { ventoChioma, fogliaPiatta, inFloat, leggiJSON, opzioniTexture, pausa, uniformiAO, INTONACO_GLSL, SASSI_GLSL, TONO_GLSL, VETRO, SCHIARISCI } from './citta.js';
+import { ventoChioma, fogliaPiatta, inFloat, leggiJSON, opzioniTexture, pausa, uniformiAO, INTONACO_GLSL, SASSI_GLSL, TONO_GLSL, VETRO, SCHIARISCI, uniformiBase } from './citta.js';
 
 const DENSITA = 0.0018;                 // foschia, come la nebbia dei preset da PC (main.js)
 const BORGO = { x: 10, z: 0, r: 104 };  // disco delle mura (three x, z)
@@ -49,6 +49,7 @@ export class Campagna {
     const [prato, terra, sagome, foglie, corteccia, glb, glbCase] = await Promise.all([tex('tex/' + D.prato), tex('tex/' + D.terra), tex('campagna/tex/sagome.webp'),
       tex('campagna/tex/foglie.webp', false), tex('campagna/tex/corteccia.webp', false), this.citta.loader.loadAsync(base + 'alberi.glb'), this.citta.loader.loadAsync(base + 'case.glb')]);
     for (const t of [prato, terra, corteccia]) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    car.load(base + 'base_muri.webp', (t) => { t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; uniformiBase.uBaseMuri.value = t; const [x, y, l, a] = D.base.riquadro; uniformiBase.uBaseRett.value.set(x, y, 1 / l, 1 / a); });
     const n = D.vertici; let o = 0; const pezzo = (T, k) => { const a = new T(buf, o, k); o += k * T.BYTES_PER_ELEMENT; return a; };
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pezzo(Float32Array, n * 3), 3)); g.setAttribute('aStrada', new THREE.BufferAttribute(pezzo(Float32Array, n * 3), 3));
@@ -223,17 +224,26 @@ export class Campagna {
 
   ciuffi(sagome) {
     const CELLA = { ciuffo_0: 0, ciuffo_1: 0, ciuffo_2: 1, ciuffo_3: 2, ciuffo_4: 3 }, lista = Object.entries(this.dati.piante).filter(([v]) => v in CELLA).flatMap(([v, L]) => L.map((p) => ({ v, p })));
+    // base dei muri del borgo (punto 8): stessi ciuffi, piu' chiazze di foglie secche e sassolini stese a terra (casella 7
+    // dell'atlante, divisa in quattro); tutto in questa stessa chiamata di disegno
+    for (const p of this.dati.base.posti) { const k = p[6]; lista.push({ v: 'ciuffo_' + Math.min(k, 1), piatto: k > 1 ? k - 2 : -1, p: [...p.slice(0, 6), ...p.slice(7)] }); }
     const pos = [], uv = [], nor = [], ind = [];
     for (let j = 0; j < 3; j++) { const c = Math.cos(j * Math.PI / 3) / 2, s = Math.sin(j * Math.PI / 3) / 2;
       for (const [k, y] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { pos.push(k * c, y, k * s); uv.push(k > 0 ? 1 : 0, y); nor.push(k * c * 0.5, 1, k * s * 0.5); } ind.push(...[0, 1, 2, 0, 2, 3].map((q) => q + 4 * j)); }
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); geo.setIndex(ind);
     const cella = new Float32Array(lista.length * 4), mat = new THREE.MeshStandardMaterial({ map: sagome, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 0.95 }); mat.name = 'campagna_erba';
     const im = new THREE.InstancedMesh(geo, mat, lista.length), q = new THREE.Quaternion(), su = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
-    lista.forEach(({ v, p }, i) => { const sp = i % 2; cella.set([(CELLA[v] + sp) / 4, 0, sp ? -0.25 : 0.25, 1 / 3], i * 4); const t = 0.92 + (i * 0.618 % 1) * 0.2; im.setColorAt(i, col.setRGB(t * p[6], t * p[7], t * p[8], THREE.LinearSRGBColorSpace));   // verde del prato in quel punto
+    lista.forEach(({ v, p, piatto = -1 }, i) => { const sp = i % 2; cella.set(piatto < 0 ? [(CELLA[v] + sp) / 4, 0, sp ? -0.25 : 0.25, 1 / 3] : [0.75 + (piatto % 2) / 8, 1 / 3 + (piatto >> 1) / 6, 1 / 8, 1 / 6], i * 4); const t = 0.92 + (i * 0.618 % 1) * 0.2; im.setColorAt(i, col.setRGB(t * p[6], t * p[7], t * p[8], THREE.LinearSRGBColorSpace));   // verde del prato in quel punto
       im.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(p[0], p[1], p[2]), q.setFromAxisAngle(su, p[3]), new THREE.Vector3(p[4], p[5], p[4]))); });
     geo.setAttribute('aCella', new THREE.InstancedBufferAttribute(cella, 4));
     mat.onBeforeCompile = (sh) => { ventoChioma(sh, 0, 1); fogliaPiatta(sh); foschia(sh, this.vista, this.uniformi);
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCella;').replace('#include <uv_vertex>', 'vMapUv = aCella.xy + uv * aCella.zw;');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCella;').replace('#include <uv_vertex>', 'vMapUv = aCella.xy + uv * aCella.zw;')
+        .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nif (aCella.y > 0.3) objectNormal = vec3(0.0, 1.0, 0.0);')
+        .replace('#include <project_vertex>', `if (aCella.y > 0.3) {   // stesi a terra: tre chiazze girate; oltre 45 m spariscono (sarebbero un tremolio di punti)
+          float jT = floor(float(gl_VertexID) / 4.0), aT = jT * 2.1; vec2 qT = uv - 0.5, oT = jT > 0.5 ? vec2(cos(aT * 1.7), sin(aT * 1.7)) * 0.3 : vec2(0.0);
+          transformed = vec3(cos(aT) * qT.x - sin(aT) * qT.y + oT.x, 0.002 * jT, sin(aT) * qT.x + cos(aT) * qT.y + oT.y) * step(distance((modelMatrix * instanceMatrix[3]).xyz, cameraPosition), 45.0);
+        }
+        #include <project_vertex>`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
         { float lE = dot(diffuseColor.rgb, vec3(0.45, 0.5, 0.05)) / ${this.dati.luceErba.toFixed(4)}; vec3 vE = ${PRATO_MEDIO} * (0.35 + 0.75 * lE);   // erba: chiaro e scuro del disegno, colore del prato
           diffuseColor.rgb = vMapUv.x < 0.25 ? vE : mix(diffuseColor.rgb, vE, 0.35 * step(diffuseColor.r, diffuseColor.g)); }

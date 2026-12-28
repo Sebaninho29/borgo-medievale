@@ -40,7 +40,7 @@ async function atlante(nome, colonne, righe, tessere, qualita) {
   await sharp(buf, { raw: { width: W, height: H, channels: 4 } }).webp(opz).toFile(path.join(DEST, 'tex', nome));
   await sharp(buf, { raw: { width: W, height: H, channels: 4 } }).resize(W / 2, H / 2).webp(opz).toFile(path.join(DEST, 'tex512', nome));
 }
-await atlante('sagome.webp', 4, 3, [...ALBERI.map((a) => tessera(`${SRC}/sagome/${a}.png`)), Promise.resolve(Buffer.alloc(L * L * 4)), ...CIUFFI.map((k) => tessera(`${ERBA}/ciuffo_${k}.png`))], 58);
+await atlante('sagome.webp', 4, 3, [...ALBERI.map((a) => tessera(`${SRC}/sagome/${a}.png`)), tessera(`${ERBA}/base_foglie.png`), ...CIUFFI.map((k) => tessera(`${ERBA}/ciuffo_${k}.png`))], 58);
 // foglie: colonna = specie; le UV delle carte (glTF) hanno v = 0 in alto: riga 0 = secondo ciuffo
 await atlante('foglie.webp', 4, 2, [1, 0].flatMap((k) => SPECIE.map((s) => tessera(`${SRC}/ciuffi_${s}_${k}.png`, 1, true))), 58);
 const cort = sharp('../Blender/textures/bark_willow_02_diff_1k.jpg');
@@ -66,6 +66,7 @@ const dati = JSON.parse(fs.readFileSync(`${SRC}/campagna.json`, 'utf8')), info =
     prim.setAttribute('NORMAL', acc(nf, 'VEC3')); prim.setAttribute('_AO', acc(leggi(Uint8Array, 4), 'VEC4', true)); prim.setAttribute('_MAT', acc(leggi(Uint8Array, 4), 'VEC4'));
     prim.setIndices(acc(new Uint32Array(ab.slice(o, o + p.indici * 4)), 'SCALAR')); sc.addChild(C.createNode(p.nome).setMesh(C.createMesh(p.nome).addPrimitive(prim))); }
   await C.transform(meshopt({ encoder: MeshoptEncoder, level: 'high', quantizePosition: 16, quantizationVolume: 'mesh' })); await io.write(`${DEST}/case.glb`, C); delete dati.pezzi; }
+{ const [width, height] = dati.base.lati; await sharp(fs.readFileSync(`${SRC}/base_muri.bin`), { raw: { width, height, channels: 3 } }).webp({ lossless: true, effort: 6 }).toFile(path.join(DEST, 'base_muri.webp')); delete dati.base.lati; }
 dati.alberi = Object.fromEntries(ALBERI.map((a, i) => [a, { ...info[a], cella: [i % 4, Math.floor(i / 4)] }]));
 // prato e terra battuta: le stesse texture del borgo (il nome porta una sigla che puo' cambiare: rifare dopo npm run citta)
 const G = JSON.parse(fs.readFileSync('public/citta/centro.gltf', 'utf8'));
