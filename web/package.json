@@ -10,7 +10,8 @@
     "modello": "gltf-transform meshopt _esportazione/prototipo.glb public/modelli/prototipo.glb",
     "citta": "node strumenti/prepara_citta.mjs",
     "alberi": "node strumenti/prepara_alberi.mjs",
-    "campagna": "node strumenti/prepara_campagna.mjs"
+    "campagna": "node strumenti/prepara_campagna.mjs && npm run -s nascosta",
+    "nascosta": "node strumenti/calcola_nascosta.mjs"
   },
   "dependencies": {
     "n8ao": "^2.0.1",

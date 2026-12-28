@@ -19,6 +19,7 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
 
 const dati = JSON.parse(fs.readFileSync(path.join(DEST, 'citta.json'), 'utf8'));
 fs.rmSync(path.join(DEST, 'tex'), { recursive: true, force: true });
+fs.rmSync(path.join(DEST, 'nascosta.json'), { force: true });   // citta' nuova: il calcolo delle zone visibili si rifa' con npm run campagna
 for (const z of dati.zone) {
   const doc = await io.read(path.join(SORGENTE, z.nome, z.file));
   await doc.transform(

@@ -214,6 +214,7 @@ function caricaCielo() {
 opzioniTexture.anisotropia = Math.min(renderer.capabilities.getMaxAnisotropy(), qualita.tex512 ? 4 : 8);
 const citta = new Citta(scena, BASE + 'citta/', qualita.tex512, VISTA ? VISTA.riquadro : 0);
 const campagna = new Campagna(citta, VISTA);
+const NASCOSTA = VISTA && !['0', 'calcola'].includes(parametri.get('nascosta'));   // ?nascosta=0: disegna anche cio' che sta dietro le case (per confronto)
 // le copie per le ombre a tessere (citta.ombre) esistono solo per le mappe delle ombre, non per la vista
 const disegnaOmbre = renderer.shadowMap.render.bind(renderer.shadowMap);
 let triOmbre = 0;   // triangoli disegnati nelle mappe delle ombre in questo fotogramma (HUD del preset telefono)
@@ -295,6 +296,7 @@ addEventListener('resize', () => {
 
 async function avvia() {
   const info = await citta.dati();
+  if (NASCOSTA) citta.attesaNascosta = citta.caricaNascosta();   // si scarica insieme alle zone
   if (qualita.attesa) { await avviaTutto(info); return; }
   const centro = info.zone[0], altre = info.zone.slice(1);
   let pc = 0, pz = 0;
@@ -331,6 +333,10 @@ async function borgoIntero(oggetti) {
     const { cercaTrappole } = await import('./trappole.js');
     window.__trappole = await cercaTrappole(citta.collisori, giocatore.partenza, (t) => { zoneTesto.style.display = 'block'; zoneTesto.textContent = 'Trappole: ' + t; });
     zoneTesto.style.display = 'none';
+  }
+  if (parametri.get('nascosta') === 'calcola' && VISTA) {   // strumenti/calcola_nascosta.mjs
+    const c = window.__calcolo = { gpu: GPU, stato: 'carico il calcolo', errore: null, esito: null };
+    try { const { calcolaNascosta } = await import('./calcola_nascosta.js'); c.esito = await calcolaNascosta({ citta, renderer, partenza: giocatore.partenza, occhi: ALTEZZA_OCCHI, suStato: (t) => { c.stato = t; } }); } catch (e) { c.errore = String(e.stack || e); }
   }
   controllaDa = performance.now() + 3000;
 }
@@ -412,6 +418,7 @@ const GPU = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'sconosciuta';
 const orologio = new THREE.Timer();
 let storicoFps = [], fotogrammi = 0, tHud = performance.now(), percorso = null, tBench = 0, tempiBench = [];
 function ciclo(t) {
+  if (window.__calcolo) return;   // ?nascosta=calcola: la scheda grafica serve al calcolo
   orologio.update(t);
   const dt = Math.max(0, Math.min(orologio.getDelta(), 0.05));   // il primo fotogramma puo' dare un intervallo negativo
   if (percorso) {
@@ -452,7 +459,7 @@ function ciclo(t) {
     hud.textContent = Q === 'telefono'   // due righe: in orizzontale una sola finirebbe sotto i pulsanti
       ? `${fps} fps | media 5 s ${media5.toFixed(0)} fps | ${tri}k tri (ombre ${(triOmbre / 1e3).toFixed(0)}k) | ${r.calls} draw call
 `
-        + `${Q} ${pixelOra.toFixed(2)}` + (VISTA ? ` | riquadri ${VISTA.riquadro} m | nebbia ${VISTA.variante}` : '')
+        + `${Q} ${pixelOra.toFixed(2)}` + (VISTA ? ` | nebbia ${VISTA.variante} | citta' nascosta ${!citta.nascosta ? 'SPENTA' : citta.insieme ? 'ACCESA' : 'accesa, qui si disegna tutto'}` : '')
       : `${fps} fps | ${tri}k tri | ${r.calls} draw call | ${Q}` + (qualita.pixelMin ? ` ${pixelOra.toFixed(2)}` : '');
     fotogrammi = 0; tHud = ora;
   }
@@ -553,9 +560,21 @@ window.__vento = (o = {}) => {
 };
 // test: tempo del vento impostato a mano (con __vento({ fermo: true }) resta fermo li': fotogrammi per le GIF)
 window.__tempoVento = (t) => { uniformiVento.uTempo.value = t; };
+// citta' nascosta, prove: accende e spegne; __confrontaNascosta disegna lo stesso istante con e senza e conta i pixel diversi
+window.__nascosta = (si) => { citta.nascostaFerma = !si; };
+window.__confrontaNascosta = () => {
+  const c = renderer.domElement, n = c.width * c.height * 4, foto = [];
+  for (const spenta of [true, false]) {
+    citta.nascostaFerma = spenta; citta.limitaVista(camera.position, VISTA.distanza); composer.render(0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); const p = new Uint8Array(n); gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, p); renderer.resetState(); foto.push(p);
+  }
+  let diversi = 0, x0 = 1e9, y0 = 1e9, x1 = 0, y1 = 0; const [a, b] = foto;
+  for (let i = 0; i < n; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 6) { diversi++; const x = (i / 4) % c.width, y = Math.floor(i / 4 / c.width); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return { diversi, acceso: !!citta.insieme, area: diversi ? [x0, c.height - 1 - y1, x1, c.height - 1 - y0] : null, disegnati: citta.riquadri.filter((r) => r.m.visible).length };
+};
 window.__distanzaAlberi = (d) => { citta.distanzaAlberi = d; campagna.tempo = 1; };   // 0.001 = tutti cartelli
 window.__statistiche = () => ({ drawCall: renderer.info.render.calls, triangoli: renderer.info.render.triangles, triOmbre,
-  riquadriVisibili: VISTA ? citta.riquadri.filter((x) => x.m.visible).length : null, vista: VISTA,
+  nascosta: !!citta.insieme, riquadriVisibili: VISTA ? citta.riquadri.filter((x) => x.m.visible).length : null, vista: VISTA,
   pixel: renderer.getPixelRatio(), bersaglio: [renderer.domElement.width, renderer.domElement.height] });
 window.__pixel = (p) => impostaPixel(p);
 window.__nebbia = (da, a) => {                          // test (preset telefono): nebbia lineare da 'da' ad 'a' m

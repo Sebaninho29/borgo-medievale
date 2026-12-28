@@ -752,6 +752,7 @@ export async function leggiJSON(url) {
   return r.json();
 }
 
+const OMBRA_NASCOSTI = 60;   // m
 export class Citta {
   // riquadro: lato in m dei riquadri della citta' (0 = i 4 quadranti), vedi chiaveRiquadro
   constructor(scena, base, texRidotte, riquadro = 0) { this.texRidotte = texRidotte;
@@ -803,6 +804,7 @@ export class Citta {
 
   // a zone tutte caricate: una mesh per materiale e quadrante per l'intera citta'
   async finalizza() {
+    await this.attesaNascosta;
     const gruppi = new Map();
     for (const zona of this.gruppiZone) for (const m of zona.children) {
       const t = m.userData.tessere, k = m.material.uuid + '|' + m.userData.quadrante + (t ? '|t' : '');
@@ -838,7 +840,28 @@ export class Citta {
       if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
       return { m, box: m.geometry.boundingBox };
     }) : [];
+    this.preparaNascosta();
     return citta.children.length;
+  }
+
+  // Citta' nascosta: il calcolo (src/calcola_nascosta.js, npm run nascosta) ha scritto, per ogni cella dove si puo' stare a piedi, i pezzi che si
+  // vedono da li' e dalle celle attorno. Serve solo con i riquadri della stessa misura (livello telefono)
+  async caricaNascosta() {
+    try { const d = await leggiJSON(this.base + 'nascosta.json'); if (d.riquadro === this.riquadro) this.nascosta = d; } catch (e) { console.warn('citta\' nascosta spenta:', e.message); }
+  }
+  preparaNascosta() {
+    const d = this.nascosta; this.insieme = null; if (!d) return;
+    const indice = new Map(d.pezzi.map((n, i) => [n, i])); this.celle = new Map();
+    d.insiemi = d.insiemi.map((b) => Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+    for (const [l, ix, iz, lo, hi, k] of d.celle) { const c = l + ',' + ix + ',' + iz; (this.celle.get(c) || this.celle.set(c, []).get(c)).push([lo, hi, d.insiemi[k]]); }
+    for (const r of this.riquadri) r.bit = indice.get(r.m.name);   // pezzo sconosciuto: si disegna sempre
+    const ignoti = this.riquadri.filter((r) => r.bit === undefined).map((r) => r.m.name); if (ignoti.length) console.warn('citta\' nascosta: pezzi non calcolati', ignoti);
+  }
+  // l'insieme dei pezzi visibili dal punto (occhi); null = posto non calcolato (in volo, sui tetti, lontano): si disegna tutto
+  insiemeDa(pos) {
+    const d = this.nascosta; if (!d) return null; const piedi = pos.y - d.occhi;
+    for (let l = 0; l < d.lati.length; l++) for (const [lo, hi, u] of this.celle.get(l + ',' + Math.floor(pos.x / d.lati[l]) + ',' + Math.floor(pos.z / d.lati[l])) || []) if (piedi >= lo && piedi <= hi) return u;
+    return null;
   }
 
   // nasconde i riquadri la cui scatola sta tutta oltre 'distanza' m dal punto di vista (distanza vera, in 3D): con
@@ -866,7 +889,11 @@ export class Citta {
   limitaVista(pos, distanza) {
     let visibili = 0;
     if (this.merce) this.merce.mesh.visible = Math.hypot(pos.x, pos.z) <= distanza + MERCE_PIAZZA;
-    for (const { m, box } of this.riquadri) { m.visible = box.distanceToPoint(pos) <= distanza; visibili += m.visible; }
+    const u = this.insieme = this.nascostaFerma ? null : this.insiemeDa(pos);
+    for (const { m, box, bit } of this.riquadri) { const lontano = box.distanceToPoint(pos);
+      // un pezzo nascosto puo' fare un'ombra che si vede: i solidi la fanno con le tessere (citta.ombre, sempre complete), le
+      // tele al vento con se stesse e percio' restano finche' le ombre arrivano
+      m.visible = lontano <= distanza && (!u || bit === undefined || (m.castShadow && lontano < OMBRA_NASCOSTI) || (u[bit >> 3] & (1 << (bit & 7))) !== 0); visibili += m.visible; }
     return visibili;
   }
 

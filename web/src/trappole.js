@@ -22,7 +22,7 @@ const CADUTA = 3;             // colonne oltre uno spigolo dove si puo' atterrar
 const AREA ={ x0: -106, x1: 140, y0: -101, y1: 104 };   // Blender: mura, fossato e ponti con margine
 const R = FISICA.RAGGIO;
 
-export async function cercaTrappole(collisori, partenza, suAvanzamento = () => {}) {
+export async function cercaTrappole(collisori, partenza, suAvanzamento = () => {}, soloElenco = false) {
   const t0 = performance.now();
   const nx = Math.floor((AREA.x1 - AREA.x0) / PASSO) + 1, ny = Math.floor((AREA.y1 - AREA.y0) / PASSO) + 1;
   const pavimenti = new Map();            // colonna -> Float32Array delle quote (dall'alto in basso)
@@ -116,6 +116,8 @@ export async function cercaTrappole(collisori, partenza, suAvanzamento = () => {
     }
     if ((q & 4095) === 4095) { suAvanzamento(`grafo: ${q} pavimenti`); await new Promise((r) => setTimeout(r, 0)); }
   }
+  if (soloElenco) {   // strumenti/calcola_nascosta.mjs: solo i punti raggiungibili (x, y dei piedi, z in three)
+    const e = new Float32Array(coda.length * 3); coda.forEach((n, i) => { const c = Math.floor(n / MAX_PIANI); e.set([colX(c % nx), piani(c)[n % MAX_PIANI], -colY(Math.floor(c / nx))], 3 * i); }); return { elenco: e }; }
   // B: visita all'indietro dalla partenza
   const entranti = new Map();
   for (let e = 0; e < da.length; e++) { const l = entranti.get(a[e]); if (l) l.push(da[e]); else entranti.set(a[e], [da[e]]); }

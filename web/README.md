@@ -25,6 +25,12 @@ La scena Blender non viene mai modificata: tutto cio' che serve al web sta in qu
 Disegnati tutti da `strumenti/crea_alberi.py`; dentro le mura modelli propri, a misura vera e con foglie piu' fini, e siepi a moduli; i posti dentro le mura li sceglie
 `piante_borgo()` nel generatore. Entro `alberi` metri dal giocatore (preset: telefono e basso 15, medio 30, alto 45) il
 modello vero, oltre un cartello (`src/campagna.js`). Controllo: `node strumenti/prova_campagna.mjs`.
+
+Citta' nascosta (solo preset telefono): non si disegna cio' che sta dietro le case. `npm run campagna` alla fine lancia
+`npm run nascosta` (`strumenti/calcola_nascosta.mjs`, `src/calcola_nascosta.js`): apre il sito in un Edge o Chrome invisibile e,
+da ogni posto raggiungibile a piedi, segna i pezzi visibili in `public/citta/nascosta.json`. Se la citta' non e' cambiata non
+rifa' niente; senza il file, o in un posto non calcolato, si disegna tutto. Le ombre delle case restano sempre complete.
+`?nascosta=0` la spegne. Prova: `strumenti/prova_nascosta.js` (stesso istante con e senza, i pixel devono coincidere).
 I vecchi `esporta_alberi.py`, `prepara_alberi.mjs` e `npm run alberi` (modelli Poly Haven) non si usano piu'.
 
 ## Provare e pubblicare
