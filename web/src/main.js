@@ -28,7 +28,7 @@ const LUCE = { sole: 5.3, cielo: 0.65, rimbalzo: 0.85, esposizione: 1.15,
 // l'HDRI si satura appena caricato: sfondo, luce ambiente, riflessi e nebbia del telefono restano cosi' d'accordo
 const SATURAZIONE_CIELO = 1.25;
 const PRESET = {                                      // ?q=telefono | basso | medio | alto
-  // alberi = distanza (m) entro cui gli alberi sono modelli veri (oltre: impostori); ?alberi=0 solo impostori
+  // alberi = distanza (m) entro cui gli alberi sono modelli veri (oltre: cartelli, campagna.js); ?alberi=0 solo cartelli
   // ombra = lato in pixel di OGNUNA delle due cascate del sole (vedi OMBRE)
   // telefono (scelto da solo sugli schermi touch), obiettivo 30 fps su un telefono Android di fascia media:
   //   cascate 1 + vicinoOmbre = ombre del sole solo entro 30 m (una mappa sola, 2048 px), oltre luce piena;
@@ -309,8 +309,7 @@ async function avvia() {
   // resto del borgo in background, una zona alla volta
   zoneTesto.style.display = 'block';
   zoneTesto.textContent = 'Il resto del borgo: alberi';
-  await citta.impostori();
-  await citta.alberiVeri(parametri.has('alberi') ? Number(parametri.get('alberi')) : qualita.alberi);
+  citta.distanzaAlberi = parametri.has('alberi') ? Number(parametri.get('alberi')) : qualita.alberi;
   for (const [i, z] of altre.entries()) {
     zoneTesto.textContent = `Il resto del borgo: ${i}/${altre.length}`;
     await citta.caricaZona(z);
@@ -326,7 +325,7 @@ async function avvia() {
 async function borgoIntero(oggetti) {
   window.__tutto = { zone: citta.zoneCaricate, oggetti };
   segnaBorgoIntero();   // i suoni si scaricano solo da qui: non rallentano il caricamento della citta'
-  window.__alberi = () => ({ vicini: citta.alberiVicini, distanza: citta.distanzaAlberi });
+  window.__alberi = () => ({ vicini: campagna.vicini, distanza: citta.distanzaAlberi });
   // ?trappole: controllo automatico dei punti da cui il giocatore non esce (src/trappole.js), risultato in __trappole
   if (parametri.has('trappole')) {
     const { cercaTrappole } = await import('./trappole.js');
@@ -354,8 +353,7 @@ async function avviaTutto(info) {
   }
   stato.textContent = 'La campagna e gli alberi...';
   await campagna.carica(dirSole);
-  await citta.impostori();
-  await citta.alberiVeri(parametri.has('alberi') ? Number(parametri.get('alberi')) : qualita.alberi);
+  citta.distanzaAlberi = parametri.has('alberi') ? Number(parametri.get('alberi')) : qualita.alberi;
   barra(0.8);
   stato.textContent = 'Rifinitura...';
   const oggetti = await citta.finalizza();
@@ -377,7 +375,7 @@ async function avviaTutto(info) {
 // un'istanza per il tempo di un fotogramma
 const GPU_VERTICI_PER_FOTOGRAMMA = 250000;
 async function preparaGPU(avanza) {
-  citta.aggiornaAlberi(camera.position, 1); campagna.aggiorna(camera.position, 1);
+  campagna.aggiorna(camera.position, 1);
   camera.updateMatrixWorld();
   renderer.setRenderTarget(composer.readBuffer);
   await renderer.compileAsync(scena, camera);
@@ -422,7 +420,7 @@ function ciclo(t) {
     camera.position.copy(p); camera.lookAt(q.x, p.y, q.z);
     if (u >= 1) finisciBench();
   } else if (attivo || (BENCH && !fermo)) giocatore.aggiorna(dt);
-  citta.aggiornaAlberi(camera.position, dt); campagna.aggiorna(camera.position, dt);
+  campagna.aggiorna(camera.position, dt);
   if (suoni) suoni.aggiorna(dt);
   if (persone) persone.aggiorna(dt);
   if (registra) uniformiVento.uTempo.value += registra.passo;   // test: tempo a passo fisso fra i fotogrammi salvati
@@ -555,12 +553,7 @@ window.__vento = (o = {}) => {
 };
 // test: tempo del vento impostato a mano (con __vento({ fermo: true }) resta fermo li': fotogrammi per le GIF)
 window.__tempoVento = (t) => { uniformiVento.uTempo.value = t; };
-window.__distanzaAlberi = (d) => { citta.distanzaAlberi = d; citta.tAlberi = 1; campagna.tempo = 1; };   // 0.001 = tutti impostori
-window.__chioma = (specie, tinta) => {                  // taratura: tinta lineare della chioma vera di una specie
-  const m = citta.matChioma[specie]; if (!m) return null;
-  if (tinta) m.color.setRGB(...tinta, THREE.LinearSRGBColorSpace);
-  return m.color.toArray();   // lineare
-};
+window.__distanzaAlberi = (d) => { citta.distanzaAlberi = d; campagna.tempo = 1; };   // 0.001 = tutti cartelli
 window.__statistiche = () => ({ drawCall: renderer.info.render.calls, triangoli: renderer.info.render.triangles, triOmbre,
   riquadriVisibili: VISTA ? citta.riquadri.filter((x) => x.m.visible).length : null, vista: VISTA,
   pixel: renderer.getPixelRatio(), bersaglio: [renderer.domElement.width, renderer.domElement.height] });

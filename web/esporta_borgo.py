@@ -8,13 +8,13 @@ Apre il .blend del borgo senza salvarlo e scrive in web/_esportazione/citta e we
 poi "npm run citta" comprime (meshopt, WebP) in web/public/citta.
 
 Passi:
-1. alberi e cespugli (istanze Poly Haven) -> impostori: un'immagine con trasparenza per variante + posizioni;
+1. gli alberi (dentro e fuori le mura) li esporta esporta_campagna.py;
 2. case interne degli isolati semplificate: via vetri, imposte, davanzali e architravi, finestre dipinte
    in una texture "a cella" (2,6 m x 2,8 m = un modulo di facciata per piano);
 3. materiali procedurali -> materiali glTF semplici (texture 1k con tinta gia' applicata, normale);
 4. tutto unito e diviso per zone (centro = piazza + Via Maestra, poi nord, sud, est, ovest);
 5. occlusione ambientale cotta con Cycles nei colori dei vertici (le facce grandi vengono suddivise);
-6. una .gltf per zona (texture esterne condivise) + citta.json con zone, impostori e camere.
+6. una .gltf per zona (texture esterne condivise) + citta.json con zone e camere.
 """
 import bpy, bmesh, os, math, time, json, hashlib, heapq
 import numpy as np
@@ -23,7 +23,6 @@ from mathutils.kdtree import KDTree
 
 # ============================== PARAMETRI ==============================
 LATO_TEX     = 1024         # texture dei materiali
-LATO_IMPOST  = 1024         # immagini degli impostori (da vicino a 512 px le foglie erano sfocate)
 LATO_MAX_AO  = 3.0          # lato massimo (m) dei poligoni prima della cottura dell'AO
 CAMPIONI_AO  = 64
 DISTANZA_AO  = 4.0          # m: raggio dell'occlusione
@@ -72,7 +71,7 @@ CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.08, 'juta': 0.12, 'terracotta': 0.
                    'cuoio': 0.12, 'cavolo': 0.12, 'zucca': 0.06, 'pane': 0.12}
 # tono variabile per pezzo (come 'Random Per Island' di variazione() in Blender): valore 1 +- var e tinta +- var * 0,2
 # di giro, scritti nei canali liberi dell'AO dei vertici (G = tinta + 0,5; A = valore / 2) dove non c'e' una tela (B = 0)
-TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne', 'merci',
+TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne', 'merci', 'vite',
               'legno_travi', 'legno_grezzo', 'pietra_cornici', 'legno_corteccia', 'legno_anelli')
 TONO_SENZA_TINTA = ('cuoio', 'legno_', 'pietra_cornici', 'merci', 'zucca')   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
 # interni delle botteghe (attributo 'penombra' del generatore, 0-1): quanto si toglie dell'occlusione cotta e quanto si
@@ -110,7 +109,7 @@ QUI = os.path.dirname(os.path.abspath(__file__))
 ESPORT = os.path.join(QUI, "_esportazione", "citta")
 TEX_TMP = os.path.join(QUI, "_tex_esportazione")
 PUBBLICO = os.path.join(QUI, "public", "citta")
-for d in (ESPORT, TEX_TMP, PUBBLICO, os.path.join(PUBBLICO, "impostori")):
+for d in (ESPORT, TEX_TMP, PUBBLICO):
     os.makedirs(d, exist_ok=True)
 
 ZONE = ['centro', 'nord', 'sud', 'est', 'ovest']
@@ -562,122 +561,6 @@ def materiale_finestre(nome_mat, d):
     _immagine_su(nt, b, img, (1.0, 1.0))
     _FINESTRE[nome_mat] = w_
     return w_
-
-# ----------------------------------------------------------------------
-#  ALBERI -> IMPOSTORI
-# ----------------------------------------------------------------------
-def _max_filtro(a, r):
-    """Massimo su un quadrato di lato 2r+1 (due passate separabili)."""
-    o = a.copy()
-    for d in range(1, r + 1):
-        o[:, d:] = np.maximum(o[:, d:], a[:, :-d]); o[:, :-d] = np.maximum(o[:, :-d], a[:, d:])
-    b = o.copy()
-    for d in range(1, r + 1):
-        o[d:, :] = np.maximum(o[d:, :], b[:-d, :]); o[:-d, :] = np.maximum(o[:-d, :], b[d:, :])
-    return o
-
-def _sfoca(a, r):
-    """Media su un quadrato di lato 2r+1 (somme cumulative, bordi ripetuti)."""
-    for ax in (0, 1):
-        pad = [(r + 1, r) if i == ax else (0, 0) for i in range(a.ndim)]
-        c = np.cumsum(np.pad(a, pad, mode='edge'), axis=ax)
-        n = c.shape[ax]
-        a = (np.take(c, range(2 * r + 1, n), axis=ax) - np.take(c, range(0, n - 2 * r - 1), axis=ax)) / (2 * r + 1)
-    return a
-
-def infittisci_chioma(path):
-    """Impostore di una pianta: le foglie (pixel verdi) senza buchi - chiusura morfologica; i pixel aggiunti
-    prendono il colore delle foglie vicine, piu' scuro come l'interno della chioma - e di un verde piu' vivo.
-    Tronco e rami (grigi) restano com'erano. Restituisce quanti pixel sono stati riempiti."""
-    im = bpy.data.images.load(path); w, h = im.size
-    px = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(px); px = px.reshape(h, w, 4)
-    rgb, a = px[..., :3], px[..., 3]
-    verde = (a > 0.3) & (rgb[..., 1] > rgb[..., 0] * 1.02) & (rgb[..., 1] > rgb[..., 2] * 1.05)
-    r = max(4, w // 40)
-    # un pixel vuoto si riempie dove le foglie attorno sono fitte (densita' locale) e dentro la chioma (densita'
-    # su un raggio grande): niente direzioni privilegiate, la sagoma esterna resta frastagliata
-    vf = verde.astype(np.float32)
-    nuovi = (_sfoca(vf, r) > 0.3) & (_sfoca(vf, 3 * r) > 0.3) & (a < 0.5)
-    # i pixel nuovi copiano foglie vere da posizioni vicine (piu' scure, come l'interno della chioma): resta la
-    # grana delle foglie invece di una macchia uniforme
-    rgb2 = rgb.copy(); da_fare = nuovi.copy()
-    rng = np.random.default_rng(1)
-    for _ in range(40):
-        if not da_fare.any():
-            break
-        dy, dx = (rng.integers(-3 * r, 3 * r + 1) for _ in range(2))
-        src_v = np.roll(verde, (dy, dx), axis=(0, 1)); src_c = np.roll(rgb, (dy, dx), axis=(0, 1))
-        ok = da_fare & src_v
-        rgb2[ok] = src_c[ok] * 0.7; da_fare &= ~ok
-    nuovi &= ~da_fare
-    a2 = a.copy(); a2[nuovi] = 1.0
-    foglie = verde | nuovi
-    lum = (rgb2 @ np.array([0.2126, 0.7152, 0.0722], np.float32))[..., None]
-    vivo = (lum + (rgb2 - lum) * 1.5) * np.array([0.92, 1.06, 0.82], np.float32)
-    rgb2[foglie] = np.clip(vivo[foglie], 0.0, 1.0)
-    im.pixels.foreach_set(np.concatenate([rgb2, a2[..., None]], axis=2).astype(np.float32).ravel())
-    im.save(); bpy.data.images.remove(im)
-    return int(nuovi.sum())
-
-def togli_metadati_png(path):
-    """Toglie da un PNG i blocchi di testo e la data (tEXt, zTXt, iTXt, tIME): Blender ci scrive il percorso del .blend,
-    la data e la durata del render. Le immagini pubblicate non devono contenere percorsi della macchina."""
-    import struct
-    b = open(path, 'rb').read(); i = 8; out = [b[:8]]
-    while i < len(b):
-        n, tp = struct.unpack('>I4s', b[i:i + 8])
-        if tp not in (b'tEXt', b'zTXt', b'iTXt', b'tIME'):
-            out.append(b[i:i + 12 + n])
-        i += 12 + n
-    open(path, 'wb').write(b''.join(out))
-
-def impostori():
-    """Un'immagine per variante (vista di lato, sfondo trasparente, chioma infittita) e la lista delle istanze."""
-    istanze = [o for o in bpy.context.scene.objects if o.instance_type == 'COLLECTION' and o.instance_collection and not o.name.startswith('camp_')]
-    varianti = sorted({o.instance_collection.name for o in istanze})
-    info = {}
-    sc = bpy.data.scenes.new("_impostori")
-    sc.render.engine = 'BLENDER_EEVEE' if 'BLENDER_EEVEE' in [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties['engine'].enum_items] else 'CYCLES'
-    sc.render.film_transparent = True
-    sc.render.resolution_x = sc.render.resolution_y = LATO_IMPOST
-    sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGBA'
-    for p in sc.render.bl_rna.properties:      # niente metadati del render (percorso del .blend, data, ...)
-        if p.identifier.startswith('use_stamp') and not p.is_readonly:
-            setattr(sc.render, p.identifier, False)
-    sc.view_settings.view_transform = 'Standard'
-    w = bpy.data.worlds.new("_impostori"); w.use_nodes = True
-    w.node_tree.nodes['Background'].inputs['Color'].default_value = (0.75, 0.82, 0.95, 1)
-    w.node_tree.nodes['Background'].inputs['Strength'].default_value = 0.9
-    sc.world = w
-    sol = bpy.data.objects.new("sole", bpy.data.lights.new("sole", 'SUN')); sol.data.energy = 3.5
-    sol.rotation_euler = (math.radians(50), 0, math.radians(30)); sc.collection.objects.link(sol)
-    cd = bpy.data.cameras.new("cam"); cd.type = 'ORTHO'
-    cam = bpy.data.objects.new("cam", cd); sc.collection.objects.link(cam); sc.camera = cam
-    for v in varianti:
-        col = bpy.data.collections[v]
-        e = bpy.data.objects.new("ist", None); e.instance_type = 'COLLECTION'; e.instance_collection = col
-        sc.collection.objects.link(e)
-        pts = [o.matrix_world @ Vector(c) for o in col.all_objects if o.type == 'MESH' for c in o.bound_box]
-        off = Vector(col.instance_offset)
-        x0, x1 = min(p.x for p in pts) - off.x, max(p.x for p in pts) - off.x
-        z0, z1 = max(0.0, min(p.z for p in pts)), max(p.z for p in pts)
-        lato = max(x1 - x0, z1 - z0) * 1.04
-        cd.ortho_scale = lato
-        cam.location = ((x0 + x1) / 2, -50.0, z0 + lato / 2); cam.rotation_euler = (math.radians(90), 0, 0)
-        sc.render.filepath = os.path.join(PUBBLICO, "impostori", v + ".png")
-        bpy.ops.render.render(write_still=True, scene=sc.name)
-        print("  impostore", v, "pixel di chioma riempiti:", infittisci_chioma(sc.render.filepath))
-        togli_metadati_png(sc.render.filepath)
-        info[v] = dict(file="impostori/" + v + ".png", lato=round(lato, 3), base=round(z0, 3),
-                       cx=round((x0 + x1) / 2, 3))
-        bpy.data.objects.remove(e)
-    lista = []
-    for o in istanze:
-        loc, rot, sca = o.matrix_world.decompose()
-        lista.append(dict(v=o.instance_collection.name, p=b2t(loc), r=round(rot.to_euler().z, 3),
-                          s=[round(sca.x, 3), round(sca.z, 3)]))
-    bpy.data.scenes.remove(sc)
-    return info, lista
 
 # ----------------------------------------------------------------------
 #  CASE INTERNE SEMPLIFICATE
@@ -1438,8 +1321,6 @@ def tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi):
 def main():
     t0 = time.time(); sc = bpy.context.scene
     dg = bpy.context.evaluated_depsgraph_get()
-    info_imp, alberi = impostori()
-    print("Impostori:", len(info_imp), "varianti,", len(alberi), "alberi", round(time.time() - t0, 1), "s")
     camere = {}
     for o in sc.objects:
         if o.type == 'CAMERA':
@@ -1658,8 +1539,8 @@ def main():
         a = me.attributes.get('penombra')
         if a is not None:
             val = np.empty(len(me.vertices), np.float32); a.data.foreach_get('value', val); k = val[vi]
-            k = k * np.repeat(np.array([nm.startswith('merci_botteghe') for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
-            fondo = np.repeat(np.array([nm.startswith('merci_botteghe') and 'vicino' not in nm for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
+            k = k * np.repeat(np.array([nm.startswith(('merci_botteghe', 'assi')) for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
+            fondo = np.repeat(np.array([nm.startswith(('merci_botteghe', 'assi')) and 'vicino' not in nm for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
             dati[0::4] += (1 - np.minimum(dati[0::4], 1)) * np.where(fondo, INTERNI_BOTTEGHE['ao_fondo'], INTERNI_BOTTEGHE['ao']) * k
             s = k > 0; dati[3::4][s] = np.minimum(1.0, dati[3::4][s] * (1 + (np.where(fondo, INTERNI_BOTTEGHE['tono_fondo'], INTERNI_BOTTEGHE['tono']) * k)[s]))
         a = me.attributes.get('gronda')   # distanza dalla gronda: canale A dei muri (citta.js non ci legge il tono)
@@ -1692,7 +1573,7 @@ def main():
         voci.append(dict(nome=z, file=z + ".gltf", triangoli=tri,
                          min=b2t((min(p.x for p in pts), max(p.y for p in pts), min(p.z for p in pts))),
                          max=b2t((max(p.x for p in pts), min(p.y for p in pts), max(p.z for p in pts)))))
-    dati = dict(zone=voci, impostori=info_imp, alberi=alberi, camere=camere, insegne=insegne, banchi=banchi, orti=orti, botteghe=botteghe)
+    dati = dict(zone=voci, camere=camere, insegne=insegne, banchi=banchi, orti=orti, botteghe=botteghe)
     with open(os.path.join(PUBBLICO, "citta.json"), "w", encoding="utf-8") as f:
         json.dump(dati, f, separators=(',', ':'))
     print("Triangoli per zona:", {v['nome']: v['triangoli'] for v in voci})

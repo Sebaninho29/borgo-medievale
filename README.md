@@ -10,7 +10,7 @@ Un borgo murato generato proceduralmente in Blender (Python, `bmesh`) ed esplora
   ruolo, camere). Parametri in cima al file; seme `SEED` = stesso borgo.
 - `pianta_quartiere.png` - pianta approvata (1 m = 1 unita' Blender, origine al centro della fontana, nord = +Y).
 - `CLAUDE.md` - obiettivo, architettura dello script e regole del progetto.
-- `web/` - il borgo nel browser: esportatori Blender -> glTF (`esporta_borgo.py`, `esporta_alberi.py`), strumenti di
+- `web/` - il borgo nel browser: esportatori Blender -> glTF (`esporta_borgo.py`, `esporta_campagna.py`), strumenti di
   compressione (`web/strumenti`), sorgenti three.js (`web/src`). Dettagli e comandi in [`web/README.md`](web/README.md).
 
 ## Cosa non c'e' (pesante o rigenerabile)

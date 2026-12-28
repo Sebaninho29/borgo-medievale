@@ -220,6 +220,21 @@ export class Campagna {
       fogliaPiatta(sh); foschia(sh, this.vista, this.uniformi);
     };
     im.computeBoundingSphere(); im.boundingSphere.radius += 12; im.raycast = () => {}; this.imp = im; this.vicino = new Uint8Array(N); this.citta.scena.add(im);
+    this.ombreBorgo(sagome, lista, cella, forma);
+  }
+
+  // alberi dentro le mura visti come cartelli: l'ombra la fanno due piani incrociati, disegnati solo nelle mappe delle
+  // ombre (gruppo citta.ombre). Da vicino la fa il modello vero
+  ombreBorgo(sagome, lista, cella, forma) {
+    this.borgo = lista.flatMap(({ p }, i) => p[6] ? [i] : []); const N = this.borgo.length; if (!N) return;
+    const piano = new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0), geo = new THREE.BufferGeometry(), a = piano, b = piano.clone().rotateY(Math.PI / 2), u = (k) => new THREE.Float32BufferAttribute([...a.attributes[k].array, ...b.attributes[k].array], a.attributes[k].itemSize);
+    geo.setAttribute('position', u('position')); geo.setAttribute('uv', u('uv')); geo.setIndex([...a.index.array, ...[...b.index.array].map((q) => q + 4)]);
+    const c = new Float32Array(N * 4), im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: sagome, alphaTest: 0.4, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide }), N);
+    this.borgo.forEach((i, k) => { const l = forma[i * 2], m = this.matrici[i].clone().multiply(new THREE.Matrix4().makeRotationY(lista[i].p[3])).scale(new THREE.Vector3(l, l, l)); c.set(cella.slice(i * 4, i * 4 + 4), k * 4); im.setMatrixAt(k, m); });
+    geo.setAttribute('aCella', new THREE.InstancedBufferAttribute(c, 4)); this.matriciOmbra = this.borgo.map((_, k) => { const m = new THREE.Matrix4(); im.getMatrixAt(k, m); return m; });
+    im.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: sagome, alphaTest: 0.4 });
+    im.customDepthMaterial.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCella;').replace('#include <uv_vertex>', 'vMapUv = aCella.xy + uv * aCella.zw;'); };
+    im.name = 'ombra:alberi'; im.castShadow = true; im.raycast = () => {}; im.computeBoundingSphere(); this.ombraAlberi = im; this.citta.ombre.add(im);
   }
 
   ciuffi(sagome) {
@@ -289,6 +304,7 @@ export class Campagna {
       else this.imp.setMatrixAt(i, this.matrici[i]);
     });
     this.imp.instanceMatrix.needsUpdate = true;
+    if (this.ombraAlberi) { this.borgo.forEach((i, k) => this.ombraAlberi.setMatrixAt(k, this.vicino[i] ? nullo : this.matriciOmbra[k])); this.ombraAlberi.instanceMatrix.needsUpdate = true; }
     for (const [v, L] of Object.entries(this.veri)) for (const im of L) { im.count = conta[v] || 0; im.visible = im.count > 0;   // a zero istanze three preparerebbe comunque lo shader
       im.instanceMatrix.needsUpdate = true; if (im.count) im.computeBoundingSphere(); }
   }

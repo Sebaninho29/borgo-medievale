@@ -84,6 +84,7 @@ f_.close(); piante = {}
 for o in bpy.context.scene.objects:
     if o.name.startswith('camp_') and o.instance_collection:
         p, r, s = o.matrix_world.decompose(); v = o.instance_collection.name; riga = [round(p.x, 2), round(p.z, 3), round(-p.y, 2), round(r.to_euler().z, 2), round(s.x, 2), round(s.z, 2)]
+        if o.get('borgo'): riga.append(1)   # dentro le mura (piante_borgo): fa ombra anche da lontano
         if v.startswith('ciuffo'): riga += [round(c, 2) for c in o.color[:3]]
         piante.setdefault(v, []).append(riga)
 # ---- base dei muri (punto 8): mappa a due canali (vicinanza al muro, forza) e posti di ciuffi, foglie e sassolini

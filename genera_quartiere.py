@@ -9,7 +9,7 @@ USO DAL PROMPT DEI COMANDI:
 Oppure in Blender: Scripting > Apri > genera_quartiere.py > Esegui (Alt+P).
 Modifica i PARAMETRI qui sotto e rilancia: la scena viene ricostruita da zero.
 """
-import bpy, bmesh, math, random, os, time, heapq
+import bpy, bmesh, math, random, os, time, heapq, contextlib
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
@@ -827,6 +827,7 @@ def crea_materiali():
     # merci dei banchi, sacchi aperti e interno del forno: un'immagine sola a caselle (CELLE_MERCI), creata da
     # strumenti/crea_texture_merci.py; il tono cambia da pezzo a pezzo
     pbr('merci', 'merci_banchi', tile=1.0, var=0.07, sporco=0.0, isola=True)
+    pbr('vite', 'vite', tile=1.0, var=0.12, sporco=0.0, isola=True)   # foglie e grappoli della pergola (vite_pergola)
     for n in ('merci_botteghe', 'merci_botteghe_vicino'):   # botteghe di Via Maestra: fondi e insegne / merce (sul sito solo da vicino)
         pbr(n, 'merci_botteghe', tile=1.0, var=0.1, sporco=0.0, isola=True)
     for n in ('merci_pezzi', 'merci_vicino', 'merci_lontano', 'merci_orto', 'merci_orto_lontano'):   # pezzi interi: sempre / solo da vicino / solo da lontano (sito) / piante degli orti (foglie a due facce)
@@ -1104,6 +1105,8 @@ def _uv_cupola(ob, M, raggio, alto):
             l[uv].uv = (0.5 + a / (2 * math.pi), math.atan2(max(0.0, p.z) / alto, giro / raggio) / (math.pi / 2))
     bm.to_mesh(me); bm.free()
 
+LEGNI_VERI = ('assi', 'tavole', 'imposte_', 'legno_travi', 'legno_grezzo', 'interno_buio')   # facce piane di legno: UV in misura vera anche di sbieco
+
 def uv_finale(ob):
     """UV in metri: proiezione a scatola, e lungo la falda per i tetti."""
     me = ob.data
@@ -1125,8 +1128,13 @@ def uv_finale(ob):
                 co = l.vert.co; l[uv].uv = (co.dot(ridge), co.dot(t))
         else:
             ax = max(range(3), key=lambda i: abs(n[i]))
+            # legni delle case oblique: la proiezione sugli assi li stirava fino al 41%. La faccia si gira sul suo asse
+            # piu' vicino (rotazione minima) e poi si proietta: misure vere, venatura sempre dritta
+            gira = None
+            if abs(n[ax]) < 0.9995 and nm.startswith(LEGNI_VERI):
+                e = Vector((0, 0, 0)); e[ax] = 1.0 if n[ax] > 0 else -1.0; gira = n.rotation_difference(e).to_matrix()
             for l in f.loops:
-                co = l.vert.co
+                co = l.vert.co if gira is None else gira @ l.vert.co
                 if ax == 0: l[uv].uv = (co.y, co.z)
                 elif ax == 1: l[uv].uv = (co.x, co.z)
                 else: l[uv].uv = (co.x, co.y)
@@ -2246,92 +2254,19 @@ def rimessa(det, W, D, M):
     finally:
         CM[0] = None
 
-PIANTE = {}          # modello -> collezioni-variante da istanziare
-COLL_PIANTE = [None]  # collezione delle istanze
-# modello Poly Haven: scala (il glTF e' in metri) per avere alberi e cespugli di taglia plausibile
-SCALA_PIANTE = {'island_tree_02': 1.25, 'jacaranda_tree': 0.42, 'shrub_02': 0.7}
-# tinta (lineare) della corteccia: l'olivo di Poly Haven e' grigio chiaro, qui grigio-bruno
-TINTA_CORTECCIA = {'island_tree_02': (0.55, 0.45, 0.38)}
+# piante dentro le mura: qui si segna solo il posto; specie, misura e verso li decide piante_borgo() alla fine, quando le
+# case ci sono tutte. Il secondo valore = quante varianti aveva il vecchio modello (serve a estrarre gli stessi numeri)
+PIANTE_BORGO = []    # (tipo, posizione, giro)
+TIPI_PIANTE = {'island_tree_02': 1, 'jacaranda_tree': 1, 'shrub_02': 4}   # albero da cortile, da giardino o sagrato, rampicante
 
-def carica_piante():
-    """Importa i modelli di PIANTE (la prima volta dal glTF, poi da una cache .blend accanto, molto piu'
-    veloce) e mette ogni variante in una collezione da istanziare, esclusa dalla scena."""
-    PIANTE.clear()
-    base = collezione("_Modelli_piante")
-    for mid in SCALA_PIANTE:
-        cartella = os.path.join(MODELLI, mid)
-        cache = os.path.join(cartella, mid + "_cache.blend"); gltf = os.path.join(cartella, mid + ".gltf")
-        prima = set(bpy.data.objects)
-        try:
-            if os.path.isfile(cache):
-                with bpy.data.libraries.load(cache) as (src, dst):
-                    dst.objects = list(src.objects)
-                nuovi = [o for o in dst.objects if o is not None]
-            elif os.path.isfile(gltf):
-                bpy.ops.import_scene.gltf(filepath=gltf)
-                nuovi = [o for o in bpy.data.objects if o not in prima]
-                # percorsi relativi alla cache (//textures/...): niente percorsi assoluti della macchina nel file
-                bpy.data.libraries.write(cache, set(nuovi), path_remap='RELATIVE')
-            else:
-                print("Modello mancante:", mid); continue
-        except Exception as ex:
-            print("Modello non caricato:", mid, ex); continue
-        varianti = []
-        for o in nuovi:
-            for c in list(o.users_collection):
-                c.objects.unlink(o)
-            for sl in (o.material_slots if mid in TINTA_CORTECCIA else []):
-                m = sl.material
-                if not m or 'leaves' in m.name or not m.use_nodes or m.get('_tinta'):
-                    continue
-                b = next((nd for nd in m.node_tree.nodes if nd.type == 'BSDF_PRINCIPLED'), None)
-                if b and b.inputs['Base Color'].links:
-                    mx = _mix(m.node_tree, -200, 400); _in(mx, 'Factor', 'VALUE').default_value = 1.0
-                    m.node_tree.links.new(b.inputs['Base Color'].links[0].from_socket, _in(mx, 'A', 'RGBA'))
-                    _in(mx, 'B', 'RGBA').default_value = (*TINTA_CORTECCIA[mid], 1)
-                    m.node_tree.links.new(_out(mx, 'Result', 'RGBA'), b.inputs['Base Color'])
-                m['_tinta'] = True
-        for k, r in enumerate([o for o in nuovi if o.parent is None]):
-            c = bpy.data.collections.new(f"{mid}_{k}"); base.children.link(c)
-            gruppo = [r] + list(r.children_recursive)
-            for o in gruppo:
-                c.objects.link(o)
-            pts = [o.matrix_world @ Vector(v) for o in gruppo if o.type == 'MESH' for v in o.bound_box]
-            c.instance_offset = (sum(p.x for p in pts) / len(pts), sum(p.y for p in pts) / len(pts), 0.0)
-            varianti.append(c)
-        PIANTE[mid] = varianti
-    lc = bpy.context.view_layer.layer_collection.children.get(base.name)
-    if lc:
-        lc.exclude = True
-
-def istanza(mid, M, scala):
-    if not PIANTE.get(mid) or COLL_PIANTE[0] is None:
-        return False
-    e = bpy.data.objects.new(mid, None)
-    e.instance_type = 'COLLECTION'; e.instance_collection = rc(PIANTE[mid])
-    s = scala * SCALA_PIANTE[mid]
-    e.matrix_world = M @ RZ(rr(0, 2 * math.pi)) @ Matrix.Diagonal((s, s, s, 1.0))
-    COLL_PIANTE[0].objects.link(e)
-    return True
+def istanza(tipo, M, scala):
+    rc(range(TIPI_PIANTE[tipo]))   # estratto comunque: la sequenza casuale non cambia
+    PIANTE_BORGO.append((tipo, M.translation.copy(), rr(0, 2 * math.pi)))
 
 def albero(det, M, scala=1.0, tipo=None):
-    """Albero Poly Haven (olivo o grande latifoglia), istanziato; senza modelli nessun albero."""
+    """Segna il posto di un albero (vedi piante_borgo)."""
     tipo = tipo or ('island_tree_02' if RNG.random() < 0.7 else 'jacaranda_tree')
     istanza(tipo, M, rr(0.85, 1.15) * scala)
-
-def cespuglio(det, M, scala=1.0):
-    if istanza('shrub_02', M, rr(0.6, 1.2) * scala):
-        return
-    s = rr(0.5, 0.8) * scala   # senza modelli: cespuglio basso fatto di sfere
-    for _ in range(RNG.randint(7, 12)):
-        a = rr(0, 2 * math.pi); d = rr(0, 0.6) * s
-        sfera(det, (d * math.cos(a), d * math.sin(a), rr(0.2, 0.6) * s), rr(0.25, 0.48) * s, I['foglie'], M,
-              sc=(1, 1, 0.85), sub=2)
-    if RNG.random() < 0.25:   # qualche fiore
-        f = I[rc(['fiori_gialli', 'fiori_rossi', 'fiori_viola'])]
-        for _ in range(6):
-            a = rr(0, 2 * math.pi)
-            sfera(det, (0.55 * s * math.cos(a), 0.55 * s * math.sin(a), rr(0.4, 0.8) * s), 0.09, f, M, sub=1)
 
 def tettoia(det, W, prof, M):
     """Tettoia di bottega artigiana davanti alla facciata: pali, falda di assi o coppi, catasta e banco."""
@@ -4753,6 +4688,17 @@ def chiesa(M, coll):
     box(det, (-0.03, 0.8, 0.0), (0.03, 0.85, 5.0), I['legno_travi'])
     for i in range(3):
         box(det, (-3.0 + 0.3 * i, -1.8 + 0.4 * i, 0.0), (3.0 - 0.3 * i, -0.5, 0.16 * (i + 1)), pc)
+    # terra portata dalla pioggia sotto lo zoccolo sporgente: senza, le pietre chiare del selciato tagliate dal muro in
+    # ombra facevano una riga bianca lunga tutta la facciata
+    gt = random.Random('terra sotto lo zoccolo'); bt = nuovo_bm()
+    for xa, xb in ((-F - 0.05, -2.9), (2.9, F + 0.05)):
+        n = 40; R3 = []
+        for i in range(n + 1):
+            x = xa + (xb - xa) * i / n; l = 0.12 + 0.035 * math.sin(x * 2.9) + gt.uniform(-.025, .03)
+            R3.append([bt.verts.new(M @ Vector(v)) for v in ((x, -0.5, 0.062 + gt.uniform(-.006, .006)), (x, -0.575 - l * .45, 0.042 + gt.uniform(-.004, .004)), (x, -0.575 - l, 0.012))])
+        for a, b in zip(R3, R3[1:]):
+            for j in range(2): bt.faces.new((a[j], a[j + 1], b[j + 1], b[j])).smooth = True
+    in_su(bt); uv_finale(oggetto("Chiesa_terriccio", bt, ['fango'], coll, ricalcola=False))
     registra_scala("Gradini della chiesa", M, (0.0, -1.8), (0.0, 1.0), 6.0)
     # soglia del portale a filo dello zoccolo (60 cm, uno scalino di 12 cm sopra l'ultimo gradino): senza, il vano
     # strombato restava a terra, 60 cm sotto lo zoccolo, e nel sito il giocatore ci cadeva senza poter risalire
@@ -5383,6 +5329,72 @@ def insegna_cinghiale(det, M, x, y_muro, z, coll):
     ob.matrix_world = Ms
     return ob
 
+VITE = dict(foglia=(0.105, 0.17), tralci=0.27, lungo=(0.7, 1.45), nodo=0.085, grappoli=11)   # lato della foglia (m), passo e lunghezza dei tralci, passo delle foglie
+
+def vite_pergola(M, yb, coll):
+    """Vite sul pergolato della Locanda: due ceppi ai pali d'angolo, cordoni lungo le travi, tralci con foglie a cinque
+    lobi (geometria vera, piegata sulla nervatura) e grappoli ancora verdi. Texture: strumenti\\crea_vite.py. Generatore proprio."""
+    g = random.Random('vite della pergola'); bm = nuovo_bm(); uv = bm.loops.layers.uv.verify(); conta = [0, 0]
+    def faccia(vs, q, mi):
+        f = bm.faces.new(vs); f.material_index = mi; f.smooth = True
+        for l, c in zip(f.loops, q): l[uv].uv = c
+    def ramo(P, r0, r1, lati):
+        u = None; prima = None; v = g.random()
+        for k, p in enumerate(P):
+            a = (P[min(k + 1, len(P) - 1)] - P[max(k - 1, 0)]).normalized(); u = a.orthogonal() if u is None else u - a * u.dot(a); u.normalize(); w = a.cross(u)
+            r_ = (r0 + (r1 - r0) * k / (len(P) - 1)) * (1 + (0.16 * math.sin(k * 2.3 + r0 * 900) if r0 > 0.02 else 0))
+            giro = [bm.verts.new(M @ (p + (u * math.cos(b) + w * math.sin(b)) * r_)) for b in (2 * math.pi * i / lati for i in range(lati))]
+            if k: v += (p - P[k - 1]).length
+            if prima:
+                for i in range(lati):
+                    j = (i + 1) % lati; faccia((prima[0][i], prima[0][j], giro[j], giro[i]), [(i / lati * 0.3, prima[1]), ((i + 1) / lati * 0.3, prima[1]), ((i + 1) / lati * 0.3, v), (i / lati * 0.3, v)], 0)
+            prima = (giro, v)
+    # contorno della foglia: x di traverso, y dal picciolo (0) alla punta (1)
+    D_ = [(.14, -.13), (.31, -.17), (.46, -.02), (.57, .17), (.45, .25), (.36, .35), (.47, .47), (.48, .67), (.3, .7), (.17, .79)]
+    F = [(0, 0)] + D_ + [(0, 1)] + [(-x, y) for x, y in reversed(D_)]
+    def foglia(p, verso, su, lato):
+        n = su.normalized(); t = (verso - n * verso.dot(n)).normalized(); b = t.cross(n); k = g.randrange(3); piega = g.uniform(.12, .5); arco = g.uniform(.05, .35); c = (k % 2 * .5 + .25, .5 - k // 2 * .5 + .2)
+        vs = [bm.verts.new(M @ (p + (b * x + t * y - n * (abs(x) * piega + y * y * arco)) * lato)) for x, y in F]; q = [(c[0] + x * .4, c[1] + y * .27) for x, y in F]
+        for i in range(1, len(F) - 1): faccia((vs[0], vs[i], vs[i + 1]), (q[0], q[i], q[i + 1]), 1)
+        conta[0] += 1
+    def grappolo(p):
+        for i in range(17):
+            z = i / 17; a = i * 2.4; r_ = .034 * (1 - z) ** .7 + .004; c = p + Vector((r_ * math.cos(a), r_ * math.sin(a), -.03 - .13 * z)); h = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=g.uniform(.0105, .0135), matrix=M @ Matrix.Translation(c))
+            for f in {f for v in h['verts'] for f in v.link_faces}:
+                f.material_index = 1; f.smooth = True
+                for l in f.loops: l[uv].uv = (.75 + (l.vert.co.x - (M @ c).x) * 9, .25 + (l.vert.co.z - (M @ c).z) * 9)
+        conta[1] += 1
+    Z = 2.93; cordoni = []
+    for x0, s in ((0.5, 1), (10.4, -1)):   # ceppi: salgono attorno al palo, poi un cordone per fila verso il mezzo
+        T_ = [Vector((x0 + s * (.13 + .05 * math.sin(k * .8 + x0)), .56 + .06 * math.sin(k * .55 + 1), -.05 + k * .19)) for k in range(16)]
+        ramo(T_, .052, .031, 8); ramo([p + Vector((.05 * math.cos(k * .9), .05 * math.sin(k * .9), 0)) for k, p in enumerate(T_)], .021, .014, 5)
+        for y in (0.9, yb - 0.9):
+            P = [T_[-1].copy()]; n = 26; y1 = P[0].y
+            for k in range(1, n):
+                t = min(1, k / (3 if y < 1 else 8)); P.append(Vector((T_[-1].x + s * k * .19, y1 + (y - y1) * t * t * (3 - 2 * t) + .09 * math.sin(k * .7 + y), Z + .02 * math.sin(k * 1.1) + .012)))
+            ramo(P, .027, .009, 6); cordoni.append(P)
+    for P in cordoni:
+        d = 0.0
+        for a, b in zip(P, P[1:]):
+            d += (b - a).length
+            while d > VITE['tralci']:
+                d -= VITE['tralci'] * g.uniform(.75, 1.25); s = 1 if g.random() < .5 else -1; p = b.copy(); an = g.uniform(-.85, .85); v = Vector((math.sin(an), s * math.cos(an), .12)); T_ = [p.copy()]
+                for k in range(int(g.uniform(*VITE['lungo']) / VITE['nodo'])):
+                    v = (v + Vector((g.gauss(0, .13), g.gauss(0, .13), g.gauss(0, .06) - (.0 if p.z < Z + .05 else .05)))).normalized(); q = p + v * VITE['nodo']
+                    if q.y > yb - .2: v.y = -abs(v.y); q = p + v * VITE['nodo']
+                    if q.y < .12 or not .1 < q.x < 10.8: v.z -= .3; v.x *= .8; v.y *= .75   # oltre le travi il tralcio pende
+                    elif q.z < Z - .02: q.z = Z - .02; v.z = abs(v.z)
+                    if q.z > Z + .16: q.z = Z + .16
+                    if q.z < 2.35: break
+                    p = q; T_.append(p.copy()); lato = Vector((-v.y, v.x, 0)) * (1 if k % 2 else -1)
+                    for e in range(2 if g.random() < .72 else 1):
+                        o = lato * (1 if e == 0 else -1) * g.uniform(.03, .085) + Vector((0, 0, g.uniform(-.04, .05))); foglia(p + o, o.normalized() + v * g.uniform(-.2, .7) + Vector((0, 0, g.uniform(-.5, 0))), Vector((g.gauss(0, .38), g.gauss(0, .38) - .12, 1)), g.uniform(*VITE['foglia']) * (1 - .4 * (k / 17) ** 2))
+                if len(T_) > 2: ramo(T_, .007, .003, 3)
+    for i in range(VITE['grappoli']):
+        P = cordoni[i % 4]; p = P[4 + (i * 7) % (len(P) - 6)]; grappolo(Vector((p.x + g.uniform(-.1, .1), p.y + g.uniform(-.12, .12), 2.79)))
+    ob = oggetto("Locanda_vite", bm, ['legno_corteccia', 'vite'], coll, ricalcola=False)   # UV gia' messe
+    print("Vite della pergola:", conta[0], "foglie,", conta[1], "grappoli, triangoli", sum(len(f.vertices) - 2 for f in ob.data.polygons)); return ob
+
 def locanda(coll, pav):
     M, W, D = lotto(LOTTO_LOCANDA, 'S')
     det = nuovo_bm()
@@ -5390,6 +5402,7 @@ def locanda(coll, pav):
     edificio("Locanda_del_Cinghiale", Wb, 9.0, 3, 'graticcio', 'lato', M @ T(0.3, yb, 0), coll,
              bottega=True, lati=(True, True))
     # terrazza con pergolato, tavoli e insegna
+    vite_pergola(M, yb, coll)
     pav.pavimenta(M, 0.0, 0.0, Wb + 0.6, yb, 'ruolo')
     for x in (0.5, 3.8, 7.1, 10.4):
         _bx(det, M, (x - 0.08, 0.3, 0), (x + 0.08, 0.46, 2.7), 'legno_travi')
@@ -5398,12 +5411,12 @@ def locanda(coll, pav):
     while x < 10.6:
         _bx(det, M, (x, 0.2, 2.78), (x + 0.1, yb + 0.1, 2.88), 'legno_travi'); x += 0.75
     x = 0.6
-    while x < 10.4:   # vite sul pergolato: cespugli Poly Haven piccoli e schiacciati sulle travi
+    while x < 10.4:   # vite sul pergolato: la fa vite_pergola(), qui solo le estrazioni di prima
         for y in (0.9, yb - 0.9):
             istanza('shrub_02', M @ T(x + rr(-0.3, 0.3), y + rr(-0.3, 0.3), 2.82) @ Matrix.Diagonal((1, 1, 0.5, 1)),
                     rr(0.8, 1.0))
         x += rr(0.8, 1.1)
-    for x in (0.5, 10.4):   # e rampicanti al piede dei pali d'angolo
+    for x in (0.5, 10.4):
         istanza('shrub_02', M @ T(x, 0.6, 0), rr(0.4, 0.5))
     for (x, y) in ((2.1, 1.5), (5.4, 1.6), (8.7, 1.5)):
         tavolo(det, M @ T(x, y, 0))
@@ -6476,11 +6489,67 @@ def carica_alberi_campagna():
     if lc: lc.exclude = True
     return out
 
+# alberi dentro le mura: specie, scale provate (dalla piu' grande) e distanza minima fra chioma e case (m)
+ALBERI_BORGO = dict(quercia=dict(scale=(0.72, 0.68, 0.64, 0.6, 0.56, 0.52, 0.48, 0.44), aria=0.3), melo=dict(scale=(1.3, 1.22, 1.14, 1.06, 0.98, 0.9, 0.82, 0.74), aria=0.2),
+                    biancospino=dict(scale=(1.2, 1.1, 1.0, 0.9, 0.8), aria=0.1))
+def piante_borgo(coll):
+    """Alberi dentro le mura con le specie della campagna, nei posti segnati da albero(): querce sul sagrato, alberi da
+    frutto in giardini e cortili. Per ognuno la scala piu' grande (e il verso, dal suo in poi) con cui nessuna foglia
+    tocca una casa: raggi dal tronco alle foglie, su tutta la geometria vicina. La stessa prova con la sagoma che il sito
+    disegna da lontano, girata in tutte le direzioni. Nessun numero casuale."""
+    x0, y0, x1, y1 = SAGRATO; posti = [(t, p, a) for t, p, a in PIANTE_BORGO if t != 'shrub_02']; n_q = 0; R_ = 7.5
+    pezzi = []   # triangoli della scena vicini a un albero, senza i suoli
+    for o in bpy.context.scene.objects:
+        if o.type != 'MESH' or not len(o.data.polygons) or o.name.startswith(P_SUOLO): continue
+        n = len(o.data.vertices); V = np.empty(n * 3, np.float32); o.data.vertices.foreach_get('co', V); Mw = np.array(o.matrix_world); V = V.reshape(-1, 3) @ Mw[:3, :3].T + Mw[:3, 3]; a, b = V.min(0), V.max(0); pezzi.append((o, V, a, b))
+    esiti = []
+    for t, p, giro in posti:
+        q = np.array(p); vs = []
+        for o, V, a, b in pezzi:
+            if (q[:2] + R_ < a[:2]).any() or (q[:2] - R_ > b[:2]).any(): continue
+            me = o.data; me.calc_loop_triangles(); T3 = np.empty(len(me.loop_triangles) * 3, np.int32); me.loop_triangles.foreach_get('vertices', T3); T3 = T3.reshape(-1, 3); P3 = V[T3]
+            ok = (P3[:, :, 0].min(1) < q[0] + R_) & (P3[:, :, 0].max(1) > q[0] - R_) & (P3[:, :, 1].min(1) < q[1] + R_) & (P3[:, :, 1].max(1) > q[1] - R_)
+            vs.append(P3[ok].reshape(-1, 3))
+        A = np.concatenate(vs) if vs else np.zeros((0, 3)); alb = BVHTree.FromPolygons([Vector(v) for v in A.tolist()], [(i, i + 1, i + 2) for i in range(0, len(A), 3)])
+        sagrato = x0 - 1 < p.x < x1 + 1 and y0 - 1 < p.y < y1 + 1; caso = _caso_da_posizione(p)
+        cespo = t == 'island_tree_02' and any(a <= p.x <= c and b <= p.y <= d for a, b, c, d in GIARDINI)   # nei giardini stava a 1,7 m da un altro albero: cespuglio
+        sp = 'quercia' if sagrato else 'biancospino' if cespo else 'melo'; nome = sp + '_%d' % (0 if sp == 'melo' else n_q % 2); n_q += sp != 'melo'; E = ALBERI_BORGO[sp]
+        scale = [v for v in E['scale'] if v <= E['scale'][0] * (0.8 + 0.2 * caso) + 1e-6 or sagrato]   # taglie diverse
+        me = next(o for o in _MODELLI_CAMP[nome].objects if 'foglie' in o.name).data; F_ = np.empty(len(me.vertices) * 3, np.float32); me.vertices.foreach_get('co', F_); F_ = F_.reshape(-1, 3); F_ = F_[::max(1, len(F_) // 1400)]
+        # suolo sotto il tronco: il punto piu' basso attorno al piede
+        r_ = 0.75 if sp == 'quercia' else 0.4; suolo = []
+        for k in range(9):
+            o_ = Vector((p.x + (r_ * math.cos(k * .785) if k else 0), p.y + (r_ * math.sin(k * .785) if k else 0), 0.45)); h = bpy.context.scene.ray_cast(_DG_PIANTE[0], o_, Vector((0, 0, -1)), distance=1.0)
+            if h[0]: suolo.append(h[1].z)
+        z = min(suolo) if suolo else 0.0; scelta = None
+        def tocca(Q, aria):
+            c = 0
+            for x, y, h in Q:
+                d = Vector((x, y, 0)); L = d.length
+                if L > .2 and alb.ray_cast(Vector((p.x, p.y, z + h)), d / L, L + aria)[0]: c += 1
+            return c
+        for s in scale:
+            for k in range(12):
+                a = giro + k * math.pi / 6; ca, sa = math.cos(a) * s, math.sin(a) * s
+                if tocca([(x * ca - y * sa, x * sa + y * ca, h * s) for x, y, h in F_.tolist()], E['aria']) == 0: scelta = (s, a); break
+            if scelta:   # anche la sagoma lontana deve restare fuori dalle case
+                S_ = [(x * s, h * s) for x, _, h in F_[::2].tolist()]
+                lontano = max(tocca([(x * math.cos(b), x * math.sin(b), h) for x, h in S_], 0.0) for b in (k * math.pi / 10 for k in range(20))) / len(S_)
+                if lontano <= 0.002 or s == scale[-1]: break
+                scelta = None
+        lontano = lontano if scelta else 0
+        s, a = scelta or (E['scale'][-1], giro)
+        e = bpy.data.objects.new('camp_' + nome, None); e.instance_type = 'COLLECTION'; e.instance_collection = _MODELLI_CAMP[nome]; e['borgo'] = 1
+        e.matrix_world = T(p.x, p.y, z - 0.06) @ RZ(a) @ Matrix.Diagonal((s, s, s, 1.0)); coll.objects.link(e); esiti.append((nome, s))
+        print(f"    albero {nome} ({p.x:.1f}; {p.y:.1f}) scala {s:.2f}, suolo {z:.3f}{'' if scelta else ' - CHIOMA NELLE CASE'}, sagoma lontana nelle case {100 * lontano:.0f}%")
+    print("Alberi dentro le mura:", len(esiti), {k: sum(1 for n, _ in esiti if n == k) for k in sorted({n for n, _ in esiti})}); PIANTE_BORGO.clear()
+
+_MODELLI_CAMP = {}; _DG_PIANTE = [None]
 def alberi_campagna(coll):
     """Alberi a gruppi: boschetti di querce, filari e macchie di pioppi lungo le bassure, frutteti presso i casolari,
     siepi di biancospino fra i campi; ciuffi d'erba e fiori solo lungo le strade e presso i ponti. Davanti a ogni porta
     resta un cono libero, le carreggiate anche."""
-    modelli = carica_alberi_campagna(); rng = random.Random(SEED + 74); messi = []; conta = {}
+    modelli = carica_alberi_campagna(); _MODELLI_CAMP.clear(); _MODELLI_CAMP.update(modelli); rng = random.Random(SEED + 74); messi = []; conta = {}
     griglia = {}; campi = [[tuple(p) for p in f['P']] for f in _CAMP['campi']]
     if not modelli: return
     def libero(p, dist, raggio, nei_campi=False):
@@ -6608,7 +6677,7 @@ def terreno(coll, porte):
     MC = mura_orarie()
     bm = nuovo_bm()
     for (x0, y0, x1, y1) in [(-PIAZZA_X - 0.5, -PIAZZA_Y - 0.5, PIAZZA_X + 0.5, PIAZZA_Y + 0.5),
-                             SAGRATO, PIAZZETTA_POZZO]:
+                             SAGRATO[:3] + (SAGRATO[3] + 0.1,), PIAZZETTA_POZZO]:   # sagrato: fin sotto la facciata, che comincia 2,5 cm dentro il lotto (restava una fessura con un altro lastricato)
         bm.faces.new([bm.verts.new((x, y, 0.02)) for (x, y) in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))])
     for k, (nome, larg, punti, _) in enumerate(STRADE):
         nastro(bm, fino_alle_mura(punti, 3.0), larg / 2, 0.021 + 0.001 * k, rng)
@@ -7762,16 +7831,24 @@ def bancarella(nome, M, telo, coll, gradi=0.0):
 # ---------------------------------------------------------------- botteghe di Via Maestra
 # Sistema locale di ogni bottega: x lungo la facciata (0 = mezzo dell'arco), y verso l'interno (0 = filo del muro), z in su.
 # Merce, fondo e insegna stanno tutti in un oggetto solo (Botteghe_merce), con numeri casuali propri (RNG non si tocca).
+LEGNI_BOTTEGHE = ['assi', 'imposte_verdi']   # fondi e ante delle botteghe: materiali delle case
 class Bottega(Merce):
     """Come Merce, con le caselle dell'immagine delle botteghe. h = mezza larghezza utile del banco, zb = cima dell'arco."""
     uv_di = staticmethod(lambda cella, s, t: _uv_in(CELLE_BOTTEGHE[cella], s, t))
     def __init__(self, rng, bm, M, w, zb):
         super().__init__(rng, bm, 1, M); self.w = w;   # 0 = fondo e insegne (sempre), 1 = merce (il sito la disegna solo da vicino)
+        self.legni = None   # secondo oggetto, con i materiali veri delle case (LEGNI_BOTTEGHE)
         self.h = w / 2 - 0.07; self.zb = zb; self.pezzi = Pezzi(self); self.q = self.q0 = 0.8   # q = finezza dei tondi (scaffali: meno lati)
     def tornio(self, prof, cella, c=(0, 0, 0), seg=12, giro=1, *a, **k):
         super().tornio(prof, cella, c, max(6, 2 * round(seg * self.q / 2)), giro, *a, **k)
     def tubo(self, pts, raggi, cella, seg=6, *a, **k):
         super().tubo(pts, raggi, cella, max(3, round(seg * self.q)), *a, **k)
+    @contextlib.contextmanager
+    def legno_vero(self, materiale):
+        """Dentro il blocco la geometria va nell'oggetto dei legni, con le UV in metri di uv_finale."""
+        prima = self.bm, self.uv, self.sua, self.mi; self.bm = self.legni; self.uv = self.bm.loops.layers.uv.verify(); self.sua = None; self.mi = LEGNI_BOTTEGHE.index(materiale)
+        try: yield
+        finally: self.bm, self.uv, self.sua, self.mi = prima
     def mezzo_arco(self, z, bordo=0.0):
         """Mezza larghezza dell'arco alla quota z."""
         r = self.w / 2; zs = self.zb - r; return (r if z <= zs else math.sqrt(max(0, r * r - (z - zs) ** 2))) - bordo
@@ -7949,8 +8026,9 @@ def fondo_bottega(m, scaffale, ripiani=(1.3, 1.74)):
     """Dietro il banco: cornice di legno, fianchi e volta di tavole affumicate che finiscono nel buio, scaffali con la merce."""
     r = m.w / 2 - .012; zs = m.zb - m.w / 2; n = 12
     def giro(q, y): return [(q, y, .0), (q, y, zs)] + [(q * math.cos(math.pi * i / n), y, zs + q * math.sin(math.pi * i / n)) for i in range(1, n)] + [(-q, y, zs), (-q, y, .0)]
-    di_prima, m.mi = m.mi, 0; A, B = giro(r, .66), giro(r, 1.18); k = len(A) - 1; m.griglia([A, B], 'buio', chiusa=False, liscio=False, uvf=lambda j, i: ((i * .5) % 1.0 if i < k else 1.0, float(j)))
-    F = [m.bm.verts.new(m.M @ Vector(p)) for p in B]; m.faccia(F, 'fondo_buio', [((p[0] / r + 1) / 2, p[2] / m.zb) for p in B], False)
+    di_prima, m.mi = m.mi, 0; A, B = giro(r, .66), giro(r, 1.18)
+    with m.legno_vero('assi'):   # tavole vere: la casella dell'immagine, stesa su due metri, era sfocata
+        m.griglia([A, B], 'buio', chiusa=False, liscio=False); m.faccia([m.bm.verts.new(m.M @ Vector(p)) for p in B], 'buio', [(0, 0)] * len(B), False)
     C = [giro(r, .61), giro(r - .055, .61), giro(r - .055, .68), giro(r, .68)]; m.griglia([[c[i] for c in C] for i in range(len(C[0]))], 'legno_scuro', liscio=False)   # cornice
     for z in ripiani: a = m.mezzo_arco(z + .2, .03); m.scatola((-a, .95, z - .028), (a, 1.17, z), 'legno_scuro')
     m.mi = di_prima
@@ -8262,17 +8340,17 @@ def bot_locanda_3(m):   # cesta del pane, scodelle pronte e boccali
     for i, (x, y, z, r) in enumerate(P): _pagnotta(m, c[0] + x, c[1] + y, ZBANCO + z - .02, r, i, 1)
     _vaso(m, (m.h * .2, .42, ZBANCO), 1.2, 'brocca', 'maiolica'); _pila(m, m.h * .12, .16, 4, 'scodella', 1.0, ('terracotta_scura', 'legno_chiaro')); _pila(m, m.h * .74, .42, 6, 'scodella', .95, ('terracotta', 'maiolica'))
     for q, y, c_, r in ((.48, .24, 'doghe', -.7), (.82, .19, 'doghe', -1.4), (.6, .12, 'terracotta', -.9)): _boccale(m, (m.h * q, y, ZBANCO), r, 1.05, c_)
-def bot_chiusa(m, socchiusa=1, tinta='legno_vecchio'):
+def bot_chiusa(m, socchiusa=1, tinta='assi'):
     """Bottega chiusa: due imposte ad arco accostate sopra il banco, una appena socchiusa; dentro e' buio."""
     m.mi = 0; r = m.w / 2 - .012; zs = m.zb - m.w / 2; z0 = ZBANCO + .012; n = 10; g = m.rng
     fondo_bottega(m, lambda *a: None, ())
     for s in (-1, 1):
         q = r - .006; P = [(-.004, z0), (q, z0), (q, zs)] + [(q * math.cos(math.pi / 2 * i / n), zs + q * math.sin(math.pi / 2 * i / n)) for i in range(1, n)] + [(-.004, zs + q)]; P = [(-u, v) for u, v in P][::-1] if s < 0 else P
-        P = [(u + s * .008, v) for u, v in P]; Mv = T(s * q, .16, 0) @ RZ(math.radians(s * (13 if s == socchiusa else 1.2))) @ T(-s * q, 0, 0); m.sagoma(P, tinta, .036, Mv, .004)
+        P = [(u + s * .008, v) for u, v in P]; Mv = T(s * q, .16, 0) @ RZ(math.radians(s * (13 if s == socchiusa else 1.2))) @ T(-s * q, 0, 0)
+        with m.legno_vero(tinta): m.sagoma(P, 'legno', .036, Mv, .004)
         for zz in (z0 + .16, zs - .02):   # bandelle con la punta a ricciolo, chiodi
             m.sagoma([(s * u, v) for u, v in ((q, -.022), (q, .022), (q * .3, .013), (q * .2, .03), (q * .14, 0), (q * .2, -.03), (q * .3, -.013))][::-s], 'ferro', .01, Mv @ T(0, -.022, zz), .002)
             for u in (.9, .65, .42): m.tornio([(0, 0), (.011, 0), (.008, .006), (0, .008)], 'ferro', (s * u * q, -.027, zz), 7, 1, Mv @ T(s * u * q, -.027, zz) @ RX(math.pi / 2) @ T(-s * u * q, .027, -zz))
-        for u in (.36, .7): m.tubo([Mv @ Vector((s * u * q, -.0185, z)) for z in (z0 + .01, zs + math.sqrt(max(0, 1 - u * u)) * q - .02)], .0035, 'cuoio_nero', 3)   # fughe fra le tavole
     m.anello((-socchiusa * .1, .125, z0 + .42), .035, .006, 'ferro', None, 12, 5)
 
 # --- insegne: x verso la strada (0 = muro), z in su (0 = asse del braccio), y lungo la via; la figura sta attorno a x = c ---
@@ -8403,7 +8481,7 @@ MESTIERI = {('Via_Maestra_a_01', 0): 'calzolaio', ('Via_Maestra_a_01', 1): 'sart
             ('Via_Maestra_b_07', 0): 'vinaio', ('Via_Maestra_b_06', 0): 'speziale', ('Via_Maestra_b_05', 1): 'cappellaio', ('Via_Maestra_b_05', 0): 'liutaio', ('Via_Maestra_b_04', 0): 'calderaio',
             ('Via_Maestra_b_02', 0): 'pizzicagnolo', ('Via_Maestra_b_01', 1): 'libraio', ('Via_Maestra_b_01', 0): 'chiavaio', ('Via_Maestra_b_00', 0): 'sellaio',
             ('Locanda_del_Cinghiale', 0): 'locanda_1', ('Locanda_del_Cinghiale', 1): 'locanda_2', ('Locanda_del_Cinghiale', 2): 'locanda_3'}   # locanda: senza insegna di mestiere
-BOTTEGHE_CHIUSE = {'liutaio': 'ins_verde', 'chiavaio': 'legno_vecchio'}   # imposte accostate: mestiere -> casella delle tavole
+BOTTEGHE_CHIUSE = {'liutaio': 'imposte_verdi', 'chiavaio': 'assi'}   # imposte accostate: mestiere -> materiale delle tavole
 PENOMBRA_SOLE = .7             # schiarita degli interni sul lato che guarda a sud (il banco prende gia' un po' di sole)
 # tende: tela di ogni bottega (None = senza tenda); le botteghe non elencate la prendono da tende_vie, diversa dalle vicine
 TENDE = {'calzolaio': 'robbia', 'sarto': 'guado_righe', 'granaglie': 'lino', 'cambiavalute': 'oliva', 'vasaio': None, 'candelaio': 'ocra', 'fornaio': 'robbia_righe', 'coltellinaio': None, 'cestaio': 'oliva_righe',
@@ -8473,12 +8551,12 @@ def tende_vie(coll):
 
 def botteghe_via_maestra(coll):
     """Merce, fondi e insegne delle botteghe di Via Maestra, in un oggetto solo. Da chiamare alla fine: niente si sposta piu'."""
-    bm = nuovo_bm(); viste = {}; conta = {}; INSEGNE_POSTE.clear()
+    bm = nuovo_bm(); legni = nuovo_bm(); viste = {}; conta = {}; INSEGNE_POSTE.clear()
     for nome, M, W, x, w, zb, y1 in BOTTEGHE:
         viste.setdefault(nome, {})[round(x, 3)] = (M, W, x, w, zb, y1)
     lista = [(n, k, *viste[n][x]) for n in sorted(viste) for k, x in enumerate(sorted(viste[n])) if (n, k) in MESTIERI]
     for nome, k, M, W, x, w, zb, y1 in lista:
-        che = MESTIERI[nome, k]; g = random.Random('bottega ' + che); n0 = len(bm.faces); m = Bottega(g, bm, M @ T(x, 0, 0), w, zb)
+        che = MESTIERI[nome, k]; g = random.Random('bottega ' + che); n0 = len(bm.faces); m = Bottega(g, bm, M @ T(x, 0, 0), w, zb); m.legni = legni
         if che in BOTTEGHE_CHIUSE: bot_chiusa(m, 1 if g.random() < .5 else -1, BOTTEGHE_CHIUSE[che])
         else: globals()['bot_' + che](m); _pezzi_nella_bottega(m)
         nb = len(bm.faces)
@@ -8489,14 +8567,16 @@ def botteghe_via_maestra(coll):
         conta[che] = (t_(list(bm.faces)[n0:nb]), t_(ins.faces)); basso = min((Ms @ v.co).z for v in ins.verts)
         me = bpy.data.meshes.new('_insegna'); ins.to_mesh(me); ins.free(); me.transform(Ms); bm.from_mesh(me); bpy.data.meshes.remove(me)
         c = M @ Vector((x, 0, 0)); print(f"    bottega {che:13} {nome} ({c.x:.2f}; {c.y:.2f}) larga {w:.2f} m, triangoli merce {conta[che][0]}, insegna {conta[che][1]}, da terra {basso:.2f} m{'' if libero else ' - INSEGNA SENZA POSTO LIBERO'}")
+    ob_l = oggetto("Botteghe_legni", legni, LEGNI_BOTTEGHE, coll, ricalcola=False); uv_finale(ob_l)
     ob = oggetto("Botteghe_merce", bm, ['merci_botteghe', 'merci_botteghe_vicino'], coll, ricalcola=False)
     # penombra: quanto schiarire ogni punto dentro l'arco (0 = filo del muro, 1 = scaffali e fondo; piu' forte nelle botteghe
     # che guardano a nord, sempre in ombra). Lo legge l'esportatore (INTERNI_BOTTEGHE): solo colori dei vertici, nessuna luce
-    co = np.empty(len(ob.data.vertices) * 3, np.float32); ob.data.vertices.foreach_get('co', co); co = np.c_[co.reshape(-1, 3), np.ones(len(co) // 3)]; pen = np.zeros(len(co), np.float32)
-    for n, k, M, W, x, w, zb, y1 in lista:
-        L = co @ np.array((M @ T(x, 0, 0)).inverted()).T; dentro = (np.abs(L[:, 0]) < w / 2 + .06) & (L[:, 1] > -.12) & (L[:, 1] < 1.3) & (L[:, 2] < zb + .02)
-        t = np.clip((L[:, 1] + .1) / .95, 0, 1); pen[dentro] = ((.3 + .7 * t) * (1.0 if -M[1][1] > 0 else PENOMBRA_SOLE))[dentro]
-    ob.data.attributes.new('penombra', 'FLOAT', 'POINT').data.foreach_set('value', pen)
+    for o_, da, forza in ((ob, -.12, 1.0), (ob_l, .5, .35)):   # dei legni solo il fondo: le ante stanno al sole
+        co = np.empty(len(o_.data.vertices) * 3, np.float32); o_.data.vertices.foreach_get('co', co); co = np.c_[co.reshape(-1, 3), np.ones(len(co) // 3)]; pen = np.zeros(len(co), np.float32)
+        for n, k, M, W, x, w, zb, y1 in lista:
+            L = co @ np.array((M @ T(x, 0, 0)).inverted()).T; dentro = (np.abs(L[:, 0]) < w / 2 + .06) & (L[:, 1] > da) & (L[:, 1] < 1.3) & (L[:, 2] < zb + .02)
+            t = np.clip((L[:, 1] + .1) / .95, 0, 1); pen[dentro] = (forza * (.3 + .7 * t) * (1.0 if -M[1][1] > 0 else PENOMBRA_SOLE))[dentro]
+        o_.data.attributes.new('penombra', 'FLOAT', 'POINT').data.foreach_set('value', pen)
     ob['centri_botteghe'] = [v for n, k, M, W, x, *_ in lista for v in (M @ Vector((x, .3, 0)))[:2]]   # il sito: merce solo vicino a chi guarda
     print("Botteghe di Via Maestra:", len(lista), "- triangoli", sum(a + b for a, b in conta.values()), "- senza mestiere:", [k for k in MESTIERI if k not in {(l[0], l[1]) for l in lista}])
     return ob
@@ -8939,8 +9019,7 @@ def main():
     CANTONALI.clear(); VICINO_CANTONALE.clear(); INGRESSI.clear(); INGRESSI_VICINI.clear(); ZONE_LIBERE.clear(); BOTTEGHE.clear(); _ALBERI.clear()
     svuota_scena()
     crea_materiali()
-    COLL_PIANTE[0] = collezione("Piante"); carica_piante()
-    print("Modelli di piante:", {k: len(v) for k, v in PIANTE.items()}, round(time.time() - t0, 1))
+    PIANTE_BORGO.clear()
     c_piazza = collezione("Piazza"); c_ed = collezione("Edifici"); c_mer = collezione("Mercato")
     c_ogg = collezione("Oggetti"); c_luci = collezione("Luci_Camere")
     PX, PY = PIAZZA_X, PIAZZA_Y
@@ -9048,6 +9127,9 @@ def main():
     print("Botteghe pronte", round(time.time() - t0, 1))
     casali(c_piazza)   # registri e numeri casuali rimessi com'erano: il borgo non cambia
     print("Casali pronti", round(time.time() - t0, 1))
+    bpy.context.view_layer.update(); _DG_PIANTE[0] = bpy.context.evaluated_depsgraph_get()
+    piante_borgo(collezione("Campagna"))   # con le case finite; nessun numero casuale
+    print("Alberi dentro le mura pronti", round(time.time() - t0, 1))
     if SOVRAPPOSIZIONI:
         print("Sovrapposizioni a terra (superfici di terreno con un'altra sopra):")
         prima, nt = sovrapposizioni_terreno(taglia=True)

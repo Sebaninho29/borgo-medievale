@@ -1,6 +1,6 @@
 # Crediti
 
-Texture, cielo e modelli di alberi vengono da [Poly Haven](https://polyhaven.com), licenza CC0 (pubblico dominio: nessun
+Texture e cielo vengono da [Poly Haven](https://polyhaven.com), licenza CC0 (pubblico dominio: nessun
 obbligo di attribuzione, qui per correttezza). Le persone hanno i loro crediti in `persone/CREDITI.md`.
 
 ## Cielo del sito
@@ -21,6 +21,7 @@ obbligo di attribuzione, qui per correttezza). Le persone hanno i loro crediti i
 - Cupola del forno: argilla da `clay_plaster`, con crepe e fuliggine aggiunte da `strumenti/crea_texture_legna_forno.py`.
   Gli anelli sulle teste dei tronchi sono disegnati dallo stesso script, senza immagini di partenza.
 - Base dei muri: foglie secche e sassolini disegnati da `strumenti/crea_base_muri.py`, creati per questo progetto.
+- Alberi dentro le mura (gli stessi della campagna) e vite della pergola della Locanda (`strumenti/crea_vite.py`): creati per questo progetto.
 - Campagna fuori dalle mura: terreno, campi, poderi, pagliai (paglia disegnata da `strumenti/crea_paglia.py`), querce, pioppi, meli, biancospini, erba e fiori creati per questo
   progetto (`strumenti/crea_foglie.py`, `strumenti/crea_alberi.py`, `genera_quartiere.py`), nessuna sorgente esterna; da Poly Haven
   (CC0) solo la corteccia (`bark_willow_02`), il prato (`sparse_grass`) e la terra battuta (`stony_dirt_path`).

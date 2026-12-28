@@ -1,5 +1,5 @@
 // Caricamento della citta' a zone: occlusione ambientale dai colori dei vertici, texture condivise fra le zone,
-// alberi come impostori (piani incrociati instanziati).
+// gli alberi, dentro e fuori le mura, li disegna campagna.js.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -284,7 +284,7 @@ function conAO(mat) {
   const vetro = (mat.name || '').startsWith('vetro');
   // tele sottili: visibili e in ombra da entrambi i lati (a una faccia, nella mappa delle ombre three disegna solo il
   // retro e un telo con il dritto verso il sole non faceva ombra; alcune bancarelle sono specchiate)
-  if (/^(stendardo|tenda|telo_|merci_orto)/.test(mat.name || '')) { mat.side = THREE.DoubleSide; mat.shadowSide = THREE.DoubleSide; }
+  if (/^(stendardo|tenda|telo_|merci_orto|vite)/.test(mat.name || '')) { mat.side = THREE.DoubleSide; mat.shadowSide = THREE.DoubleSide; }
   const comune = !vento && !getto && !fossato && !vasca && !vetro && !intonaco && !pietra;
   mat.vertexColors = false;          // l'AO non deve tingere il colore di base
   mat.onBeforeCompile = (sh) => {
@@ -343,12 +343,13 @@ function conAO(mat) {
         #endif`);
     }
     if (comune) {   // un solo programma per tutti i materiali comuni: con uno per tipo i cambi costavano 2-5 fps sul telefono
-      Object.assign(sh.uniforms, uniformiBase); sh.uniforms.uTipoBase = { value: legno ? 1 : !suolo ? 0 : /^terra/.test(mat.name) ? 3 : 2 };
+      Object.assign(sh.uniforms, uniformiBase); sh.uniforms.uTipoBase = { value: legno ? 1 : /^fango/.test(mat.name) ? 4 : !suolo ? 0 : /^terra/.test(mat.name) ? 3 : 2 };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvNormaleMuro = mat3(modelMatrix) * objectNormal;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTipoBase;\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;\n' + BASE_GLSL)
         .replace('#include <map_fragment>', `#include <map_fragment>
-        if (uTipoBase > 1.5) diffuseColor.rgb = baseStrada(diffuseColor.rgb, diffuseColor.rgb, vPosMondo, uTipoBase > 2.5 ? 0.0 : 1.0);
+        if (uTipoBase > 3.5) { if (vPosMondo.y > 0.0) { float luT = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = vec3(0.165, 0.112, 0.064) * (0.45 + 5.0 * min(luT, 0.2)); } }   // terra sotto lo zoccolo della chiesa: il bruno delle fughe (quella delle sponde resta com'e')
+        else if (uTipoBase > 1.5) diffuseColor.rgb = baseStrada(diffuseColor.rgb, diffuseColor.rgb, vPosMondo, uTipoBase > 2.5 ? 0.0 : 1.0);
         else if (uTipoBase > 0.5 && abs(vNormaleMuro.y) < 0.5) diffuseColor.rgb = baseParete(diffuseColor.rgb, vPosMondo, vNormaleMuro);`);
     }
     if (intonaco || pietra) {
@@ -756,7 +757,7 @@ export class Citta {
     this.riquadro = riquadro; this.riquadri = [];
     this.ombre = new THREE.Group(); this.ombre.name = 'ombre_tessere'; this.ombre.visible = false; scena.add(this.ombre);
     this.scena = scena; this.base = base; this.collisori = []; this.zoneCaricate = 0; this.gruppiZone = [];
-    this.materiali = new Map(); this.alberi = new Map(); this.matChioma = {}; this.distanzaAlberi = 0; this.alberiVicini = 0;
+    this.materiali = new Map(); this.distanzaAlberi = 0;   // alberi: campagna.js
     const gestore = new THREE.LoadingManager();
     if (texRidotte) gestore.setURLModifier((u) => u.replace('/tex/', '/tex512/'));
     this.loader = new GLTFLoader(gestore); this.loader.setMeshoptDecoder(MeshoptDecoder);
@@ -872,158 +873,10 @@ export class Citta {
   aggiungiCollisore(geo, materiale) {
     geo.userData.parti = { inizi: new Uint32Array([0]), materiali: new Uint16Array([idMateriale(materiale)]) }; this.collisori.push(geo);
   }
-
-  async impostori() {
-    const caricatore = new THREE.TextureLoader();
-    const perVariante = new Map();
-    for (const a of this.info.alberi) (perVariante.get(a.v) || perVariante.set(a.v, []).get(a.v)).push(a);
-    const q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    const su = new THREE.Vector3(0, 1, 0);
-    for (const [v, lista] of perVariante) {
-      const imp = this.info.impostori[v];
-      const tex = await caricatore.loadAsync(this.base + imp.file);
-      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-      // quattro piani incrociati (ogni 45 gradi) attorno al tronco, base a terra; normali "a sfera" dal centro
-      // della chioma, piegate verso l'alto: un lato in luce e uno in ombra, la chioma ha volume anche da vicino
-      // (i piani girano attorno alla pianta, che sta a cx dall'origine dell'istanza: alcuni cespugli sono spostati)
-      const piano = new THREE.PlaneGeometry(imp.lato, imp.lato, 4, 4).translate(0, imp.base + imp.lato / 2, 0);
-      const geo = mergeGeometries([0, 1, 2, 3].map((k) => piano.clone().rotateY(k * Math.PI / 4))).translate(imp.cx, 0, 0);
-      const centro = new THREE.Vector3(imp.cx, imp.base + imp.lato * 0.55, 0), d = new THREE.Vector3();
-      const pos = geo.attributes.position, n = geo.attributes.normal;
-      for (let i = 0; i < n.count; i++) {
-        d.fromBufferAttribute(pos, i).sub(centro).normalize().multiplyScalar(0.8).add(su).normalize();
-        n.setXYZ(i, d.x, d.y, d.z);
-      }
-      // chioma gia' infittita e ravvivata dall'esportatore; al sole pieno (normali verso l'alto) diventava color
-      // crema: albedo piu' bassa e normali piu' a sfera, cosi' resta verde con un lato in luce e uno in ombra
-      const mat = new THREE.MeshStandardMaterial({ map: tex, color: 0xbdbdbd, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95 });
-      mat.onBeforeCompile = (sh) => { ventoChioma(sh, imp.base, imp.lato); fogliaPiatta(sh); };
-      const mesh = new THREE.InstancedMesh(geo, mat, lista.length);
-      mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: tex, alphaTest: 0.45 });
-      mesh.customDepthMaterial.onBeforeCompile = (sh) => ventoChioma(sh, imp.base, imp.lato);
-      const matrici = lista.map((a) => {
-        q.setFromAxisAngle(su, a.r); s.set(a.s[0], a.s[1], a.s[0]); p.fromArray(a.p);
-        return new THREE.Matrix4().compose(p, q, s);
-      });
-      matrici.forEach((mm, i) => mesh.setMatrixAt(i, mm));
-      mesh.castShadow = true; mesh.receiveShadow = false;
-      mesh.name = `impostori:${v}`;
-      this.scena.add(mesh);
-      this.alberi.set(v, { lista, matrici, imp: mesh, veri: [], vicino: new Uint8Array(lista.length) });
-    }
-  }
-
-  // alberi veri (esporta_alberi.py + npm run alberi) entro `distanza` metri dal giocatore: tronco e rami in 3D, chioma
-  // di ciuffi con l'occlusione nei colori dei vertici; i cespugli con la mesh vera. Oltre restano gli impostori.
-  // Da chiamare dopo impostori(); aggiornaAlberi() sposta poi ogni istanza fra le due versioni
-  async alberiVeri(distanza) {
-    if (!(distanza > 0)) return;
-    const info = await leggiJSON(this.base + 'alberi/alberi.json');
-    const caricatore = new THREE.TextureLoader(this.loader.manager);   // stesso gestore: tex512 nel preset basso
-    const texture = new Map();
-    const tex = (nome) => {
-      if (!texture.has(nome)) texture.set(nome, caricatore.loadAsync(this.base + 'alberi/tex/' + nome).then((t) => {
-        t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.anisotropy = opzioniTexture.anisotropia; return t;
-      }));
-      return texture.get(nome);
-    };
-    for (const [v, d] of Object.entries(info.varianti)) {
-      const alb = this.alberi.get(v);
-      if (!alb) continue;
-      const gltf = await this.loader.loadAsync(this.base + d.file);
-      const meshes = [];
-      gltf.scene.updateMatrixWorld(true);
-      gltf.scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
-      for (const pt of d.parti) {
-        const nome = THREE.PropertyBinding.sanitizeNodeName(pt.mesh);
-        const o = meshes.find((mm) => mm.name === nome) || meshes.find((mm) => mm.name.startsWith(nome));
-        if (!o) { console.warn('alberi: manca la parte', pt.mesh); continue; }
-        // meshopt: posizioni quantizzate con la scala nel nodo -> attributi in float e trasformazione applicata
-        const geo = inFloat(o.geometry).applyMatrix4(o.matrixWorld);
-        const map = await tex(pt.tex);
-        const foglie = pt.tipo === 'foglie';
-        let mat;
-        if (foglie) {
-          // carte dei ciuffi: come gli impostori (stessa normale sui due lati, niente speculare), piu' l'occlusione
-          const sp = v.replace(/_\d+$/, ''), C = CHIOMA[sp] || CHIOMA.island_tree_02;
-          chiomaComeImpostore(geo, C, this.info.impostori[v]);
-          mat = new THREE.MeshStandardMaterial({ map, color: new THREE.Color().setRGB(...C.tinta, THREE.LinearSRGBColorSpace),
-            vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.95 });
-          mat.onBeforeCompile = (sh) => { ventoChioma(sh, d.base, d.altezza); fogliaPiatta(sh); };
-          this.matChioma[sp] = mat;
-        } else {
-          // corteccia: la stessa tinta del generatore (TINTA_CORTECCIA, letta dal materiale da esporta_alberi.py: l'olivo
-          // e' grigio-bruno come negli impostori, che sono renderizzati dalla scena)
-          const colore = pt.tipo === 'cespuglio' ? new THREE.Color(TINTA_CESPUGLI)
-            : new THREE.Color().setRGB(...(pt.tinta || [1, 1, 1]), THREE.LinearSRGBColorSpace);
-          mat = new THREE.MeshStandardMaterial({ map, color: colore,
-            roughness: 0.92, side: pt.tipo === 'cespuglio' ? THREE.DoubleSide : THREE.FrontSide });
-          mat.onBeforeCompile = (sh) => ventoChioma(sh, d.base, d.altezza);
-        }
-        const im = new THREE.InstancedMesh(geo, mat, alb.lista.length);
-        im.count = 0; im.visible = false;
-        im.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking,
-          ...(foglie ? { map, alphaTest: 0.45 } : {}) });
-        im.customDepthMaterial.onBeforeCompile = (sh) => ventoChioma(sh, d.base, d.altezza);
-        im.castShadow = true; im.receiveShadow = !foglie;
-        im.name = `alberi:${v}:${pt.tipo}`;
-        this.scena.add(im); alb.veri.push(im);
-      }
-      gltf.scene.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
-    }
-    this.distanzaAlberi = distanza;
-    this.tAlberi = 1;   // primo aggiornamento subito
-  }
-
-  // ogni 0,1 s: entro la distanza l'albero vero, oltre l'impostore (3 m di isteresi: niente sfarfallio sul confine)
-  aggiornaAlberi(pos, dt) {
-    if (!this.distanzaAlberi) return;
-    this.tAlberi += dt;
-    if (this.tAlberi < 0.1) return;
-    this.tAlberi = 0;
-    const D = this.distanzaAlberi, D2 = D * D, Dfuori2 = (D + 3) * (D + 3);
-    let vicini = 0;
-    for (const alb of this.alberi.values()) {
-      if (!alb.veri.length) continue;
-      let cambiato = false;
-      for (let i = 0; i < alb.lista.length; i++) {
-        const a = alb.lista[i].p, dx = a[0] - pos.x, dz = a[2] - pos.z, d2 = dx * dx + dz * dz;
-        const ora = alb.vicino[i] ? d2 < Dfuori2 : d2 < D2;
-        if (ora !== (alb.vicino[i] === 1)) { alb.vicino[i] = ora ? 1 : 0; cambiato = true; }
-      }
-      let nv = 0, nl = 0;
-      if (cambiato) {
-        for (let i = 0; i < alb.lista.length; i++) {
-          if (alb.vicino[i]) { for (const mm of alb.veri) mm.setMatrixAt(nv, alb.matrici[i]); nv++; }
-          else alb.imp.setMatrixAt(nl++, alb.matrici[i]);
-        }
-        alb.imp.count = nl;
-        for (const mm of alb.veri) { mm.count = nv; mm.visible = nv > 0; }   // a zero istanze three preparerebbe comunque lo shader
-        for (const mm of [alb.imp, ...alb.veri]) { mm.instanceMatrix.needsUpdate = true; mm.computeBoundingSphere(); }
-      }
-      vicini += alb.veri[0].count;
-    }
-    this.alberiVicini = vicini;
-  }
 }
 
-// chiome vere, tarate sugli impostori che le sostituiscono oltre la distanza del preset: l'albero non deve cambiare
-// colore avvicinandosi. L'impostore e' un render con il sole (luce gia' nell'immagine), l'atlante dei ciuffi e' il solo
-// colore delle foglie: la tinta (lineare, moltiplica la texture) e' misurata, stessa vista con l'uno e con l'altro,
-// colore medio dei pixel della chioma uguale (anteprime/alberi/taratura_*). su: quanto le normali "a sfera" si piegano
-// verso l'alto (1 = come gli impostori; meno = lato in ombra piu' scuro, piu' volume). ao: occlusione dei vertici
-// riportata in [ao, 1]
-const CHIOMA = {
-  // misurate il 2026-11-03 (strumenti/scatta_chiome.js + misura_chiome.mjs, 4 viste al sole e in controluce): colore
-  // medio entro il 5% per canale, luminanza del lato in luce e in ombra uguale -> su resta 1 come negli impostori
-  island_tree_02: { tinta: [0.563, 0.736, 1.375], su: 1.0, ao: 0.55 },
-  jacaranda_tree: { tinta: [0.53, 0.762, 0.81], su: 1.0, ao: 0.55 },
-};
-const TINTA_CESPUGLI = 0xd8d8d8;
-
 // foglie al vento, appena percettibili: la chioma ondeggia di pochi centimetri (nulla alla base, al massimo in cima)
-// nel verso del vento, con un tremolio fine; fase diversa per ogni albero. Uguale nell'ombra, negli impostori e negli
-// alberi veri (stessa formula: il passaggio dall'uno all'altro non si vede). base e lato in unita' del modello
+// nel verso del vento, con un tremolio fine; fase diversa per ogni albero. Uguale nell'ombra. base e lato in unita' del modello
 export function ventoChioma(sh, base, lato) {
   Object.assign(sh.uniforms, uniformiVento);
   sh.uniforms.uBase = { value: base }; sh.uniforms.uLato = { value: lato };
@@ -1048,22 +901,6 @@ export function fogliaPiatta(sh) {
     .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.directSpecular = vec3(0.0); reflectedLight.indirectSpecular = vec3(0.0);');
 }
 
-// normali come negli impostori: "a sfera" dallo stesso centro (cx, base + 0.55 lato), piegate verso l'alto, cosi' luce
-// e ombra cadono sulla chioma vera come sull'impostore; occlusione dei vertici addolcita
-function chiomaComeImpostore(geo, C, imp) {
-  const c = new THREE.Vector3(imp.cx, imp.base + imp.lato * 0.55, 0);
-  const pos = geo.attributes.position, n = geo.attributes.normal, d = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    d.fromBufferAttribute(pos, i).sub(c).normalize().multiplyScalar(0.8);
-    d.y += C.su; d.normalize();
-    n.setXYZ(i, d.x, d.y, d.z);
-  }
-  const col = geo.attributes.color;
-  if (col) for (let i = 0; i < col.count; i++) {
-    const a = C.ao + (1 - C.ao) * col.getX(i);
-    col.setXYZ(i, a, a, a);
-  }
-}
 
 // attributi quantizzati (meshopt: interi normalizzati, a volte interleaved) -> Float32, per poter applicare la matrice
 export function inFloat(g) {

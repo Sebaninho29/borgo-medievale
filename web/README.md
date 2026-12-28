@@ -5,12 +5,11 @@ Caricamento a zone: prima piazza e Via Maestra (centro), poi alberi, nord, sud, 
 La scena Blender non viene mai modificata: tutto cio' che serve al web sta in questa cartella.
 
 ## Rifare la citta'
-1. Esportazione da Blender (zone, case interne semplificate con finestre dipinte, alberi come impostori,
-   occlusione ambientale cotta nei colori dei vertici, materiali semplificati):
+1. Esportazione da Blender (zone, case interne semplificate con finestre dipinte, occlusione ambientale cotta nei colori dei vertici, materiali semplificati):
 
        "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background "D:\Quartiere_Mercato\Blender\quartiere_mercato.blend" --python web\esporta_borgo.py
 
-   scrive `_esportazione/citta/<zona>/` e `public/citta/citta.json` + `public/citta/impostori/` (~1 minuto).
+   scrive `_esportazione/citta/<zona>/` e `public/citta/citta.json` (~1 minuto).
 2. Compressione (geometria meshopt, texture WebP condivise fra le zone, copia a 512 px):
 
        npm run citta
@@ -18,25 +17,15 @@ La scena Blender non viene mai modificata: tutto cio' che serve al web sta in qu
    L'esportatore corregge nella copia esportata alcuni difetti della scena (la scena non viene salvata): tronchi e
    sega del falegname, corda dei festoni che finiva nel Vicolo della Chiesa; fondo scuro leggibile per botteghe e
    rimesse. Diagonali del graticcio davanti alle finestre e ghiera del forno ora sono corrette nel generatore.
-   Impostori degli alberi: chioma infittita (buchi riempiti con foglie vicine) e piu' verde; in three niente
-   riflesso speculare sulle foglie. Intonaco e muri di pietra: macchie, sporco alla base e crepe nello shader
+   Intonaco e muri di pietra: macchie, sporco alla base e crepe nello shader
    (citta.js, in coordinate di mondo, come i nodi di genera_quartiere.py).
-3. Alberi veri da vicino (dopo il punto 1, ~1 minuto):
-
-       "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" --background "D:\Quartiere_Mercato\Blender\quartiere_mercato.blend" --python web\esporta_alberi.py
-       npm run alberi
-
-   Per ogni variante: tronco e rami dei modelli Poly Haven decimati (i rametti piu' piccoli, dentro la chioma, tolti),
-   chioma di "ciuffi" (carte con un atlante 2 x 2 renderizzato dalle foglie vere, occlusione nei colori dei vertici),
-   cespugli con la mesh vera. ~1,8 MB in tutto (`public/citta/alberi/`).
+3. Campagna e alberi (sempre dopo il punto 2): `web\esporta_campagna.py` da Blender, poi `npm run campagna`.
 
 ## Alberi
-Entro `alberi` metri dal giocatore (preset: basso 15, medio 30, alto 45; `?alberi=0` = solo impostori) ogni albero e'
-il modello vero, oltre resta l'impostore. `aggiornaAlberi()` in `src/citta.js` li scambia ogni 0,1 s con 3 m di
-isteresi. Chiome tarate sugli impostori (`CHIOMA`: tinta, normali piegate verso l'alto, occlusione addolcita;
-`CORTECCIA`: tronco dell'island_tree piu' bruno), stesso vento degli impostori (`ventoChioma`). Costo misurato
-(2026-11-03, RTX 2060, medio): +6 draw call, +13-130k triangoli, +0,45 ms di GPU nella vista peggiore (sotto la
-jacaranda del sagrato). Anteprime: `anteprimelberi\` (griglia_prima_dopo.jpg, griglia3.jpg).
+Dentro e fuori le mura gli stessi modelli, disegnati da `strumenti/crea_alberi.py`; i posti dentro le mura li sceglie
+`piante_borgo()` nel generatore. Entro `alberi` metri dal giocatore (preset: telefono e basso 15, medio 30, alto 45) il
+modello vero, oltre un cartello (`src/campagna.js`). Controllo: `node strumenti/prova_campagna.mjs`.
+I vecchi `esporta_alberi.py`, `prepara_alberi.mjs` e `npm run alberi` (modelli Poly Haven) non si usano piu'.
 
 ## Provare e pubblicare
     npm install
@@ -133,5 +122,5 @@ Sempre: AO cotta (vertici), luce di rimbalzo calda, tone mapping AgX, correzione
 - `esporta_borgo.py` - esportatore Blender -> glTF a zone (passo 2); `esporta_prototipo.py` - quello del passo 1
 - `strumenti/prepara_citta.mjs` - compressione (npm run citta); `esporta_alberi.py` + `strumenti/prepara_alberi.mjs` - alberi veri (npm run alberi)
 - Le zone sono esportate in riquadri di 25 m (quantizzazione precisa); `src/citta.js` le riunisce per materiale.
-- `src/main.js` (scena, luce, avvio, misure), `src/citta.js` (zone, AO, acqua, impostori), `src/segnalazioni.js`, `src/giocatore.js`
+- `src/main.js` (scena, luce, avvio, misure), `src/citta.js` (zone, AO, acqua), `src/segnalazioni.js`, `src/giocatore.js`
   (movimento, collisioni, touch), `src/post.js` (N8AO, correzione colore)
