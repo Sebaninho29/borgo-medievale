@@ -5,6 +5,7 @@
 #   merci_pezzi_diff_1k.jpg    i pezzi interi impilati (frutta, pane, tagli di carne, chicchi in rilievo...): caselle di
 #                              CELLE_PEZZI (genera_quartiere.py)
 #   merci_botteghe_diff_1k.jpg  botteghe di Via Maestra (merce, fondi, insegne): caselle di CELLE_BOTTEGHE
+#   tende_botteghe_diff_1k.jpg  tele delle tende di bottega fuori dalla piazza: caselle di CELLE_TENDE (solo queste: ... tende)
 #   juta_trama_diff_1k.jpg     tela di juta dei sacchi: fili grossi irregolari (si ripete senza giunte)
 #   brace_forno_diff_1k.jpg    carboni con le crepe accese (colore e luce propria della brace)
 # Sempre lo stesso risultato (semi fissi). Serve Pillow.
@@ -18,6 +19,7 @@ _src = open(os.path.join(RADICE, 'genera_quartiere.py'), encoding='utf-8').read(
 CELLE = ast.literal_eval(re.search(r'^CELLE_MERCI = (\{.*?\n\})', _src, re.S | re.M).group(1))
 CELLE_P = ast.literal_eval(re.search(r'^CELLE_PEZZI = (\{.*?\n\})', _src, re.S | re.M).group(1))
 CELLE_B = ast.literal_eval(re.search(r'^CELLE_BOTTEGHE = (\{.*?\n\})', _src, re.S | re.M).group(1))
+CELLE_T = ast.literal_eval(re.search(r'^CELLE_TENDE = (\{.*?\n\})', _src, re.S | re.M).group(1))
 MARGINE = float(re.search(r'^MARGINE_CELLA = ([\d.]+)', _src, re.M).group(1))
 
 def rumore(seme, nx, ny):
@@ -299,11 +301,14 @@ def pagine(s, t):   # taglio dei fogli: righe sottili orizzontali
     return scala(misto((206, 188, 148), (170, 146, 104), morbido(s, t, 1)), .8 + .2 * abs(math.sin(t * 60 + 3 * morbido(s, t))))
 def corda(s, t): return scala(misto((168, 140, 96), (120, 94, 58), morbido(s, t, 2)), .55 + .5 * abs(math.sin((s * 6 + t * 26) * math.pi)))
 def buio(s, t):   # interno della bottega: tavolato affumicato che sparisce nell'ombra (t = 1 in fondo)
-    j = math.floor(s * 6); b = s * 6 - j; c = scala(misto((92, 71, 52), (68, 51, 37), random.Random(j % 6).random()), .75 + .5 * morbido((s * 3) % 1, t * .3, 2, 3))
-    return scala(misto((14, 10, 7), c, sfuma(0, .06, min(b, 1 - b))), 1 - .72 * sfuma(0, 1, t))
-def fondo_buio(s, t):   # parete di fondo: quasi nera in alto e ai lati, un poco di luce in basso al centro
-    return scala(buio(s, 0), .3 + .6 * (1 - sfuma(.1, .8, math.hypot((s - .5) * 1.2, t - .25))))
+    j = math.floor(s * 6); b = s * 6 - j; c = scala(misto((134, 106, 78), (104, 80, 58), random.Random(j % 6).random()), .75 + .5 * morbido((s * 3) % 1, t * .3, 2, 3))
+    return scala(misto((14, 10, 7), c, sfuma(0, .06, min(b, 1 - b))), 1 - .4 * sfuma(0, 1, t))
+def fondo_buio(s, t):   # parete di fondo: in penombra in alto e ai lati, piu' luce in basso al centro (le tavole si leggono)
+    return scala(buio(s, 0), .55 + .4 * (1 - sfuma(.1, .8, math.hypot((s - .5) * 1.2, t - .25))))
 def fiori_secchi(s, t): return misto(erbe(s, t), (124, 98, 132), .8 * sfuma(.55, .75, morbido(s, t, 3)) * sfuma(.5, .2, t))
+def paglia_int(s, t):   # cappello di paglia: trecce cucite in tondo (t dal centro sotto alla cima)
+    k = t * 24; j = math.floor(k); c = misto((218, 188, 122), (172, 134, 74), .25 + .5 * morbido(s, t, 2) + .3 * (random.Random(j).random() - .5))
+    return scala(c, (.58 + .42 * math.sin(math.pi * (k - j)) ** .5) * (.86 + .2 * abs(math.sin((s * 40 + (.5 if j % 2 else 0) + .6 * (k - j)) * math.pi))))
 _G = ((112, 96, 78), (72, 60, 49))
 DISEGNI_B = dict(intreccio=intreccio, legno=legno, legno_vecchio=legno_vecchio(*_G), legno_scuro=legno_vecchio((74, 54, 38), (46, 33, 24)), legno_chiaro=legno_vecchio((166, 132, 92), (128, 96, 62)),
     ins_rosso=legno_vecchio(*_G, (126, 44, 32)), ins_verde=legno_vecchio(*_G, (58, 84, 56)), ins_ocra=legno_vecchio(*_G, (184, 136, 58), .6), ins_blu=legno_vecchio(*_G, (52, 72, 100)),
@@ -313,7 +318,7 @@ DISEGNI_B = dict(intreccio=intreccio, legno=legno, legno_vecchio=legno_vecchio(*
     cuoio=pelle((140, 88, 50), (98, 58, 32)), cuoio_scuro=pelle((78, 50, 34), (48, 31, 22)), cuoio_rosso=pelle((124, 48, 34), (82, 30, 24)), cuoio_nero=pelle((52, 44, 39), (32, 27, 25)),
     cera=frutto((226, 212, 176), (206, 186, 140), forza=.6, cima=(188, 160, 110)), cera_gialla=frutto((206, 160, 78), (178, 126, 54), forza=.7, cima=(150, 104, 44)),
     vetro_verde=metallo((66, 96, 76), (40, 64, 52), None, .25), vetro_ambra=metallo((134, 84, 36), (88, 50, 22), None, .25), pagine=pagine, corda=corda, doghe=doghe, buio=buio, fondo_buio=fondo_buio,
-    feltro_grigio=pelle((112, 106, 98), (84, 78, 72)), feltro_verde=pelle((70, 86, 58), (48, 62, 42)), feltro_rosso=pelle((128, 48, 42), (92, 32, 30)), feltro_nero=pelle((50, 46, 48), (34, 31, 33)),
+    feltro_grigio=pelle((112, 106, 98), (84, 78, 72)), feltro_verde=pelle((70, 86, 58), (48, 62, 42)), feltro_rosso=pelle((128, 48, 42), (92, 32, 30)), feltro_nero=pelle((50, 46, 48), (34, 31, 33)), feltro_bruno=pelle((122, 92, 66), (90, 66, 46)), feltro_blu=pelle((88, 90, 94), (64, 66, 70)), feltro_robbia=pelle((122, 72, 60), (92, 52, 44)), feltro_oliva=pelle((98, 98, 74), (72, 72, 52)), paglia_int=paglia_int, tela_sacco=tela((172, 146, 106), 18, .16),
     erbe=erbe, fiori_secchi=fiori_secchi, grano=rilievo((196, 158, 98), (150, 108, 60), 15, 21, 1.9), legumi=rilievo((178, 150, 108), (112, 76, 50), 10, 22, 1.2), segale=rilievo((134, 112, 82), (92, 72, 50), 16, 23, 2.1),
     lana=frutto((210, 200, 178), (182, 168, 140), forza=1.2, cima=(170, 156, 130)),
     **{k: DISEGNI[k] for k in ('tela_grezza', 'terracotta', 'terracotta_scura', 'invetriata', 'maiolica', 'stoffa_rossa', 'stoffa_blu', 'stoffa_ocra', 'stoffa_verde', 'stoffa_panna', 'stoffa_vino', 'zafferano', 'cannella', 'pepe', 'robbia', 'farina')})
@@ -329,6 +334,32 @@ def atlante(CELLE=CELLE, DISEGNI=DISEGNI, uscita='merci_banchi_diff_1k.jpg', LAT
                 s = ((i + .5) / q - MARGINE) / (w - 2 * MARGINE)
                 px[c * q + i, r * q + j] = tuple(int(min(255, max(0, v))) for v in f(s, t))
     im.save(os.path.join(T, uscita), quality=93, subsampling=0)
+
+def tende():
+    """Tele delle tende: s lungo la facciata, t dall'orlo della balza (0) al muro (1). Tinture naturali (robbia, guado, ocra,
+    verde oliva) o lino grezzo, scolorite dal sole sulla falda, con cuciture, polvere e aloni di pioggia."""
+    C = dict(robbia=(144, 74, 58), guado=(84, 102, 122), ocra=(184, 144, 80), oliva=(108, 112, 74), lino=(196, 182, 152), paglierino=(200, 174, 122))
+    V = dict(robbia=('robbia', None, 0), guado=('guado', None, 0), ocra=('ocra', None, 0), oliva=('oliva', None, 0), lino=('lino', None, 0),
+             guado_righe=('guado', 'lino', 9), robbia_righe=('robbia', 'paglierino', 7), oliva_righe=('lino', 'oliva', -9), ocra_righe=('ocra', 'lino', 11), lino_bordo=('lino', 'robbia', 0))
+    assert set(V) == set(CELLE_T), set(V) ^ set(CELLE_T)
+    W, H = 512, 256; im = Image.new('RGB', (2 * W, 5 * H)); px = im.load(); m = 1 - 2 * MARGINE
+    for n, (nome, (a, b, righe)) in enumerate(V.items()):
+        r = random.Random(40 + n); col, rig = CELLE_T[nome]; A, B = C[a], C[b or a]; largo, medio, acqua = rumore(50 + n, 6, 4), rumore(70 + n, 20, 12), rumore(90 + n, 8, 5)
+        filo = [math.sin(i * .9) for i in range(W)]
+        for j in range(H):
+            t = min(1, max(0, (1 - (j + .5) / H - MARGINE) / m)); batte = (.55 + .45 * sfuma(.1, .35, t)) * (1 - .8 * sfuma(.75, .98, t)); trama = 1 + .012 * math.sin(j * 1.1) - .3 * math.exp(-((t - .022) / .006) ** 2)
+            sporca = .3 * math.exp(-((t - .17) / .03) ** 2) + .4 * sfuma(.93, 1, t) + .3 * (1 - sfuma(0, .08, t)); bordo = .03 < t < .13 or .2 < t < .225
+            for i in range(W):
+                s = min(1, max(0, ((i + .5) / W - MARGINE) / m)); L, M = largo(s, t), medio(s, t); x = min(.9999, max(0, s + .003 * (M - .5)))
+                if righe > 0: q = math.floor(x * righe) % 2                                       # righe larghe
+                elif righe < 0: k = (x * -righe) % 1; q = .3 < k < .5 or .6 < k < .66              # una riga larga e una sottile
+                else: q = b and bordo                                                             # bordo tinto sulla balza
+                c = B if q else A; g = sum(c) / 3; sole = batte * (.45 + .75 * L)                  # scolorita dove batte il sole
+                c = misto(tuple(v + (g - v) * .26 * sole for v in c), (222, 212, 190), .1 * sole)
+                k = (trama + .1 * (M - .5) + .11 * (r.random() - .5) + .012 * filo[i]) * (1 - .1 * math.exp(-((acqua(s, t) - .5) / .02) ** 2) * sfuma(.55, .75, L))   # trama e aloni di pioggia
+                k *= 1 - .28 * (math.exp(-((s - 1 / 3) / .0022) ** 2) + math.exp(-((s - 2 / 3) / .0022) ** 2))   # cuciture fra i teli
+                c = misto(scala(c, k), (112, 98, 78), min(.55, sporca * (.5 + M))); px[col * W + i, rig * H + j] = tuple(int(min(255, max(0, v))) for v in c)
+    im.save(os.path.join(T, 'tende_botteghe_diff_1k.jpg'), quality=93, subsampling=0)
 
 def brace():
     """Carboni accesi. In alto nell'immagine (sopra il carbone) nero e cenere con poche crepe, in basso il rosso del fuoco:
@@ -357,5 +388,6 @@ def juta():
     im.save(os.path.join(T, 'juta_trama_diff_1k.jpg'), quality=92)
 
 if __name__ == '__main__':
+    if 'tende' in sys.argv: tende(); sys.exit()   # solo questa
     if 'botteghe' in sys.argv: atlante(CELLE_B, {**DISEGNI_B, **{k: DISEGNI_P[k[2:]] for k in CELLE_B if k.startswith('p_')}}, 'merci_botteghe_diff_1k.jpg', 1280, 10); sys.exit()   # solo questa
-    atlante(); atlante(CELLE_B, {**DISEGNI_B, **{k: DISEGNI_P[k[2:]] for k in CELLE_B if k.startswith('p_')}}, 'merci_botteghe_diff_1k.jpg', 1280, 10); atlante(CELLE_P, DISEGNI_P, 'merci_pezzi_diff_1k.jpg'); brace(); juta(); print('fatto')
+    atlante(); atlante(CELLE_B, {**DISEGNI_B, **{k: DISEGNI_P[k[2:]] for k in CELLE_B if k.startswith('p_')}}, 'merci_botteghe_diff_1k.jpg', 1280, 10); atlante(CELLE_P, DISEGNI_P, 'merci_pezzi_diff_1k.jpg'); tende(); brace(); juta(); print('fatto')

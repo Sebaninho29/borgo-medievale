@@ -75,6 +75,9 @@ CONTRASTO_COTTO = {'fieno': 0.15, 'foglie': 0.08, 'juta': 0.12, 'terracotta': 0.
 TONO_PEZZI = ('fiori_', 'mela', 'arancia', 'limone', 'uva', 'formaggio', 'cavolo', 'zucca', 'pane', 'cuoio', 'canne', 'merci',
               'legno_travi', 'legno_grezzo', 'pietra_cornici', 'legno_corteccia', 'legno_anelli')
 TONO_SENZA_TINTA = ('cuoio', 'legno_', 'pietra_cornici', 'merci', 'zucca')   # solo luminosita': con la tinta qualche pelle diventava giallo-oliva
+# interni delle botteghe (attributo 'penombra' del generatore, 0-1): quanto si toglie dell'occlusione cotta e quanto si
+# alza il colore dei vertici (canale A) in fondo; restano in penombra, ma scaffali e merce si riconoscono da 5 m
+INTERNI_BOTTEGHE = dict(ao=0.75, tono=0.75, ao_fondo=0.6, tono_fondo=0.1)   # fondo = tavole e scaffali, piu' scuri della merce
 # fibre cotte: fattori sulla scala del rumore lungo u (orizzontale) e v; il fieno era 6 volte piu' fitto in altezza
 # (macchie corte e tonde): fibre lunghe e sottili lungo la balla
 FIBRE_COTTE = {'fieno': (0.2, 1.5)}
@@ -1411,6 +1414,13 @@ def main():
             val = np.empty(len(me.vertices), np.float32); a.data.foreach_get('value', val)
             dati[k::4] = val[vi] * scala
         tono_per_pezzo(me, dati, mi, inizio, quanti, vi, co, nomi)
+        a = me.attributes.get('penombra')
+        if a is not None:
+            val = np.empty(len(me.vertices), np.float32); a.data.foreach_get('value', val); k = val[vi]
+            k = k * np.repeat(np.array([nm.startswith('merci_botteghe') for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
+            fondo = np.repeat(np.array([nm.startswith('merci_botteghe') and 'vicino' not in nm for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
+            dati[0::4] += (1 - np.minimum(dati[0::4], 1)) * np.where(fondo, INTERNI_BOTTEGHE['ao_fondo'], INTERNI_BOTTEGHE['ao']) * k
+            s = k > 0; dati[3::4][s] = np.minimum(1.0, dati[3::4][s] * (1 + (np.where(fondo, INTERNI_BOTTEGHE['tono_fondo'], INTERNI_BOTTEGHE['tono']) * k)[s]))
         a = me.attributes.get('davanzale')   # colature sugli intonaci: canale G (B resta 0: niente tela)
         if a is not None:
             val = np.empty(len(me.loops), np.float32); a.data.foreach_get('value', val)
