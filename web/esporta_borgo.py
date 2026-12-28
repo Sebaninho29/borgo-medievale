@@ -16,7 +16,7 @@ Passi:
 5. occlusione ambientale cotta con Cycles nei colori dei vertici (le facce grandi vengono suddivise);
 6. una .gltf per zona (texture esterne condivise) + citta.json con zone, impostori e camere.
 """
-import bpy, bmesh, os, math, time, json, hashlib
+import bpy, bmesh, os, math, time, json, hashlib, heapq
 import numpy as np
 from mathutils import Vector, Matrix
 from mathutils.kdtree import KDTree
@@ -93,6 +93,17 @@ COLATURE = dict(alto=0.95, sbordo=0.1, sfuma=0.16, muro=0.4)
 TELE = {'stendardo': 1, 'banderuola': 2, 'telo': 3, 'tenda': 4, 'festone': 5, 'insegna': 6}
 # oggetti rigidi che dondolano a pendolo attorno all'asse Y locale passante per l'origine (tipo 'insegna')
 INSEGNE = ('Insegna_Cinghiale',)
+# ripetizioni dei muri (uv_muri): la texture gira gli spigoli invece di specchiarsi, e ogni casa parte da un punto suo
+MURI = ('pietra_blocchi', 'pietra_muro', 'pietra_mura', 'mattoni', 'intonaco_bianco', 'intonaco_giallo', 'intonaco_rosa',
+        'pietra_chiesa', 'pietra_campanile')
+MURI_LEGNO = {'tavole': 4.0, 'assi': 4.0}   # pareti di tavole: solo i pezzi di almeno tanti m2 (porte e casse restano com'erano)
+VOLTA = 1.1                                 # m: oltre questa profondita' un arco e' una volta e si srotola come un cilindro
+VOLTA_AO = 0.6                              # occlusione minima in chiave delle volte
+GRONDA_MAX = 20.0                           # m: scala della distanza dalla gronda nel canale A dell'AO (citta.js, GRONDA)
+# macchie che si riconoscono nella texture ripetuta: (quanto si spianano le chiazze larghe, scarto massimo di tinta di un
+# sasso rispetto agli altri e quanto ne resta oltre, idem per la luminosita' dei segni chiari)
+SPIANA = {'pietra_blocchi': (0.8, 0.7, 0.15, 3.0), 'pietra_muro': (0.75, 1.3, 0.4, 3.0), 'pietra_mura': (0.75, 1.3, 0.4, 3.0),
+          'mattoni': (0.8, 0.9, 0.3, 3.0), 'assi': (0.6, 1.5, 0.3, 1.6), 'tavole': (0.6, 1.5, 0.3, 1.6)}
 # =======================================================================
 
 QUI = os.path.dirname(os.path.abspath(__file__))
@@ -146,9 +157,26 @@ def salva(img, nome, formato='JPEG'):
     return img
 
 _IMMAGINI = {}
-def immagine_web(img, tinta=None, sat=1.0, dati=False, lato=LATO_TEX, contrasto=1.0):
+def spiana(rgb, lato, forza, soglia, resto, chiari):
+    """Toglie dalla texture (lineare, lato x lato) cio' che si riconosce quando si ripete: le chiazze larghe di tono e di
+    tinta (divise per la loro sfocatura, che si ripete anche lei) e i sassi di un colore molto diverso dagli altri."""
+    c = np.maximum(rgb.reshape(lato, lato, 3), 1e-4)
+    k = np.fft.fftfreq(lato) * lato; filtro = np.exp(-2 * (np.pi * 0.09) ** 2 * (k[:, None] ** 2 + k[None, :] ** 2))
+    for i in range(3):
+        largo = np.real(np.fft.ifft2(np.fft.fft2(c[..., i]) * filtro)); c[..., i] *= (largo.mean() / np.maximum(largo, 1e-4)) ** forza
+    peso = np.array([0.2126, 0.7152, 0.0722]); lum = c @ peso
+    # tinta: rapporti rosso/verde e blu/verde, sfocati su pochi pixel (il sasso intero, non la grana)
+    fine = np.exp(-2 * (np.pi * 0.006) ** 2 * (k[:, None] ** 2 + k[None, :] ** 2))
+    for i in (0, 2):
+        x = np.log(c[..., i] / c[..., 1]); x = np.real(np.fft.ifft2(np.fft.fft2(x) * fine)); m, s = np.median(x), x.std()
+        e = np.abs(x - m) - soglia * s; c[..., i] *= np.exp(-np.sign(x - m) * np.maximum(e, 0) * (1 - resto))
+    c *= (lum / np.maximum(c @ peso, 1e-4))[..., None]
+    tetto = lum.mean() + chiari * lum.std(); c *= (np.minimum(lum, tetto + (lum - tetto) * 0.3) / np.maximum(lum, 1e-4))[..., None]
+    return c.reshape(-1, 3).astype(np.float32)
+
+def immagine_web(img, tinta=None, sat=1.0, dati=False, lato=LATO_TEX, contrasto=1.0, macchie=None):
     """Copia a 'lato' px con tinta, saturazione e contrasto applicati in lineare; nome deterministico."""
-    chiave = (img.filepath, tinta and tuple(round(t, 3) for t in tinta), round(sat, 3), lato, round(contrasto, 3))
+    chiave = (img.filepath, tinta and tuple(round(t, 3) for t in tinta), round(sat, 3), lato, round(contrasto, 3)) + ((macchie,) if macchie else ())
     if chiave in _IMMAGINI:
         return _IMMAGINI[chiave]
     nuova = img.copy(); nuova.scale(lato, lato)
@@ -157,9 +185,11 @@ def immagine_web(img, tinta=None, sat=1.0, dati=False, lato=LATO_TEX, contrasto=
     base = os.path.splitext(img.name)[0].replace('_2k', '').replace('_1k', '')
     if lato != LATO_TEX:
         base += "_%d" % lato
-    if not dati and (tinta is not None or sat != 1.0 or contrasto != 1.0):
+    if not dati and (tinta is not None or sat != 1.0 or contrasto != 1.0 or macchie):
         px = np.empty(lato * lato * 4, np.float32); nuova.pixels.foreach_get(px); px = px.reshape(-1, 4)
         rgb = srgb_lin(px[:, :3])
+        if macchie:
+            rgb = spiana(rgb, lato, *macchie)
         if sat != 1.0:
             lum = rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32); rgb = lum[:, None] + (rgb - lum[:, None]) * sat
         if tinta is not None:
@@ -468,7 +498,7 @@ def materiale_web(m):
         _immagine_su(nt, b, tetto_leggibile(immagine_web(d['diff'], TINTA_ARDESIA, d['sat'], lato=lato), 'ardesia_chiazze',
                                             contrasto=1.5), (d['scala'], d['scala']))
     elif d['diff'] is not None:
-        _immagine_su(nt, b, immagine_web(d['diff'], d['tinta'], d['sat'], lato=lato, contrasto=contrasto), (d['scala'], d['scala']))
+        _immagine_su(nt, b, immagine_web(d['diff'], d['tinta'], d['sat'], lato=lato, contrasto=contrasto, macchie=SPIANA.get(m.name)), (d['scala'], d['scala']))
     elif d['righe'] is not None:
         _immagine_su(nt, b, immagine_righe(*d['righe']), (1.0 / (2 * d['passo_righe']), 1.0))
     else:
@@ -983,14 +1013,219 @@ def correzioni(scelti):
 # ----------------------------------------------------------------------
 #  PRINCIPALE
 # ----------------------------------------------------------------------
+def _seme(*k):
+    """Numeri 0-1 che dipendono solo dalla chiave (niente RNG)."""
+    h = hashlib.md5(repr(k).encode()).digest(); return [int.from_bytes(h[i:i + 4], 'big') / 2 ** 32 for i in (0, 4, 8)]
+
+def uv_muri(ob):
+    """Muri senza ripetizioni riconoscibili. Le facce complanari di uno stesso materiale fanno una parete; ogni edificio
+    parte da un punto suo della texture e le pareti si dispiegano una dall'altra attorno agli spigoli: chi gira
+    l'angolo (stipite di un arco, cantone di una casa) continua la pietra invece di specchiarla. Scrive anche 'gronda':
+    1 sotto il bordo alto della parete (tetto o sporto), scende di 1 ogni GRONDA_MAX metri. La forma non cambia."""
+    nomi = [s.material.name if s.material else '' for s in ob.material_slots]
+    if not (set(nomi) & (set(MURI) | set(MURI_LEGNO))):
+        return 0
+    me = ob.data; bm = bmesh.new(); bm.from_mesh(me); bm.normal_update()
+    uv = bm.loops.layers.uv.verify(); lg = bm.loops.layers.float.new('gronda'); fatto = bm.faces.layers.int.new('uv_muro')
+    muro = [n in MURI or n in MURI_LEGNO for n in nomi]; casa = bool(set(nomi) & {'coppi', 'ardesia', 'paglia', 'coppi_vecchi'})
+    molti = ob.name.startswith(('Interno_', 'Mura', 'Accessori', 'Locanda_dettagli'))   # tanti edifici in un oggetto
+    di = {}; pareti = []
+    for f0 in bm.faces:
+        if f0 in di or not muro[f0.material_index]:
+            continue
+        g = len(pareti); fs = [f0]; di[f0] = g; k = 0; n = f0.normal.copy(); q = n.dot(f0.verts[0].co)
+        while k < len(fs):
+            for e in fs[k].edges:
+                for h in e.link_faces:
+                    if h not in di and h.material_index == f0.material_index and h.normal.dot(n) > 0.9998 and abs(n.dot(h.verts[0].co) - q) < 0.004:
+                        di[h] = g; fs.append(h)
+            k += 1
+        pareti.append(dict(f=fs, n=n, q=q, a=sum(f.calc_area() for f in fs), v=abs(n.z) < 0.1, padre=None, lungo=max(e.calc_length() for f in fs for e in f.edges)))
+    # confini fra pareti dello stesso materiale
+    vicini = {g: [] for g in range(len(pareti))}
+    for f, g in di.items():
+        for l in f.loops:
+            for h in l.edge.link_faces:
+                if h is not f and h in di and di[h] != g and h.material_index == f.material_index:
+                    vicini[g].append((l, h))
+    # edifici: componenti collegate (il seme di ogni componente e' il nome dell'oggetto o, dove sono tanti, il posto)
+    comp = {}
+    for g0 in range(len(pareti)):
+        if g0 in comp:
+            continue
+        pila = [g0]; comp[g0] = g0; tutti = []
+        while pila:
+            g = pila.pop(); tutti.append(g)
+            for _, h in vicini[g]:
+                if di[h] not in comp:
+                    comp[di[h]] = g0; pila.append(di[h])
+        if molti:
+            vs = [v.co for g in tutti for f in pareti[g]['f'] for v in f.verts]
+            ch = (ob.name, round((min(v.x for v in vs) + max(v.x for v in vs)) / 2, 1), round((min(v.y for v in vs) + max(v.y for v in vs)) / 2, 1))
+        else:
+            ch = (ob.name,)
+        for g in tutti:
+            pareti[g]['seme'] = ch
+    messe = {}; coda = []; giro = 0
+    def aggiungi(g):
+        for l, h in vicini[g]:
+            k = di[h]
+            if k in messe:
+                continue
+            P, Q = pareti[g], pareti[k]; d = (l.link_loop_next.vert.co - l.vert.co); lun = d.length
+            if lun < 1e-5:
+                continue
+            if Q['v'] and not (P['v'] and abs(d.z) / lun > 0.98):
+                continue   # una parete verticale si aggancia solo lungo uno spigolo verticale
+            if not Q['v'] and Q['lungo'] > VOLTA and lun < 0.5 * Q['lungo'] and abs(P['n'].dot(Q['n'])) < 0.2:
+                continue   # volte profonde (portico): si srotolano dallo stipite, non a ventaglio dalla facciata
+            heapq.heappush(coda, (0 if Q['v'] else 1, 0 if P['v'] else 1, -round(P['a'], 3), -round(lun, 4), k, l.index, l, h, g))
+    def posa(k, funz, padre):
+        for f in pareti[k]['f']:
+            f[fatto] = 1
+            for l in f.loops:
+                l[uv].uv = funz(l.vert.co)
+        messe[k] = padre; pareti[k]['padre'] = padre; aggiungi(k)
+    bm.loops.layers.uv.verify(); i = 0
+    for f in bm.faces:
+        for l in f.loops:
+            l.index = i; i += 1
+    ordine = sorted((g for g in range(len(pareti)) if pareti[g]['v']), key=lambda g: (-round(pareti[g]['a'], 2), g))
+    ordine += sorted((g for g in range(len(pareti)) if not pareti[g]['v']), key=lambda g: (-round(pareti[g]['a'], 2), g))
+    def svuota(solo_verticali):
+        resto = []
+        while coda:
+            x = heapq.heappop(coda); k, l, h, g = x[4], x[6], x[7], x[8]
+            if k in messe:
+                continue
+            if solo_verticali and x[0] == 1:
+                resto.append(x); continue
+            a, b = l.vert.co, l.link_loop_next.vert.co; ua, ub = l[uv].uv.copy(), l.link_loop_next[uv].uv.copy()
+            e = (b - a).normalized(); d = (ub - ua)
+            if d.length < 1e-6:
+                continue
+            d.normalize(); fuori = Vector((d.y, -d.x)); m = -pareti[k]['n'].cross(e)
+            a = a.copy(); pareti[k]['fuori'] = fuori; pareti[k]['bordo'] = (b - a).length
+            posa(k, lambda p: ua + d * (p - a).dot(e) + fuori * (p - a).dot(m), g)
+        for x in resto:
+            heapq.heappush(coda, x)
+    for verticali in (True, False):
+        for g in ordine:
+            if g in messe or pareti[g]['v'] != verticali:
+                continue
+            if not verticali:
+                svuota(False)
+                if g in messe:
+                    continue
+            P = pareti[g]; n = P['n']; nm = nomi[P['f'][0].material_index]
+            s = _seme(P['seme'], nm); w = _seme(P['seme'], nm, round(n.x, 1) + 0.0, round(n.y, 1) + 0.0, round(n.z, 1) + 0.0, round(P['q'], 1) + 0.0)
+            if nm in MURI_LEGNO and P['a'] < MURI_LEGNO[nm]:   # porte, casse: come prima
+                messe[g] = None; continue
+            if P['v']:
+                t = Vector((-n.y, n.x, 0.0)).normalized(); su = Vector((0, 0, 1))
+            else:
+                t = Vector((1, 0, 0)) if abs(n.z) > 0.95 else Vector((-n.y, n.x, 0.0)).normalized(); su = n.cross(t)
+            posa(g, lambda p: Vector((p.dot(t) + 12.0 * w[0], p.dot(su) + 6.0 * s[1])), None)
+            svuota(True)
+    svuota(False)
+    # intradosso degli archi: dal filo della facciata i conci entrano a ventaglio. Verso il fondo i sassi si stringono senza
+    # deformarsi (profondita' r(1 - e^(-s/r)): mappa conforme); all'imposta combaciano con lo stipite sul filo del muro
+    gruppi = {}
+    for k, P in enumerate(pareti):
+        g = P['padre']
+        if g is None or not pareti[g]['v'] or abs(P['n'].dot(pareti[g]['n'])) > 0.2:
+            continue
+        for f in P['f']:
+            for l in f.loops:
+                gruppi.setdefault((g, l.vert), []).append((k, l))
+    for (g, v), ls in gruppi.items():
+        F = pareti[g]; prof = abs(v.co.dot(F['n']) - F['q']); curvi = {k for k, _ in ls if not pareti[k]['v']}
+        if prof < 1e-3 or not curvi:
+            continue
+        stip = [l for k, l in ls if pareti[k]['v'] and any(pareti[k]['n'].dot(pareti[c]['n']) > 0.75 for c in curvi)]
+        cs = sorted(curvi)
+        if len(cs) == 2 and pareti[cs[0]]['n'].dot(pareti[cs[1]]['n']) > 0.75:
+            A, B = pareti[cs[0]], pareti[cs[1]]; r = (A['bordo'] + B['bordo']) / 2 / max(1e-3, A['n'].angle(B['n']))
+        elif len(cs) == 1 and stip:   # all'imposta: la direzione e' quella dello stipite
+            A = pareti[cs[0]]; r = A['bordo'] / 2 / max(1e-3, A['n'].angle(pareti[di[stip[0].face]]['n']))
+        else:
+            continue   # spigolo vero (architrave, davanzale) o faccia sola
+        r = max(0.05, r); piede = Vector((0, 0)); fuori = Vector((0, 0)); m = 0
+        for k, l in ls:
+            if k in curvi:
+                piede += l[uv].uv - pareti[k]['fuori'] * prof; fuori += pareti[k]['fuori']; m += 1
+        if stip:
+            fuori = pareti[di[stip[0].face]]['fuori'].copy()
+        nuovo = piede / m + fuori.normalized() * r * (1 - math.exp(-prof / r))
+        for k, l in ls:
+            if k in curvi:
+                l[uv].uv = nuovo
+    # normali sfumate delle volte: all'imposta quella dello stipite (la curva parte tangente alla parete), fra un concio
+    # e l'altro la media. Attributo 'nvolta' (nel mondo), diventa normale vera prima dell'esportazione (normali_volte)
+    nv = bm.loops.layers.float_vector.new('nvolta'); R = ob.matrix_world.to_3x3()
+    for f in di:
+        if pareti[di[f]]['v'] and abs(f.normal.z) < 0.01:
+            continue
+        for l in f.loops:
+            d = l.link_loop_next.vert.co - l.vert.co
+            if d.length < 1e-5 or abs(d.z) > 0.1 * d.length:
+                continue
+            for h in l.edge.link_faces:
+                if h is f or h not in di or h.material_index != f.material_index or not 0.77 < h.normal.dot(f.normal) < 0.9998:
+                    continue
+                m = (R @ (h.normal if abs(h.normal.z) < 0.01 else h.normal + f.normal)).normalized()
+                l[nv] = m; l.link_loop_next[nv] = m
+        if any(l[nv].length > 0.5 for l in f.loops):
+            for l in f.loops:
+                if l[nv].length < 0.5:
+                    l[nv] = (R @ f.normal).normalized()
+    # distanza dal bordo alto della parete: solo gli edifici col tetto (non merli e muretti)
+    if casa:
+        piani = {}
+        for P in pareti:
+            if P['v'] and P['a'] > 1.0:
+                n = P['n']; piani.setdefault((round(n.x, 2) + 0.0, round(n.y, 2) + 0.0, round(P['q'] / 0.06)), []).append(P)
+        for Ps in piani.values():
+            n = Ps[0]['n']; t = Vector((-n.y, n.x, 0.0)); lati = {e for P in Ps for f in P['f'] for e in f.edges}
+            A = np.array([(e.verts[0].co.dot(t), e.verts[0].co.z, e.verts[1].co.dot(t), e.verts[1].co.z) for e in lati])
+            sc = A[:, 0] > A[:, 2]; A[sc] = A[sc][:, [2, 3, 0, 1]]; memo = {}
+            for P in Ps:
+                for f in P['f']:
+                    for l in f.loops:
+                        v = l.vert
+                        if v not in memo:
+                            u = v.co.dot(t); B = A[(A[:, 0] <= u + 1e-3) & (A[:, 2] >= u - 1e-3)]; dl = B[:, 2] - B[:, 0]
+                            r = np.clip((u - B[:, 0]) / np.maximum(dl, 1e-6), 0, 1)
+                            z = np.where(dl < 2e-3, np.maximum(B[:, 1], B[:, 3]), B[:, 1] + (B[:, 3] - B[:, 1]) * r)
+                            memo[v] = max(0.0, 1.0 - max(0.0, float(z.max()) - v.co.z) / GRONDA_MAX)
+                        l[lg] = memo[v]
+    bm.to_mesh(me); bm.free()
+    return len(pareti)
+
+def _nvolta(me):
+    a = me.attributes.get('nvolta')
+    if a is None:
+        return None
+    v = np.empty(len(me.loops) * 3, np.float32); a.data.foreach_get('vector', v); v = v.reshape(-1, 3)
+    L = np.linalg.norm(v, axis=1); s = L > 0.5; v[s] /= L[s][:, None]; v[~s] = 0
+    return v if s.any() else None
+
+def normali_volte(ob):
+    """Normali sfumate delle volte (attributo 'nvolta' di uv_muri); le altre restano com'erano (vettore nullo)."""
+    v = _nvolta(ob.data)
+    if v is not None:
+        ob.data.normals_split_custom_set(v.tolist())
+
 def uv_pendii(ob):
     """Superfici inclinate (scarpa delle mura, fossato, gradini...): UV proiettate sul piano della faccia, in metri,
     invece della proiezione a scatola che le stira. I tetti hanno gia' le UV lungo la falda."""
     me = ob.data; bm = bmesh.new(); bm.from_mesh(me); bm.normal_update()
-    uv = bm.loops.layers.uv.verify()
+    uv = bm.loops.layers.uv.verify(); suo = bm.faces.layers.int.get('uv_muro')
     nomi = [s.material.name if s.material else '' for s in ob.material_slots]
     n = 0
     for f in bm.faces:
+        if suo is not None and f[suo]:   # gia' dispiegate (uv_muri)
+            continue
         nz = f.normal.z
         nm = nomi[f.material_index]
         # solo le facce grandi: su cupole, tronchi e teli a righe la proiezione faccia per faccia spezzava la texture
@@ -1234,6 +1469,7 @@ def main():
         c = list(o.get('centri', [])); orti += [[round(p[0], 2), round(p[2], 2)] for p in (b2t(Vector((x, y, 0))) for x, y in zip(c[::2], c[1::2]))]
     banchi = [b2t(o.matrix_world @ (sum((Vector(c) for c in o.bound_box), Vector()) / 8)) for o in scelti if o.name.startswith('Merce_') and o.name.endswith('_pezzi')]
     correzioni(scelti)
+    t1 = time.time(); print('Muri dispiegati:', sum(uv_muri(o) for o in scelti), 'pareti', round(time.time() - t1, 1), 's')
     liberta_tele(scelti)
     insegne = insegne_web(scelti)
     tri0 = 0; tri1 = 0
@@ -1394,6 +1630,11 @@ def main():
             for v in lontani[z]['merci_lontano']: valore[v] = np.mean([media[j] for _, j, _ in kd.find_n(me.vertices[v].co, 3)])
             sel = np.isin(vi, lontani[z]['merci_lontano']); ao[sel] = valore[vi][sel]
         ao[verticali] = (0.55 + 0.45 * t)[verticali]
+        # volte: all'imposta l'occlusione e' quella dello stipite, verso la chiave quella cotta (mai sotto VOLTA_AO)
+        nv = _nvolta(me)
+        if nv is not None:
+            s = np.linalg.norm(nv, axis=1) > 0.5; k = np.clip(-nv[:, 2], 0, 1); k = k * k * (3 - 2 * k)
+            ao[s] = ((0.55 + 0.45 * t) * (1 - k) + np.maximum(ao, VOLTA_AO) * k)[s]
         # fontana: vasca e getti dentro l'acqua, la cottura li annerisce. Solo dentro il bordo della vasca bassa
         # (faccia interna a 2,42 m dal centro, esterna da 2,75): fino a 4 m schiariva anche i due gradini della base
         # (3,25 e 3,6 m), alzate e pedate diventavano uguali e il gradino sembrava interrompersi negli angoli
@@ -1421,6 +1662,11 @@ def main():
             fondo = np.repeat(np.array([nm.startswith('merci_botteghe') and 'vicino' not in nm for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
             dati[0::4] += (1 - np.minimum(dati[0::4], 1)) * np.where(fondo, INTERNI_BOTTEGHE['ao_fondo'], INTERNI_BOTTEGHE['ao']) * k
             s = k > 0; dati[3::4][s] = np.minimum(1.0, dati[3::4][s] * (1 + (np.where(fondo, INTERNI_BOTTEGHE['tono_fondo'], INTERNI_BOTTEGHE['tono']) * k)[s]))
+        a = me.attributes.get('gronda')   # distanza dalla gronda: canale A dei muri (citta.js non ci legge il tono)
+        if a is not None:
+            val = np.empty(len(me.loops), np.float32); a.data.foreach_get('value', val)
+            sel = np.repeat(np.array([nm.split('.')[0].removesuffix('_web') in MURI for nm in nomi], bool)[np.minimum(mi, len(nomi) - 1)], quanti)
+            dati[3::4][sel] = val[sel]
         a = me.attributes.get('davanzale')   # colature sugli intonaci: canale G (B resta 0: niente tela)
         if a is not None:
             val = np.empty(len(me.loops), np.float32); a.data.foreach_get('value', val)
@@ -1435,7 +1681,7 @@ def main():
         for o in sc.objects:
             o.select_set(False)
         for o in riquadri:
-            o.select_set(True)
+            normali_volte(o); o.select_set(True)
         bpy.context.view_layer.objects.active = riquadri[0]
         d = os.path.join(ESPORT, z); os.makedirs(d, exist_ok=True)
         bpy.ops.export_scene.gltf(filepath=os.path.join(d, z + ".gltf"), export_format='GLTF_SEPARATE',
