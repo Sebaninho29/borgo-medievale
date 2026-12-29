@@ -74,7 +74,8 @@ const AUDIO = parametri.get('audio') !== '0';
 const AUDIO_HZ_TELEFONO = 32000;
 // anteprima delle persone in piazza (src/persone.js), solo con ?persone=1: senza il parametro il modulo non si scarica
 // (mai nel preset telefono: decisione del 29/12/2026, il riferimento e' il PC)
-const PERSONE = parametri.get('persone') === '1' && Q !== 'telefono';
+const MODELLI = parametri.has('modelli') && Q !== 'telefono';   // persone Rocketbox (src/modelli_pronti.js), spente senza ?modelli=...
+const PERSONE = (parametri.get('persone') === '1' || MODELLI) && Q !== 'telefono';
 opzioniCaricamento.cedi = !!qualita.attesa;            // caricamento a pezzi, collisioni e meshopt nei worker
 // distanza di vista (solo preset con 'vista', che ha anche 'attesa': nessun materiale si compila prima che il cielo
 // sia caricato e la nebbia col suo colore pronta, vedi avviaTutto). Le modifiche agli shader (nebbia.js, bordo delle
@@ -258,7 +259,7 @@ function quotaSuolo(x, y) {   // coordinate Blender; raggio dall'alto di 1,2 m (
 async function caricaPersone() {
   if (!PERSONE) return;
   try {
-    const m = await import('./persone.js');
+    const m = await (MODELLI ? import('./modelli_pronti.js') : import('./persone.js'));
     persone = await m.caricaPersone({ scena, base: BASE, telefono: Q === 'telefono', quotaSuolo });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
   } catch (e) { console.warn('Persone non caricate', e); }
