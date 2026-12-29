@@ -260,7 +260,8 @@ async function caricaPersone() {
   if (!PERSONE) return;
   try {
     const m = await (MODELLI ? import('./modelli_pronti.js') : import('./persone.js'));
-    persone = await m.caricaPersone({ scena, base: BASE, telefono: Q === 'telefono', quotaSuolo });
+    persone = await m.caricaPersone({ scena, base: BASE, telefono: Q === 'telefono', quotaSuolo,
+      aggiungiCollisore: (g, m) => citta.aggiungiCollisore(g, m) });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
   } catch (e) { console.warn('Persone non caricate', e); }
 }

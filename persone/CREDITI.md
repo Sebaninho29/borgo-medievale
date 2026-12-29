@@ -46,6 +46,8 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 |---|---|---|
 | u1, uomo con la barba | Male_Adult_15 | `m_idle_neutral_05` (primi 25 s) |
 | d1, donna con il velo | Female_Adult_06 | `f_idle_neutral_05` (dita di partenza da `f_idle_neutral_01`) |
+| u3, uomo anziano | testa Male_Adult_05 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_04` |
+| d4, donna giovane | testa e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_04` |
 
 - Autori e licenza: **Microsoft Rocketbox Avatar Library**, github.com/microsoft/Microsoft-Rocketbox (commit 0943055),
   "Copyright (c) 2020 Microsoft", licenza MIT; testo in `LICENSE_Rocketbox_Microsoft.md` e, accanto ai modelli, in
