@@ -270,6 +270,8 @@ function materialeProfonditaVento() {
   return profonditaVento;
 }
 
+// erba dei giardini nobili: colore verso cui si sposta (per la sua luminosita'), quanto resta della tinta di partenza, luce
+const PRATO_GIARDINI = { verde: 'vec3(0.86, 1.08, 0.50)', originale: 0.3, luce: 1.0 };
 function conAO(mat) {
   if (mat.userData.conAO) return;
   mat.userData.conAO = true;
@@ -343,12 +345,14 @@ function conAO(mat) {
         #endif`);
     }
     if (comune) {   // un solo programma per tutti i materiali comuni: con uno per tipo i cambi costavano 2-5 fps sul telefono
-      Object.assign(sh.uniforms, uniformiBase); sh.uniforms.uTipoBase = { value: legno ? 1 : /^fango/.test(mat.name) ? 4 : /^(prato|siepe)/.test(mat.name) ? 5 : !suolo ? 0 : /^terra/.test(mat.name) ? 3 : 2 };
+      Object.assign(sh.uniforms, uniformiBase); sh.uniforms.uTipoBase = { value: legno ? 1 : /^fango/.test(mat.name) ? 4 : /^prato/.test(mat.name) ? 6 : /^siepe/.test(mat.name) ? 5 : !suolo ? 0 : /^terra/.test(mat.name) ? 3 : 2 };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvPosMondo = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvNormaleMuro = mat3(modelMatrix) * objectNormal;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTipoBase;\nvarying vec3 vPosMondo;\nvarying vec3 vNormaleMuro;\n' + BASE_GLSL)
         .replace('#include <map_fragment>', `#include <map_fragment>
-        if (uTipoBase > 4.5) {} else if (uTipoBase > 3.5) { if (vPosMondo.y > 0.0) { float luT = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = vec3(0.165, 0.112, 0.064) * (0.45 + 5.0 * min(luT, 0.2)); } }   // terra sotto lo zoccolo della chiesa: il bruno delle fughe (quella delle sponde resta com'e')
+        if (uTipoBase > 5.5) { if (vPosMondo.y > 0.012) {   // prato dei giardini nobili (3 cm sopra il suolo; le sponde del fossato stanno sotto): verde d'erba, meno giallo e meno acceso
+            float luP = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = mix(luP * ${PRATO_GIARDINI.verde}, diffuseColor.rgb, ${f(PRATO_GIARDINI.originale)}) * ${f(PRATO_GIARDINI.luce)}; } }
+        else if (uTipoBase > 4.5) {} else if (uTipoBase > 3.5) { if (vPosMondo.y > 0.0) { float luT = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)); diffuseColor.rgb = vec3(0.165, 0.112, 0.064) * (0.45 + 5.0 * min(luT, 0.2)); } }   // terra sotto lo zoccolo della chiesa: il bruno delle fughe (quella delle sponde resta com'e')
         else if (uTipoBase > 1.5) diffuseColor.rgb = baseStrada(diffuseColor.rgb, diffuseColor.rgb, vPosMondo, uTipoBase > 2.5 ? 0.0 : 1.0);
         else if (uTipoBase > 0.5 && abs(vNormaleMuro.y) < 0.5) diffuseColor.rgb = baseParete(diffuseColor.rgb, vPosMondo, vNormaleMuro);`);
     }
@@ -753,6 +757,7 @@ export async function leggiJSON(url) {
 }
 
 const OMBRA_NASCOSTI = 60;   // m
+const CAMPANILE = { x0: -2.4, y0: 48.0, x1: 5.6, y1: 56.0, alto: 38.5 };   // m, coordinate Blender: torre() in (-1.4, 49), lato 6, cima della croce a 37,85 m, un metro di margine per cornici e gronda
 export class Citta {
   // riquadro: lato in m dei riquadri della citta' (0 = i 4 quadranti), vedi chiaveRiquadro
   constructor(scena, base, texRidotte, riquadro = 0) { this.texRidotte = texRidotte;
@@ -840,8 +845,27 @@ export class Citta {
       if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
       return { m, box: m.geometry.boundingBox };
     }) : [];
+    if (this.riquadro > 0) this.preparaCampanile();
     this.preparaNascosta();
     return citta.children.length;
+  }
+
+  // Il campanile e' fatto di pezzi di materiali diversi (pietra, tetto, ferro della croce), riuniti con quelli delle case vicine: ogni
+  // riquadro spariva alla sua distanza e la croce, col tetto, restava sospesa. I suoi triangoli stanno in fondo all'indice di ogni
+  // riquadro: oltre la distanza di vista non si disegna nessuno (stesse draw call)
+  preparaCampanile() {
+    const { x0, y0, x1, y1, alto } = CAMPANILE; this.boxCampanile = new THREE.Box3(new THREE.Vector3(x0, 0, -y1), new THREE.Vector3(x1, alto, -y0));
+    this.pezziCampanile = [];
+    for (const { m } of this.riquadri) {
+      if (!m.geometry.index || !m.geometry.boundingBox.intersectsBox(this.boxCampanile)) continue;
+      const p = m.geometry.attributes.position, ind = m.geometry.index, a = ind.array, suoi = [], dentro = (i) => { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); return y > 0.3 && x > x0 && x < x1 && z > -y1 && z < -y0; }; let n = 0;
+      for (let i = 0; i < a.length; i += 3) {
+        if (dentro(a[i]) && dentro(a[i + 1]) && dentro(a[i + 2])) suoi.push(a[i], a[i + 1], a[i + 2]);
+        else { a[n] = a[i]; a[n + 1] = a[i + 1]; a[n + 2] = a[i + 2]; n += 3; }
+      }
+      if (!suoi.length) continue;
+      a.set(suoi, n); ind.needsUpdate = true; this.pezziCampanile.push({ g: m.geometry, senza: n, tutti: a.length });
+    }
   }
 
   // Citta' nascosta: il calcolo (src/calcola_nascosta.js, npm run nascosta) ha scritto, per ogni cella dove si puo' stare a piedi, i pezzi che si
@@ -889,6 +913,8 @@ export class Citta {
   limitaVista(pos, distanza) {
     let visibili = 0;
     if (this.merce) this.merce.mesh.visible = Math.hypot(pos.x, pos.z) <= distanza + MERCE_PIAZZA;
+    if (this.boxCampanile) { const via = this.boxCampanile.distanceToPoint(pos) > distanza;
+      if (via !== this.campanileVia) { this.campanileVia = via; for (const { g, senza, tutti } of this.pezziCampanile) g.setDrawRange(0, via ? senza : tutti); } }
     const u = this.insieme = this.nascostaFerma ? null : this.insiemeDa(pos);
     for (const { m, box, bit } of this.riquadri) { const lontano = box.distanceToPoint(pos);
       // un pezzo nascosto puo' fare un'ombra che si vede: i solidi la fanno con le tessere (citta.ombre, sempre complete), le

@@ -14,7 +14,7 @@ from mathutils.kdtree import KDTree
 RAD = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MOD = os.path.join(RAD, 'Blender', 'modelli', 'campagna'); TEX = os.path.join(MOD, 'textures')
 WEB = os.path.join(RAD, 'web', '_esportazione', 'campagna'); os.makedirs(os.path.join(WEB, 'sagome'), exist_ok=True)
-PROVA = 'prova' in sys.argv
+PROVA = 'prova' in sys.argv   # solo la versione da vicino in _prova_alberi.glb, senza immagini: pochi secondi
 # lobi: (x, y, z, rx, ry, rz) in metri; tronco = altezza libera dai rami; foglie = quante; fo = lato della foglia (m);
 # punta = raggio dei rametti; esp = legge degli spessori (piu' alto = tronco piu' sottile); carte = ciuffi da vicino
 SPECIE = {
@@ -99,25 +99,50 @@ def scheletro(P, rng, npr):
         N = M
     return N, padre, figli, R
 
-def legno(N, padre, figli, R, lati, minimo, salta=1):
-    """Tubi lungo i rami: da ogni biforcazione il ramo piu' grosso prosegue, gli altri ripartono dal centro."""
-    V, F, UV = [], [], []; pila = [0]; partenze = [(0, -1)] if len(figli[0]) == 1 else [(f, 0) for f in figli[0]]
+def legno(N, padre, figli, R, lati, minimo, salta=1, curvo=None):
+    """Tubi lungo i rami: da ogni biforcazione il ramo piu' grosso prosegue, gli altri nascono DENTRO il padre, un nodo prima
+    della biforcazione, ed escono dal suo fianco. 'salta' toglie nodi (versione da vicino) ma mai quelli da cui nasce un
+    ramo; dove il legno scende sotto 'minimo' il ramo non si tronca: si assottiglia e finisce a punta."""
+    V, F, UV = [], [], []; partenze = [(0, -1)] if len(figli[0]) == 1 else [(f, 0) for f in figli[0]]; catene = []; tieni = set()
     while partenze:
         i, da = partenze.pop(); catena = [da] if da >= 0 else []
+        if da > 0 and padre[da] > 0: catena.insert(0, padre[da])
+        tieni.update(catena); n0 = len(catena)
         while True:
-            catena.append(i); fs = [f for f in figli[i] if R[f] > minimo]
+            catena.append(i); fs = sorted((f for f in figli[i] if R[f] > minimo), key=lambda f: -R[f])
             if not fs: break
-            fs.sort(key=lambda f: -R[f]); partenze += [(f, i) for f in fs[1:]]; i = fs[0]
+            partenze += [(f, i) for f in fs[1:]]; i = fs[0]
+        catene.append((catena, n0))
+    if salta > 1:   # legno grosso, visto da vicino: le pieghe secche si distribuiscono su piu' nodi; i rami che ne nascono si spostano insieme
+        N = N.copy()
+        for catena, n0 in catene:
+            c = np.array(catena); w = np.clip((R[c] - 0.05) / 0.05, 0, 1)[1:-1, None] * 0.5; w[:max(n0 - 1, 0)] = 0
+            for _ in range(5): N[c[1:-1]] = N[c[1:-1]] * (1 - w) + (N[c[:-2]] + N[c[2:]]) * w / 2
+        curvo[:] = N   # posizioni vere, per i ciuffi (scansa)
+    for catena, n0 in catene:
         if len(catena) < 2: continue
-        if salta > 1: catena = catena[:1] + catena[1:-1][::salta] + catena[-1:]
-        P = N[catena]; r = R[catena].copy()
-        if da >= 0: r[0] = min(r[0], r[1] * 1.25)
-        k = max(3, int(lati(r[min(1, len(r) - 1)]))); u = Vector((1, 0, 0)); v0 = 0.0; base = len(V)
+        r = R[catena].copy(); P = N[catena].copy()
+        if n0 == 2:   # la base scivola gia' verso il lato da cui il ramo esce: si stacca dal padre poco a poco, senza gradino
+            t_ = P[1] - P[0]; t_ = t_ / (np.linalg.norm(t_) + 1e-9); l_ = P[2] - P[1]; l_ = l_ - t_ * l_.dot(t_); l_ = l_ / (np.linalg.norm(l_) + 1e-9); P[1] += l_ * 0.24 * r[1]; P[0] += l_ * 0.1 * r[0]
+        if n0: r[:n0] = np.minimum(r[:n0] * 0.66, r[n0] * np.array([0.7, 0.88])[-n0:])   # base affogata nel padre
+        if minimo:   # punta di pochi millimetri, dove prima il ramo era troncato (piu' in la' sbucherebbe dalla chioma)
+            m = max(1, min(3, len(catena) - n0 - 1)); r[-m:] = r[-m - 1] * np.linspace(1, 0.10, m + 1)[1:]
+        else: r[-1] *= 0.4
+        if salta > 1:
+            usa = [0] + [j for j in range(1, len(catena) - 1) if catena[j] in tieni or j < n0 + 1 or (j - 1) % salta == 0] + [len(catena) - 1]
+            r = r[usa]; P = P[usa]
+        if salta > 1 and r.max() > 0.07 and len(P) > 2:   # legno grosso, visto da vicino: le pieghe secche diventano curve
+            pp, rr = [P[0]], [r[0]]
+            for j in range(1, len(P)):
+                if r[j - 1] > 0.07: a_, b_ = P[max(j - 2, 0)], P[min(j + 1, len(P) - 1)]; pp.append((9 * (P[j - 1] + P[j]) - a_ - b_) / 16); rr.append((r[j - 1] + r[j]) / 2)
+                pp.append(P[j]); rr.append(r[j])
+            P, r = np.array(pp), np.array(rr)
+        rm = float(r.max()); k = max(3, int(lati(rm))); u = Vector((1, 0, 0)); v0 = 0.0; base = len(V)
         for j in range(len(P)):
             t = Vector(P[min(j + 1, len(P) - 1)] - P[max(j - 1, 0)]).normalized(); u = (u - t * u.dot(t)); u = u.normalized() if u.length > 1e-3 else t.orthogonal().normalized(); w = t.cross(u)
             if j: v0 += float(np.linalg.norm(P[j] - P[j - 1]))
             for a in range(k + 1):
-                an = 2 * math.pi * a / k; V.append(Vector(P[j]) + (u * math.cos(an) + w * math.sin(an)) * r[j]); UV.append((a / k * max(1, round(2 * math.pi * r[0] / 0.6)), v0 / 0.9))
+                an = 2 * math.pi * a / k; V.append(Vector(P[j]) + (u * math.cos(an) + w * math.sin(an)) * r[j]); UV.append((a / k * max(1, round(2 * math.pi * rm / 0.6)), v0 / 0.9))
             if j:
                 for a in range(k):
                     s = base + (j - 1) * (k + 1) + a; F.append((s, s + 1, s + k + 2, s + k + 1))
@@ -169,7 +194,23 @@ def emetti(mat, dist, minimo):
 
 def casella(sp, k, uu, vv): i = ATLANTE.index(sp); return (i % 4 + uu) / 4, (i // 4 * 2 + k + vv) / 4
 
-def carte(P, centri, cc, semi, lo, hi, rng, npr, sp):
+def scansa(p, n, s, rami):
+    """Un ciuffo di traverso su un ramo, da vicino, sembra una spaccatura: si stende lungo il ramo, sopra. Nessun numero casuale."""
+    for giro in range(6):
+        colpo = None
+        for a, b, r in rami:
+            if min((p - a).length, (p - b).length) > s * 1.5 + (b - a).length: continue
+            da, db = (a - p).dot(n), (b - p).dot(n)
+            if min(da, db) > r * 1.1 + 0.01 or max(da, db) < -r * 1.1 - 0.01: continue
+            t = min(1, max(0, da / (da - db))) if abs(da - db) > 1e-6 else 0.5; q = a.lerp(b, t)
+            if (q - p).length < s * 1.05 + r and (colpo is None or r > colpo[3]): colpo = (a, b, q, r)
+        if colpo is None: return p, n, True
+        a, b, q, r = colpo; d = (b - a).normalized(); m = n - d * n.dot(d)
+        if m.length < 0.2: m = Vector((0, 0, 1)) - d * d.z
+        if m.length < 0.2: m = (p - q) - d * (p - q).dot(d)
+        n = m.normalized(); n = -n if n.z < 0 else n; p = p + n * (r * 1.25 + 0.03 - (p - q).dot(n)) if giro < 4 else p + n * (r + 0.1)
+    return p, n, False
+def carte(P, centri, cc, semi, lo, hi, rng, npr, sp, rami=()):
     """Chioma da vicino: ciuffi (carte) sparsi dove stanno le foglie, normali a sfera e occlusione nei colori."""
     bm = bmesh.new(); uv = bm.loops.layers.uv.new('UVMap'); col = bm.loops.layers.float_color.new('AO'); ns = []
     if P.get('fini'):   # solo dove la chioma e' fitta: niente ciuffi isolati, che da vicino sembrano foglie staccate
@@ -178,7 +219,10 @@ def carte(P, centri, cc, semi, lo, hi, rng, npr, sp):
     else: scelti = npr.choice(len(centri), P['carte'], replace=False)
     for i in scelti:
         p = Vector(centri[i]); s = P['raggio'] * rng.uniform(0.85, 1.3); est = Vector([(p[j] - cc[j]) / semi[j] for j in range(3)]); est = est.normalized() if est.length > 1e-4 else Vector((0, 0, 1))
-        n = (Vector(npr.normal(size=3)).normalized() + est * 0.9).normalized(); t = n.cross(Vector(npr.normal(size=3))).normalized(); b = n.cross(t); k = rng.randrange(2); fl = rng.random() < .5; vs = []
+        n = (Vector(npr.normal(size=3)).normalized() + est * 0.9).normalized(); caso = Vector(npr.normal(size=3)); k = rng.randrange(2); fl = rng.random() < .5; vs = []
+        p, n, libero = scansa(p, n, s, rami)
+        if not libero: continue   # in mezzo a una forcella: pochi, la chioma li copre
+        t = n.cross(caso).normalized(); b = n.cross(t)
         for a, c, uu, vv in ((-1, -1, 0, 0), (1, -1, 1, 0), (1, 1, 1, 1), (-1, 1, 0, 1)):
             vs.append((bm.verts.new(p + t * a * s + b * c * s), casella(sp, k, 1 - uu if fl else uu, vv)))
         f = bm.faces.new([v for v, _ in vs])
@@ -236,6 +280,9 @@ def main():
             nome = f'{sp}_{var}'; rng = random.Random(nome); npr = np.random.default_rng(sum(map(ord, nome)) + 5)
             N, padre, figli, R = scheletro(P, rng, npr)
             g = 0.1 if P['h'] > 6 else 0.03
+            curvo = N.copy(); trova_rami = lambda: [(Vector(curvo[padre[i]]), Vector(curvo[i]), float(max(R[i], R[padre[i]]))) for i in range(1, len(N)) if R[i] > P['punta'] * (4.2 if P.get('fini') else 2.6)]
+            if PROVA:
+                mv = mesh(nome + '_tronco', *legno(N, padre, figli, R, lambda r: 9 if r > g else 5 if r > g * .35 else 3, P['punta'] * (4.2 if P.get('fini') else 2.6), 2, curvo), cort); o = bpy.data.objects.new(mv.name, mv); sc.collection.objects.link(o); vicini.append(o); continue
             me_l = mesh(nome + '_legno', *legno(N, padre, figli, R, lambda r: 16 if r > g else 7 if r > g * .3 else 4, 0.0), cort)
             V, F, UV, cen = foglie(P, N, padre, R, npr); me_f = mesh(nome + '_foglie', V, F, UV, mf)
             c = bpy.data.collections.new(nome); coll.append(c)
@@ -259,10 +306,11 @@ def main():
                 assert fatti == 2, nome; s2.collection.objects.unlink(o)
             for me, m in ((me_l, cort), (me_f, mf)): me.materials[0] = m
             lo, hi = np.percentile(cen, 2, 0), np.percentile(cen, 98, 0); cc = (lo + hi) / 2; semi = (hi - lo) / 2
-            mv = mesh(nome + '_tronco', *legno(N, padre, figli, R, lambda r: 9 if r > g else 5 if r > g * .35 else 3, P['punta'] * (4.2 if P.get('fini') else 2.6), 2), cort); mc = carte(P, cen, cc, semi, lo, hi, rng, npr, sp); mc.name = nome + '_chioma'
+            mv = mesh(nome + '_tronco', *legno(N, padre, figli, R, lambda r: 9 if r > g else 5 if r > g * .35 else 3, P['punta'] * (4.2 if P.get('fini') else 2.6), 2, curvo), cort); mc = carte(P, cen, cc, semi, lo, hi, rng, npr, sp, trova_rami()); mc.name = nome + '_chioma'
             for me in (mv, mc): o = bpy.data.objects.new(me.name, me); sc.collection.objects.link(o); vicini.append(o)
             info[nome] = dict(lato=round(float(lato), 3), cx=round(float((x0 + x1) / 2), 3), h=round(float(z1), 2), centro=[round(float(v), 3) for v in cc], semi=[round(float(v), 3) for v in semi], tri=[sum(len(p.vertices) - 2 for p in m.polygons) for m in (mv, mc)])
             print('ALBERO', nome, 'nodi', len(N), 'raggio tronco', round(float(R[1]), 2), info[nome], round(time.time() - t0, 1), 's', flush=True)
+    if PROVA: bpy.ops.export_scene.gltf(filepath=os.path.join(WEB, '_prova_alberi.glb'), export_format='GLB', export_materials='NONE', export_yup=True); return
     c, me = siepe(s2, cam2); coll.append(c); o = bpy.data.objects.new(me.name, me); sc.collection.objects.link(o); vicini.append(o)
     # ciuffi d'erba e fiori: tre carte incrociate alte 1 m (immagini di crea_foglie.py), solo per la scena di Blender
     for k in range(5):

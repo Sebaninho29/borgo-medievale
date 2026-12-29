@@ -282,8 +282,8 @@ export class Campagna {
       const N = (this.dati.piante[v] || []).length; if (!N) continue; this.veri[v] = [];
       for (const parte of siepe ? ['chioma'] : ['tronco', 'chioma']) {
         const o = mesh[`${v}_${parte}`]; if (!o) { console.warn('campagna: manca', v, parte); continue; }
-        const geo = inFloat(o.geometry).applyMatrix4(o.matrixWorld).scale(...PARI[v.split('_')[0]].scala), ch = parte === 'chioma'; if (!ch) geo.deleteAttribute('color'); else this.addolcisci(geo);
-        const mat = new THREE.MeshStandardMaterial(ch ? { map: foglie, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: 0.95, color: new THREE.Color().setRGB(0.83, 0.8, 0.64, THREE.LinearSRGBColorSpace).multiplyScalar(PARI[v.split('_')[0]].luce) } : { map: corteccia, roughness: 0.95, color: new THREE.Color().setRGB(0.86, 0.67, 0.49, THREE.LinearSRGBColorSpace) });
+        const geo = inFloat(o.geometry).applyMatrix4(o.matrixWorld).scale(...PARI[v.split('_')[0]].scala), ch = parte === 'chioma'; if (!ch) this.legnoInOmbra(geo, inFloat(mesh[`${v}_chioma`].geometry).applyMatrix4(mesh[`${v}_chioma`].matrixWorld).scale(...PARI[v.split('_')[0]].scala)); else this.addolcisci(geo);
+        const mat = new THREE.MeshStandardMaterial(ch ? { map: foglie, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: 0.95, color: new THREE.Color().setRGB(0.83, 0.8, 0.64, THREE.LinearSRGBColorSpace).multiplyScalar(PARI[v.split('_')[0]].luce) } : { map: corteccia, vertexColors: true, roughness: 0.95, color: new THREE.Color().setRGB(0.86, 0.67, 0.49, THREE.LinearSRGBColorSpace) });
         mat.name = `campagna_${parte}`; if (ch && dentro) mat.customProgramCacheKey = () => 'chioma_dentro'; mat.onBeforeCompile = (sh) => { ventoChioma(sh, 0, d.h); if (ch) fogliaPiatta(sh); if (ch && dentro) pulita(sh); };
         const im = new THREE.InstancedMesh(geo, mat, siepe ? N : Math.min(N, 220)); im.count = 0; im.visible = false; im.castShadow = true; im.receiveShadow = !ch; im.name = `campagna:${v}:${parte}`; im.raycast = () => {};
         im.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, ...(ch ? { map: foglie, alphaTest: 0.4 } : {}) }); im.customDepthMaterial.onBeforeCompile = (sh) => ventoChioma(sh, 0, d.h);
@@ -292,6 +292,18 @@ export class Campagna {
         this.citta.scena.add(im); this.veri[v].push(im);
       }
     }
+  }
+
+  // rami dentro la chioma: piu' scuri e verdastri quanto piu' ciuffi hanno attorno (chiari come il tronco, i pezzetti che
+  // spuntano fra le foglie sembravano rami staccati)
+  legnoInOmbra(geo, chioma) {
+    const p = geo.attributes.position, q = chioma.attributes.position, C = [], col = new Float32Array(p.count * 3); let lato = 0;
+    for (let i = 0; i < q.count; i += 4) { C.push([(q.getX(i) + q.getX(i + 2)) / 2, (q.getY(i) + q.getY(i + 2)) / 2, (q.getZ(i) + q.getZ(i + 2)) / 2]); lato += Math.hypot(q.getX(i) - q.getX(i + 1), q.getY(i) - q.getY(i + 1), q.getZ(i) - q.getZ(i + 1)); }
+    const r2 = (lato / C.length * 0.75) ** 2, quanti = new Float32Array(p.count);
+    for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); for (const c of C) if ((c[0] - x) ** 2 + (c[1] - y) ** 2 + (c[2] - z) ** 2 < r2) quanti[i]++; }
+    const tanti = [...quanti].filter((v) => v > 0).sort((a, b) => a - b), pieno = Math.max(2, tanti[Math.floor(tanti.length * 0.6)] || 2);
+    for (let i = 0; i < p.count; i++) { const a = THREE.MathUtils.smoothstep(quanti[i] / pieno, 0.1, 1); col[i * 3] = 1 - 0.68 * a; col[i * 3 + 1] = 1 - 0.58 * a; col[i * 3 + 2] = 1 - 0.68 * a; }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   }
 
   // chioma vera come il cartello che sostituisce: normali piu' verso l'alto (in controluce non diventa nera), occlusione leggera

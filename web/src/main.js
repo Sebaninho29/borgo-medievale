@@ -73,7 +73,8 @@ const LEGGERO = Q === 'basso' || Q === 'telefono';     // vento ridotto se gli f
 const AUDIO = parametri.get('audio') !== '0';
 const AUDIO_HZ_TELEFONO = 32000;
 // anteprima delle persone in piazza (src/persone.js), solo con ?persone=1: senza il parametro il modulo non si scarica
-const PERSONE = parametri.get('persone') === '1';
+// (mai nel preset telefono: decisione del 29/12/2026, il riferimento e' il PC)
+const PERSONE = parametri.get('persone') === '1' && Q !== 'telefono';
 opzioniCaricamento.cedi = !!qualita.attesa;            // caricamento a pezzi, collisioni e meshopt nei worker
 // distanza di vista (solo preset con 'vista', che ha anche 'attesa': nessun materiale si compila prima che il cielo
 // sia caricato e la nebbia col suo colore pronta, vedi avviaTutto). Le modifiche agli shader (nebbia.js, bordo delle
