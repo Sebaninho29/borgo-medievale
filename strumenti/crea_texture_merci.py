@@ -173,6 +173,16 @@ def frutto(a, b, punti=None, cima=(96, 78, 48), base=None, forza=1.0):
         c = misto(c, cima, .8 * sfuma(.9, .99, t))
         return misto(base, c, sfuma(.02, .12, t)) if base else c
     return f
+def zucca_fiasco(s, t):
+    """Buccia opaca di lagenaria: verde salvia, venature chiare dal fondo al collo che si spezzano in macchie, qualche graffio secco."""
+    c = misto((104, 118, 70), (128, 138, 88), morbido(s, t)); v = 0
+    for k in range(10):   # venature: dieci, ondulate, larghe in modo diverso
+        x = (k + .5) / 10 + .022 * math.sin(9 * t + 2.4 * k) + .03 * (N1(k * .13, t) - .5); d = abs((s - x + .5) % 1 - .5)
+        v = max(v, (1 - sfuma(.004, .017 + .009 * (k % 3), d)) * (.45 + .55 * sfuma(.35, .6, morbido(s + k * .17, t))))
+    c = misto(c, (178, 180, 134), .72 * v); c = misto(c, (166, 170, 124), .5 * sfuma(.55, .75, morbido(s, t, 1)) * (1 - v))
+    c = scala(c, .88 + .24 * N3(s, t)); c = misto(c, (150, 130, 88), .45 * sfuma(.6, .8, morbido(s, t + .37)))   # dove ha toccato terra
+    if N4(s, t) > .9: c = misto(c, (92, 92, 60), .4)
+    return misto(misto((150, 140, 96), c, sfuma(.0, .07, t)), (120, 112, 70), .7 * sfuma(.93, 1, t))
 def acino(a, b, pruina):
     def f(s, t):
         c = misto(a, b, morbido(s, t)); return misto(c, pruina, .1 + .6 * sfuma(.42, .8, morbido(s, t, 1)))
@@ -272,7 +282,7 @@ DISEGNI_P = dict(pane=crosta_pane('croce'), filone=crosta_pane('obliqui'), cavol
     grasso=lambda s, t: misto(carne_cruda(s, t), scala((196, 174, 136), .84 + .3 * morbido(s, t, 1)), sfuma(.05, .3, min(s, 1 - s, 1.3 * t, 1.3 * (1 - t)) + .1 * (morbido(s, t) - .5))), osso=lambda s, t: scala((206, 192, 164), .8 + .3 * morbido(s, t, 1)),
     paglia=paglia, picciolo=lambda s, t: scala((84, 62, 38), .7 + .6 * morbido(s, t, 1)), foglia=lambda s, t: scala(misto((66, 92, 44), (106, 126, 66), t), .75 + .5 * morbido(s, t, 1)),
     ombra=lambda s, t: scala((26, 20, 18), .8 + .4 * morbido(s, t)), formaggio_fresco=frutto((216, 206, 178), (196, 180, 142), None, cima=(204, 190, 156)),
-    lagenaria=frutto((150, 164, 104), (112, 136, 76), (170, 180, 128), cima=(96, 104, 58)), farina=polvere((226, 218, 200), (196, 184, 162), .3), lardo=lardo_avorio, salume=salume_scuro,
+    lagenaria=zucca_fiasco, farina=polvere((226, 218, 200), (196, 184, 162), .3), lardo=lardo_avorio, salume=salume_scuro,
     insalata=foglia_insalata, foglia_zucca=foglia_della_zucca, cotenna_lardo=cotenna_del_lardo, pane_b=crosta_infarinata('pane_b', (180, 124, 70), (106, 62, 34), .5),
     pane_c=crosta_infarinata('pane_c', (156, 104, 62), (84, 50, 32), .65),
     pasta=pasta)

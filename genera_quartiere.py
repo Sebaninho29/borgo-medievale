@@ -7330,6 +7330,7 @@ PROFILI = {   # (raggio, quota) dal basso in alto, misura 1 = raggio del pezzo
     'prosciutto': [(0, -1.5), (.36, -1.45), (.66, -1.12), (.78, -.6), (.72, -.1), (.52, .35), (.33, .72), (.21, 1.0), (.18, 1.15), (.23, 1.28), (.16, 1.38), (0, 1.4)],
     'salsiccia': [(0, -1.02), (.24, -1.0), (.8, -.78), (1, -.35), (1, .35), (.8, .78), (.24, 1.0), (0, 1.02)],
     'granello': [(0, -1), (.8, -.5), (.8, .5), (0, 1)],
+    'fiasca': [(0, -1.42), (.46, -1.44), (.84, -1.2), (1.03, -.72), (.97, -.22), (.66, .16), (.36, .44), (.27, .78), (.31, 1.12), (.37, 1.42), (.33, 1.68), (.17, 1.84), (0, 1.86)],   # la stessa zucca sul banco: ventre, strozzatura, collo lungo
     'lagenaria': [(0, -1.5), (.5, -1.42), (.95, -.95), (1.02, -.45), (.78, .02), (.42, .38), (.36, .62), (.5, .95), (.44, 1.25), (.2, 1.42), (.1, 1.55), (0, 1.56)],
 }
 _FORME = {}
@@ -7403,6 +7404,11 @@ def forma_pezzo(tipo, cella, q):
     elif tipo == 'salsiccia': f.giro([(a, b * 1.7) for a, b in PROFILI[tipo]], cella, *((16, 15) if q else (6, 5)))
     elif tipo == 'granello': f.giro([(a * .62, b) for a, b in PROFILI[tipo]], cella, 5, 4)
     elif tipo == 'lagenaria': f.giro(PROFILI[tipo], cella, *((18, 18) if q == 2 else (14, 11) if q else (8, 9)))
+    elif tipo == 'fiasca':   # zucca a fiasco in piedi: ventre a spicchi appena segnati, collo piegato da un lato, picciolo secco
+        piega = lambda z: .30 * max(0.0, z + .1) ** 1.7 * .42; b = len(f.V)
+        f.giro(PROFILI[tipo], cella, *((20, 20) if q == 2 else (9, 10)), lobi=lambda a, z: 1 + (.022 * np.cos(5 * a + .4) + .02 * np.cos(2 * a + 1)) * np.clip(.6 - z, 0, 1))
+        f.V[b:, 0] += [piega(z) for z in f.V[b:, 2]]; x = piega(1.84)
+        f.filo([(x - .02, 0, 1.76), (x + .02, 0, 1.98), (x + .11, .03, 2.2), (x + .26, .06, 2.34)], [.15, .085, .07, .095], 'picciolo', 6 if q == 2 else 3)
     elif tipo == 'ciambella':
         A, B = (20, 10) if q else (9, 5); a = np.arange(A) * 2 * math.pi / A; b = np.arange(B + 1) * 2 * math.pi / B - math.pi / 2
         R = .72 + .3 * np.cos(b)[:, None]; f.rete(np.stack([R * np.cos(a), R * np.sin(a), np.repeat(.3 * np.sin(b)[:, None], A, 1)], -1), cella, alto=True)
@@ -7575,8 +7581,9 @@ def banco_verdura(m):
         x = 1.42 + 0.036 * (i % 9) + g.uniform(-0.01, 0.01); z = 0.03 + 0.03 * (i // 9)
         m.tubo([(x, 0.84, z), (x + g.uniform(-.01, .01), 0.74, z), (x + g.uniform(-.02, .02), 0.62, z), (x, 0.52, 0.02)], [0.021, 0.019, 0.012, 0], 'carota', 10)
         for k in range(4): m.tubo([(x, .835, z), (x + g.uniform(-.02, .02), .89, z + .02), (x + g.uniform(-.045, .045), .95, z + g.uniform(-.01, .03))], [.003, .006, .001], 'erbe', 4)
-    for i in range(4):    # zucche a fiasco (lagenarie), verde chiaro
-        p.metti('lagenaria', 'lagenaria', T(1.92 + .155 * i, .72 + g.uniform(-.03, .03), .072) @ RZ(g.uniform(-.25, .25)) @ RX(math.radians(-88)) @ Matrix.Scale(g.uniform(.068, .08), 4))
+    for i in range(4):    # zucche a fiasco (lagenarie) in piedi, il collo piegato ognuna da una parte
+        dy, storta, s = g.uniform(-.03, .03), g.uniform(-.25, .25), g.uniform(.068, .08)   # stessi tre numeri di prima, nello stesso ordine
+        p.metti('fiasca', 'lagenaria', T(1.92 + .155 * i, .72 + dy, 1.42 * s) @ RY(storta * .3) @ RZ((.5, 2.7, -.4, 3.5)[i] + storta) @ Matrix.Scale(s, 4))
     m.M = m.base
     for x in (0.34, 0.5, 1.1, 1.95, 2.2):   # trecce di cipolle e d'aglio
         tipo = g.choice(('cipolla', 'aglio')); n = g.randint(8, 11); m.spago((x, 0.04, 2.06), (x, 0.04, 2.04 - 0.04 * n))
