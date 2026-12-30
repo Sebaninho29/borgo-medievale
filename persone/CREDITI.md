@@ -48,10 +48,15 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 | d1, donna con il velo | Female_Adult_06 | `f_idle_neutral_05` (dita di partenza da `f_idle_neutral_01`) |
 | u3, uomo anziano | testa Male_Adult_05 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_04` |
 | d4, donna giovane | testa e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_04` |
+| u4, garzone | testa Male_Adult_06 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_01` |
+| u5, mercante | testa Business_Male_07 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_04` |
+| d5, ortolana | testa Female_Adult_02 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_02` |
+| d6, ragazza | testa Female_Adult_15 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_01` |
 
 - Autori e licenza: **Microsoft Rocketbox Avatar Library**, github.com/microsoft/Microsoft-Rocketbox (commit 0943055),
   "Copyright (c) 2020 Microsoft", licenza MIT; testo in `LICENSE_Rocketbox_Microsoft.md` e, accanto ai modelli, in
   `web/public/persone/rocketbox/LICENSE.md` (avviso e testo vanno conservati insieme ai file).
+- Dal 30/12/2026 busto, maniche e collo di `d1` vengono da Female_Adult_17. Stessa fonte e stessa licenza MIT per tutti.
 - Conversione di partenza in GLB: ch-bas/rocketbox-threejs v0.3.0 (commit fe29e33), licenza MIT.
 - Modifiche del Borgo: vestiti adattati al Trecento (veste allungata, velo senza frange, tunica senza abbottonatura e
   colletto, calze aderenti), tinte e trame rifatte, trucco tolto, cintura, borsetta, scarpe e berretto nuovi (generati
@@ -59,7 +64,7 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 - Citazione chiesta dagli autori per usi di ricerca: Gonzalez-Franco M. et al. (2020), *The Rocketbox Library and the
   Utility of Freely Available Rigged Avatars*, Frontiers in Virtual Reality 1:561558, doi:10.3389/frvir.2020.561558.
 
-Nel sito sono SPENTE: si vedono solo con `?modelli=coppia`, `?modelli=u1` o `?modelli=d1`. Quando saranno accese per
+Nel sito sono SPENTE: si vedono solo con il parametro `?modelli=`. Quando saranno accese per
 tutti, vanno mostrati l'avviso "Copyright (c) 2020 Microsoft" e la licenza MIT.
 
 Credito da mostrare (facoltativo): "Persone create con MakeHuman/MPFB; vestiti di Rehman Polanski, MRT e del
