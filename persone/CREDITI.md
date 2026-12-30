@@ -49,6 +49,7 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 | u3, uomo anziano | testa Male_Adult_05 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_04` |
 | d4, donna giovane | testa e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_04` |
 | u4, garzone | testa Male_Adult_06 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_01` |
+| u4, garzone che cammina (`u4_cammina.glb`, dal 30/12/2026) | come u4 | attesa `m_idle_neutral_01`; passo `m_walk_neutral_02`; partenza `m_walk_start`; arresto `m_walk_stop` (anche specchiato); svolte `m_turn_left_120_to_walk` (a destra: la stessa, specchiata) |
 | u5, mercante | testa Business_Male_07 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_04` |
 | d5, ortolana | testa Female_Adult_02 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_02` |
 | d6, ragazza | testa Female_Adult_15 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_gestic_listen_sad_01` (dita di partenza da `f_idle_neutral_01`) |
@@ -61,11 +62,14 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 - Modifiche del Borgo: vestiti adattati al Trecento (veste allungata, velo senza frange, tunica senza abbottonatura e
   colletto, calze aderenti), tinte e trame rifatte, trucco tolto, cintura, borsetta, scarpe e berretto nuovi (generati
   dallo script), piedi fermi, mani a riposo dalla mano modello, dita piu' calme. Battito e sguardo calcolati nel sito.
+- Animazioni della camminata: stessa libreria, stesso commit e stessa licenza MIT. Modifiche: riportate sulla statura del
+  garzone, passo reso ripetibile, piedi fermi a terra calcolati nel sito, mani a riposo del modello approvato. La gonna della
+  tunica (forma, ossa, trama e pieghe, ricavate dalla stoffa della tunica) e il suo movimento (`web/src/gonna.js`) sono del Borgo.
 - Citazione chiesta dagli autori per usi di ricerca: Gonzalez-Franco M. et al. (2020), *The Rocketbox Library and the
   Utility of Freely Available Rigged Avatars*, Frontiers in Virtual Reality 1:561558, doi:10.3389/frvir.2020.561558.
 
-Nel sito sono SPENTE: si vedono solo con il parametro `?modelli=`. Quando saranno accese per
-tutti, vanno mostrati l'avviso "Copyright (c) 2020 Microsoft" e la licenza MIT.
+Nel sito sono ACCESE nei preset da PC (dal 30/12/2026), spente sul telefono e con `?persone=0`. Quando il sito viene
+pubblicato vanno mostrati l'avviso "Copyright (c) 2020 Microsoft" e la licenza MIT.
 
 Credito da mostrare (facoltativo): "Persone create con MakeHuman/MPFB; vestiti di Rehman Polanski, MRT e del
 Borgo; animazioni Quaternius; tutto CC0".

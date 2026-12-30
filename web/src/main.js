@@ -248,20 +248,37 @@ const segnalazioni = new Segnalazioni({ renderer, camera, vaiA, qualita: Q,
 // persone delle prove (PERSONE): caricate con la zona della piazza, prima che si entri; i piedi alla quota del suolo
 let persone = null;
 const _raggioGiu = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
-function quotaSuolo(x, y) {   // coordinate Blender; raggio dall'alto di 1,2 m (sotto i teli delle bancarelle)
+function quotaSuolo(x, y, senza = null) {   // 'senza': ostacolo da ignorare (il cilindro di chi cammina); coordinate Blender; raggio dall'alto di 1,2 m (sotto i teli delle bancarelle)
   _raggioGiu.origin.copy(daBlender(x, y, 1.2));
   let quota = null;
   for (const geo of citta.collisori) {
+    if (geo === senza) continue;
     const hit = geo.boundsTree?.raycastFirst(_raggioGiu, THREE.DoubleSide, 0, 3);
     if (hit && (quota === null || hit.point.y > quota)) quota = hit.point.y;
   }
   return quota;
 }
+const chiVisita = () => (window.__visitatore !== undefined ? window.__visitatore : segui || fermo ? null : giocatore.pos);   // per il garzone che cammina
+// ?segui=lato|dietro|davanti : la camera accompagna il garzone finche' non si preme un tasto per camminare (prova del 30/12/2026)
+let segui = ({ lato: [-100, 2.7, 1.25], dietro: [180, 3.2, 1.65], davanti: [0, 3.0, 1.35] })[parametri.get('segui')] ?? null;
+const _segui = { v: new THREE.Vector3(), m: new THREE.Vector3(), r: new THREE.Ray(), dir: null };
+function seguiGarzone(dt) {
+  const g = persone?.garzone?.(), t = giocatore.tasti; if (!g || !attivo && !BENCH) return;
+  if (t.KeyW || t.KeyA || t.KeyS || t.KeyD || t.ArrowUp || t.ArrowDown || t.ArrowLeft || t.ArrowRight) { segui = null; giocatore.pos.y = g.suolo + ALTEZZA_OCCHI + 0.02; return; }   // si torna ad altezza d'occhi, senno' i piedi finiscono sotto il suolo
+  const k = _segui, c = g.cammino; k.dir ??= c.dir; k.dir += Math.atan2(Math.sin(c.dir - k.dir), Math.cos(c.dir - k.dir)) * (1 - Math.exp(-dt / 0.9));
+  k.m.set(c.x, g.suolo + 1.0, -c.y); k.r.origin.copy(k.m);
+  const libero = (gradi) => { const a = k.dir + THREE.MathUtils.degToRad(gradi); let l = segui[1]; k.r.direction.set(Math.cos(a), 0, -Math.sin(a)); for (const q of [0.55, 1.0, 1.35]) { k.r.origin.y = g.suolo + q; for (const geo of citta.collisori) { if (geo === g.cil) continue; const h = geo.boundsTree?.raycastFirst(k.r, THREE.DoubleSide, 0, segui[1] + 0.35); if (h) l = Math.min(l, Math.max(1.1, h.distance - 0.35)); } } return l; };
+  k.lato ??= segui[0]; if (Math.abs(segui[0]) < 150 && libero(-k.lato) > libero(k.lato) + 0.7) k.lato = -k.lato;   // di lato: dal fianco dove c'e' piu' spazio, passandogli dietro
+  k.g ??= (k.lato + 360) % 360; k.g += ((k.lato + 360) % 360 - k.g) * (1 - Math.exp(-dt / 0.45));
+  const a = k.dir + THREE.MathUtils.degToRad(k.g), l = libero(k.g); k.v.set(Math.cos(a), 0, -Math.sin(a));
+  k.l = k.l === undefined ? l : k.l + (l - k.l) * (1 - Math.exp(-dt / (l < k.l ? 0.15 : 0.8)));
+  giocatore.pos.copy(k.m).addScaledVector(k.v, k.l).setY(g.suolo + segui[2]); giocatore.vel.set(0, 0, 0); camera.position.copy(giocatore.pos); camera.lookAt(k.m.x, k.m.y - 0.05, k.m.z);
+}
 async function caricaPersone() {
   if (!PERSONE) return;
   try {
     const m = await import('./modelli_pronti.js');
-    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo,
+    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita,
       aggiungiCollisore: (g, m) => citta.aggiungiCollisore(g, m) });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
   } catch (e) { console.warn('Persone non caricate', e); }
@@ -337,7 +354,7 @@ async function caricaGente() {
   if (!GENTE) return;
   try {
     const m = await import('./modelli_pronti.js');
-    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
+    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
       graduale: { prepara: preparaPersona, respiro: fotogramma, visibile: inVista, distanza: (p) => p.distanceTo(camera.position),
         ombra: (piede, quota, v) => v.copy(piede).addScaledVector(dirSole, -quota / dirSole.y).setY(piede.y + 0.05) } });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
@@ -512,6 +529,7 @@ function ciclo(t) {
   campagna.aggiorna(camera.position, dt);
   if (suoni) suoni.aggiorna(dt);
   if (persone) persone.aggiorna(dt);
+  if (segui && !percorso) seguiGarzone(dt);
   if (registra) uniformiVento.uTempo.value += registra.passo;   // test: tempo a passo fisso fra i fotogrammi salvati
   else if (!ventoFermo) uniformiVento.uTempo.value += dt;
   aggiornaVento(registra ? registra.passo : dt);
@@ -629,6 +647,15 @@ window.__sonda = (x, y) => {                           // diagnosi: cosa c'e' so
     normale: f.normal.toArray().map((v) => v.toFixed(2)), lato: h.face.normal.dot(r.ray.direction) > 0 ? 'retro' : 'fronte' };
 };
 if (BENCH) window.__scena = scena;   // test: accesso diretto alla scena
+if (BENCH) { window.__cameraPos = () => giocatore.pos.clone(); window.__gira = (yaw) => camera.rotation.set(0, THREE.MathUtils.degToRad(yaw), 0, 'YXZ'); }   // test: chi visita
+if (BENCH) window.__spazio = (x, y, max = 1) => {        // test: distanza (m) dall'ostacolo piu' vicino, fra 0,5 e 1,7 m da terra (coordinate Blender)
+  let d = max; const h = {}, p = new THREE.Vector3();
+  for (const q of [0.5, 0.8, 1.1, 1.4, 1.7]) for (const g of citta.collisori) {
+    p.copy(daBlender(x, y, q)); if (g.boundingBox.distanceToPoint(p) >= d) continue;
+    const r = g.boundsTree.closestPointToPoint(p, h, 0, Math.min(d, q - 0.12)); if (r && r.distance < d && r.point.y > 0.12) d = r.distance;
+  }
+  return d;
+};
 // test: n fotogrammi JPEG (data URL) a passo fisso di 'passo' secondi del vento
 window.__registra = (n, passo = 1 / 15, qualita = 0.88) => new Promise((ok) => { registra = { n, passo, qualita, fotogrammi: [], ok }; });
 // test: forza del vento (0 = fermo), tempo fermo, stato delle riduzioni
