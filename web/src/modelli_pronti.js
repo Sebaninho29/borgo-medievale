@@ -1,6 +1,7 @@
 // Persone Rocketbox (Copyright (c) 2020 Microsoft, licenza MIT: public/persone/rocketbox/LICENSE.md) rivestite da gente
-// comune del Trecento (dicembre 2026), solo con ?modelli=sette|coppia|<nome>: in piazza, vicino alla fontana. Senza il
-// parametro il modulo e i modelli non si scaricano. I .glb stanno in public/persone/rocketbox: ogni build li copia
+// comune del Trecento (dicembre 2026), in piazza. Nel borgo normale (preset da PC) si caricano tutte e sette dopo la
+// citta', una alla volta, e ognuna compare solo quando chi visita non la sta guardando (vedi 'graduale'); con
+// ?modelli=sette|coppia|<nome> si caricano prima di entrare (prove); con ?persone=0 e nel preset telefono mai. I .glb stanno in public/persone/rocketbox: ogni build li copia
 // nel sito da sola (crediti in persone/CREDITI.md).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -19,19 +20,21 @@ const MODELLI = [
   { nome: 'd5', altezza: 1.61, largo: 1.03 },    // ortolana con il fazzoletto di lino
   { nome: 'd6', altezza: 1.66, largo: 0.96 },    // ragazza con il fazzoletto annodato dietro la nuca
 ];
-const GRUPPI = { sette: ['u1', 'd6', 'u3', 'd4', 'u4', 'u5', 'd5'], coppia: ['u1', 'd6'] };
+export const GRUPPI = { sette: ['u1', 'd6', 'u3', 'd4', 'u4', 'u5', 'd5'], coppia: ['u1', 'd6'] };
 // ?modelli=sette e coppia: posto e punto guardato (coordinate Blender, metri), fase e velocita' del movimento. Le velocita'
 // diverse e le clip di durata diversa non li fanno mai tornare in sincronia
-const POSTI = {
+export const POSTI = {
   u1: { a: [-4.45, 1.95], guarda: [-4.95, 0.75], fase: 0.10, velocita: 1.00 },    // parlano vicino alla fontana
   d6: { a: [-4.95, 0.75], guarda: [-4.45, 1.95], fase: 0.55, velocita: 0.85 },    // lei ascolta: movimento d'ascolto, piu' lento
   d4: { a: [-8.82, 2.89], guarda: [-9.60, 3.45], fase: 0.30, velocita: 0.97 },    // davanti al banco delle stoffe
-  u3: { a: [-5.30, -2.90], guarda: [-4.10, 1.20], fase: 0.80, velocita: 0.88 },   // osserva la piazza
-  u4: { a: [-4.27, -6.69], guarda: [-2.60, -1.50], fase: 0.45, velocita: 0.91 },  // aspetta vicino al barile del pane
+  // i due verso Via Maestra (30/12/2026): 'guarda' = dove punta il corpo, di tre quarti; 'mira' = [x, y, quota] di cio' che
+  // osservano con testa e occhi
+  u3: { a: [11.00, 3.15], guarda: [11.55, 1.95], mira: [10.85, 1.45, 1.02], fase: 0.80, velocita: 0.88 },   // guarda la frutta del banco rosso
+  u4: { a: [12.75, -3.70], guarda: [14.20, -4.25], mira: [13.75, -4.85, 0.95], fase: 0.45, velocita: 0.91 },  // controlla il carico del carretto
   u5: { a: [-4.88, 8.59], guarda: [-3.20, 4.20], fase: 0.20, velocita: 0.85 },    // dietro il banco dei formaggi
   d5: { a: [-11.78, -0.57], guarda: [-7.20, -0.70], fase: 0.65, velocita: 0.90, pedana: 0.26 }, // dietro il banco delle verdure, sulla pedana: la merce arriva a 1,25 m
 };
-const INGOMBRO = 0.30;                       // raggio in metri del cilindro che ferma il visitatore
+export const INGOMBRO = 0.30;                       // raggio in metri del cilindro che ferma il visitatore
 const CENTRO = [4.9, 0.3], SGUARDO = [1.0, -0.35], PASSO = 1.05;   // coordinate Blender (x, y), metri
 const VERSO_ALTRO = 14;                      // nella coppia ognuno e' girato un po' verso l'altro (gradi)
 const BATTITO = [1.8, 6.5], DOPPIO = 0.14;   // secondi fra un battito e l'altro; quante volte ne segue subito un secondo
@@ -41,6 +44,8 @@ const PALPEBRE = { u1: 0.28, u3: 0.26, d4: 0.27, u4: 0.25, u5: 0.27, d5: 0.40, d
 // chi parla: testa e occhi cercano il viso dell'altro, con brevi sguardi altrove
 const COPPIA = { u1: 'd6', d6: 'u1' };
 const INSIEME = [5, 10], ALTROVE = [0.9, 2.0];   // secondi sul viso dell'altro e altrove
+const DA_LONTANO = 30, DISSOLVE = 2.5;       // oltre 30 m chi e' in vista compare lo stesso, sfumando in 2,5 s (piu' vicino aspetta)
+const VICINO = 1.2;                          // non compare addosso a chi visita (m)
 const VIVO = 0.15;                           // quanta parte del movimento registrato della testa resta mentre si guardano
 const COLLO = 0.35;                          // parte della rotazione fatta dal collo, il resto la fa la testa
 const CIELO_NEUTRO = 0.7;                    // 0 = luce del cielo com'e', 1 = del tutto grigia (solo sulle persone)
@@ -48,9 +53,12 @@ const CIELO_NEUTRO = 0.7;                    // 0 = luce del cielo com'e', 1 = d
 
 /** In ombra la luce del cielo tingeva di blu acceso anche la lana grigia: sulle persone la luce ambiente e' in parte neutra. */
 function cieloNeutro(m) {
-  const prima = m.onBeforeCompile, chiave = m.customProgramCacheKey?.bind(m);
+  const prima = m.onBeforeCompile, chiave = m.customProgramCacheKey?.bind(m), entra = m.userData.entra = { value: 1 };   // 0 = invisibile, 1 = intera
   m.onBeforeCompile = (s, r) => {
-    prima?.call(m, s, r);
+    prima?.call(m, s, r); s.uniforms.uEntra = entra;
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uEntra;')
+      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+      if (uEntra < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= uEntra) discard;`);
     s.fragmentShader = s.fragmentShader.replace('#include <aomap_fragment>', `#include <aomap_fragment>
       { vec3 alb = max(material.diffuseColor, vec3(0.002)), luce = reflectedLight.indirectDiffuse / alb;
         reflectedLight.indirectDiffuse = mix(luce, vec3(dot(luce, vec3(0.2126, 0.7152, 0.0722))), ${CIELO_NEUTRO.toFixed(2)}) * alb;
@@ -76,7 +84,7 @@ function sguardoVivo(radice, palpebre = 0) {
   const ossa = {}; radice.traverse((o) => { if (o.isBone && /_(Neck|Head)$/.test(o.name)) ossa[o.name.split('_')[1]] = o; });
   const qt = ossa.Head.getWorldQuaternion(new THREE.Quaternion()).invert();
   const avanti = new THREE.Vector3(0, 0, 1).applyQuaternion(qt), alto = new THREE.Vector3(0, 1, 0).applyQuaternion(qt), fianco = new THREE.Vector3(1, 0, 0).applyQuaternion(qt);
-  let altro = null, ferma = tra(INSIEME), via = false, scarto = [0, 0], testa = [0, 0], mira = null;   // scarto: dove vanno gli occhi rispetto al viso dell'altro
+  let collo = COLLO, altro = null, ferma = tra(INSIEME), via = false, scarto = [0, 0], testa = [0, 0], mira = null;   // scarto: dove vanno gli occhi rispetto al viso dell'altro
   let attesa = tra(BATTITO), t = -1, scatto = tra(FISSA), da = [0, 0], a = [0, 0], s = 1;
   const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), RAD = Math.PI / 180;
   const applica = (chiuso, x, y) => {
@@ -95,8 +103,8 @@ function sguardoVivo(radice, palpebre = 0) {
     const k = 1 - Math.exp(-dt / 0.16);                                   // la testa segue gli occhi con un attimo di ritardo
     testa = testa.map((v, i) => v + (scarto[i] * 0.55 - v) * k);
     const dy = entro(giro(yd + testa[0] - yf) * (1 - VIVO), 50), dp = entro((pd + testa[1] - pf) * (1 - VIVO), 25);
-    for (const [o, q] of [[ossa.Neck, COLLO], [ossa.Head, 1 - COLLO]]) {
-      const y = (yf + dy * (q === COLLO ? COLLO : 1)) * RAD;
+    for (const [o, q] of [[ossa.Neck, collo], [ossa.Head, 1 - collo]]) {
+      const y = (yf + dy * (o === ossa.Neck ? collo : 1)) * RAD;
       qc.setFromAxisAngle(asse.set(Math.cos(y), 0, -Math.sin(y)), -dp * q * RAD).multiply(q1.setFromAxisAngle(SU, dy * q * RAD));
       o.parent.getWorldQuaternion(qp); o.quaternion.premultiply(qp).premultiply(qc).premultiply(qp.invert()); o.updateWorldMatrix(false, true);
     }
@@ -106,7 +114,7 @@ function sguardoVivo(radice, palpebre = 0) {
     return mira;
   }
   return {
-    centro, guarda, conAltro(x) { altro = x; }, get altro() { return altro; }, get mira() { return mira; }, get via() { return via; },
+    centro, guarda, conAltro(x, c = COLLO) { altro = x; collo = c; }, get altro() { return altro; }, get mira() { return mira; }, get via() { return via; },
     forme: forme.length, occhi: occhi.length, applica,
     aggiorna(dt) {
       if (t < 0 && (attesa -= dt) <= 0) t = 0;
@@ -160,26 +168,51 @@ function pedana(alta, larga = 0.90, fonda = 0.66) {
   g.setAttribute('ao', new THREE.BufferAttribute(ao, 4)); return g;
 }
 
-export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore }) {
+// graduale (borgo normale): { prepara(oggetto), visibile(punti three, raggio), distanza(punto three), respiro() } da main.js.
+// Una persona alla volta si scarica, si prepara (shader e texture sulla GPU, a pezzi) e aspetta fuori scena; entra
+// quando nessuno dei suoi punti (corpo e ombra) e' in vista. La coppia entra insieme
+/** Ingombro esatto nella posa di riposo, a pezzi per non fermare i fotogrammi. */
+async function ingombro(radice, respiro) {
+  const box = new THREE.Box3(), v = new THREE.Vector3(), mesh = []; radice.traverse((o) => o.isMesh && mesh.push(o));
+  let n = 0;
+  for (const o of mesh) for (let i = 0; i < o.geometry.attributes.position.count; i++) {
+    if (respiro && ++n % 1500 === 0) await respiro();
+    box.expandByPoint(o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld));
+  }
+  return box;
+}
+
+export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore, graduale }) {
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
-  const scelto = new URLSearchParams(location.search).get('modelli'), mixer = [], sguardi = [], ostacoli = [];
+  if (graduale) {
+    MeshoptDecoder.useWorkers(1);   // decodifica fuori dal thread della pagina
+    loader.register((parser) => {   // le immagini di una persona una alla volta: tutte insieme fermano i fotogrammi per 30-40 ms
+      const tl = parser.textureLoader, carica1 = tl.load.bind(tl); let coda = Promise.resolve();
+      tl.load = (url, ok, avanza, ko) => { coda = coda.then(graduale.respiro).then(() => new Promise((fatto) => carica1(url, (t) => { ok(t); fatto(); }, avanza, (e) => { ko?.(e); fatto(); }))); };
+      return { name: 'immagini_in_fila' };
+    });
+  }
+  const scelto = graduale ? 'sette' : new URLSearchParams(location.search).get('modelli'), mixer = [], sguardi = [];
   const tutti = scelto in GRUPPI, elenco = MODELLI.filter((m) => (GRUPPI[scelto] ?? [scelto]).includes(m.nome));
   const gruppo = new THREE.Group(), pedane = []; gruppo.name = 'persone';
   const l = Math.hypot(...SGUARDO), lato = [SGUARDO[1] / l, -SGUARDO[0] / l];   // verso la destra di chi li guarda = sinistra loro
-  await Promise.all(elenco.map(async (p, i) => {
+  const attesa = [];   // graduale: gruppi pronti che aspettano di non essere visti
+  const costruisci = async (p, i) => {
+    const pezzi = [], miei = [];   // cio' che va in scena e gli ostacoli di questa persona
     const g = await loader.loadAsync(`${base}persone/rocketbox/${p.nome}.glb`);
     g.scene.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(g.scene, true), scala = p.altezza / (box.max.y - box.min.y);
+    const box = await ingombro(g.scene, graduale?.respiro), scala = p.altezza / (box.max.y - box.min.y);
     g.scene.traverse((o) => {
       if (!o.isMesh) return;
       o.castShadow = o.receiveShadow = true; o.frustumCulled = false;
+      if (o.isSkinnedMesh) o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.2);   // serve solo all'ordine di disegno: calcolarla costa 20 ms
       if (o.material.transparent) { o.material.transparent = false; o.material.alphaTest = 0.5; o.material.depthWrite = true; }   // capelli, ciglia
     });
     const materiali = new Set(); g.scene.traverse((o) => o.isMesh && materiali.add(o.material)); materiali.forEach(cieloNeutro);
     sguardi[i] = sguardoVivo(g.scene, PALPEBRE[p.nome]);
     const mx = new THREE.AnimationMixer(g.scene), clip = g.animations[0];
     if (clip) { const a = mx.clipAction(clip); const f = tutti ? POSTI[p.nome] : null; a.time = (f?.fase ?? i * 0.37 % 1) * clip.duration; a.timeScale = f?.velocita ?? 1; a.play(); }   // non tutti all'unisono
-    mixer.push(mx);
+    mixer[i] = mx;
     const d = (i - (elenco.length - 1) / 2) * PASSO, posto = tutti ? POSTI[p.nome] : null;
     const [x, y] = posto?.a ?? [CENTRO[0] - lato[0] * d, CENTRO[1] - lato[1] * d];
     const persona = new THREE.Group(); persona.name = `persona:${p.nome}`; persona.add(g.scene); persona.scale.set(scala * (p.largo ?? 1), scala, scala * (p.largo ?? 1));
@@ -187,17 +220,53 @@ export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore
     const su = posto?.pedana ?? 0;
     if (su) {
       const m = new THREE.Mesh(pedana(su), new THREE.MeshStandardMaterial({ color: 0x5f4a36, roughness: 0.9 })); m.name = 'pedana';
-      m.position.set(x, suolo, -y); m.castShadow = m.receiveShadow = true; scena.add(m); pedane.push(m); m.updateMatrixWorld(true);
-      const c = new THREE.BoxGeometry(0.66, su, 0.90).translate(x, suolo + su / 2, -y); c.boundsTree = new MeshBVH(c); c.computeBoundingBox(); ostacoli.push(c);
+      m.position.set(x, suolo, -y); m.castShadow = m.receiveShadow = true; pezzi.push([scena, m]); pedane.push(m); m.updateMatrixWorld(true);
+      const c = new THREE.BoxGeometry(0.66, su, 0.90).translate(x, suolo + su / 2, -y); c.boundsTree = new MeshBVH(c); c.computeBoundingBox(); miei.push(c);
     }
     persona.position.set(x, suolo + su - box.min.y * scala, -y);
     persona.rotation.y = Math.atan2(SGUARDO[0], -SGUARDO[1]) + (elenco.length > 1 ? (i ? -1 : 1) * VERSO_ALTRO * Math.PI / 180 : 0);
     if (posto) persona.rotation.y = Math.atan2(posto.guarda[0] - x, -(posto.guarda[1] - y));
-    gruppo.add(persona); if (tutti) ostacoli.push(ostacolo(x, suolo, -y, p.altezza + su));
-  }));
-  for (const g of ostacoli) aggiungiCollisore?.(g, 'lana');   // dopo: la quota del suolo si legge senza di loro
+    pezzi.push([gruppo, persona]); if (tutti) miei.push(ostacolo(x, suolo, -y, p.altezza + su));
+    if (posto?.mira) { const m = new THREE.Vector3(posto.mira[0], suolo + posto.mira[2], -posto.mira[1]); sguardi[i].conAltro({ centro: (v) => v.copy(m) }, 0); }   // collo fermo: girandolo, la veste buca il mantello sulla spalla
+    return { i, pezzi, miei, piede: new THREE.Vector3(x, suolo + su, -y), alta: p.altezza, materiali };
+  };
+  const inScena = (u) => {   // gli ostacoli per ultimi: la quota del suolo si legge senza di loro
+    for (const [dove, o] of u.pezzi) dove.add(o);
+    for (const g of u.miei) aggiungiCollisore?.(g, 'lana');
+    gruppo.updateMatrixWorld(true); attivi.push(u.i);
+    if (u.sfuma) { for (const m of u.materiali) m.userData.entra.value = 0; sfumano.push(u); }
+  };
+  const siGuardano = (i) => { const j = elenco.findIndex((q) => q.nome === COPPIA[elenco[i].nome]); if (j >= 0 && sguardi[j]) { sguardi[i].conAltro(sguardi[j]); sguardi[j].conAltro(sguardi[i]); } return j; };
+  const attivi = [];   // indici delle persone in scena
   scena.add(gruppo);
-  elenco.forEach((p, i) => { const j = elenco.findIndex((q) => q.nome === COPPIA[p.nome]); if (j >= 0) sguardi[i].conAltro(sguardi[j]); });
+  const carica = async () => {
+    if (!graduale) { const u = await Promise.all(elenco.map(costruisci)); u.forEach(inScena); u.forEach((x) => siGuardano(x.i)); return; }
+    const pronte = {};
+    for (const [i, p] of elenco.entries()) {
+      const u = pronte[i] = await costruisci(p, i);
+      for (const [, o] of u.pezzi) await graduale.prepara(o);
+      const j = siGuardano(i);
+      if (COPPIA[p.nome] === undefined) attesa.push([u]); else if (pronte[j]) attesa.push([pronte[j], u]);
+    }
+  };
+  const punti = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
+  const siVede = (u) => {   // corpo (piedi, vita, testa) e punta dell'ombra
+    [0.1, 0.55, 0.95].forEach((q, k) => punti[k].copy(u.piede).setY(u.piede.y + u.alta * q));
+    [0.4, 0.7, 1].forEach((q, k) => graduale.ombra(u.piede, u.alta * q, punti[3 + k]));
+    const d = graduale.distanza(u.piede), vista = graduale.visibile(punti, 0.6);
+    u.sfuma = vista && d > DA_LONTANO;
+    return d < VICINO || (vista && !u.sfuma);
+  };
+  let guardaTra = 0; const sfumano = [];
+  const faEntrare = (dt) => {   // al massimo un gruppo ogni 0,15 s
+    for (const u of [...sfumano]) {
+      let e = 1; for (const m of u.materiali) e = m.userData.entra.value = Math.min(1, m.userData.entra.value + dt / DISSOLVE);
+      if (e >= 1) sfumano.splice(sfumano.indexOf(u), 1);
+    }
+    if (!attesa.length || (guardaTra -= dt) > 0) return; guardaTra = 0.15;
+    const k = attesa.findIndex((us) => !us.some(siVede)); if (k >= 0) attesa.splice(k, 1)[0].forEach(inScena);
+  };
+  const finito = carica(); if (!graduale) await finito; else finito.then(() => { window.__personePronte = true; }, (e) => console.warn('Persone non caricate', e));
   let fermo = false;
   window.__personaGruppo = gruppo;   // prove
   window.__personaTempo = (t) => { fermo = t !== null; if (fermo) { for (const m of mixer) m.setTime(t); for (const s of sguardi) if (s.altro) s.applica(0, ...s.guarda(9)); } };
@@ -207,5 +276,5 @@ export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore
     let l = null; scena.traverse((o) => { if (!l && o.isMesh) l = [].concat(o.material).find((m) => m.name === 'legno_grezzo_web') ?? null; });
     if (l) { for (const m of pedane) m.material = l; pedane.length = 0; }
   };
-  return { gruppo, aggiorna(dt) { if (pedane.length) vestiPedane(); if (fermo) return; for (const m of mixer) m.update(dt); for (const s of sguardi) s.aggiorna(dt); } };
+  return { gruppo, aggiorna(dt) { if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return; for (const i of attivi) mixer[i].update(dt); for (const i of attivi) sguardi[i].aggiorna(dt); } };
 }

@@ -72,10 +72,12 @@ const LEGGERO = Q === 'basso' || Q === 'telefono';     // vento ridotto se gli f
 // non porta comunque frequenze oltre i ~16 kHz
 const AUDIO = parametri.get('audio') !== '0';
 const AUDIO_HZ_TELEFONO = 32000;
-// anteprima delle persone in piazza (src/persone.js), solo con ?persone=1: senza il parametro il modulo non si scarica
-// (mai nel preset telefono: decisione del 29/12/2026, il riferimento e' il PC)
-const MODELLI = parametri.has('modelli') && Q !== 'telefono';   // persone Rocketbox (src/modelli_pronti.js), spente senza ?modelli=...
-const PERSONE = (parametri.get('persone') === '1' || MODELLI) && Q !== 'telefono';
+// persone in piazza (src/modelli_pronti.js): accese nei preset da PC, mai nel preset telefono; ?persone=0 le spegne.
+// Si caricano dopo la citta' (caricaGente). Prove, caricate prima di entrare: ?modelli=... e ?persone=1 (vecchia
+// anteprima, src/persone.js)
+const MODELLI = parametri.has('modelli') && Q !== 'telefono';
+const PERSONE = (parametri.get('persone') === '1' || MODELLI) && parametri.get('persone') !== '0' && Q !== 'telefono';
+const GENTE = !PERSONE && parametri.get('persone') !== '0' && Q !== 'telefono';
 opzioniCaricamento.cedi = !!qualita.attesa;            // caricamento a pezzi, collisioni e meshopt nei worker
 // distanza di vista (solo preset con 'vista', che ha anche 'attesa': nessun materiale si compila prima che il cielo
 // sia caricato e la nebbia col suo colore pronta, vedi avviaTutto). Le modifiche agli shader (nebbia.js, bordo delle
@@ -244,7 +246,7 @@ if (parametri.get('pos')) {
 const segnalazioni = new Segnalazioni({ renderer, camera, vaiA, qualita: Q,
   sbloccaPuntatore: () => giocatore.controlli.isLocked && giocatore.controlli.unlock() });
 
-// persone (?persone=1): caricate con la zona della piazza, prima che si entri; i piedi alla quota del suolo
+// persone delle prove (PERSONE): caricate con la zona della piazza, prima che si entri; i piedi alla quota del suolo
 let persone = null;
 const _raggioGiu = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
 function quotaSuolo(x, y) {   // coordinate Blender; raggio dall'alto di 1,2 m (sotto i teli delle bancarelle)
@@ -262,6 +264,63 @@ async function caricaPersone() {
     const m = await (MODELLI ? import('./modelli_pronti.js') : import('./persone.js'));
     persone = await m.caricaPersone({ scena, base: BASE, telefono: Q === 'telefono', quotaSuolo,
       aggiungiCollisore: (g, m) => citta.aggiungiCollisore(g, m) });
+    window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
+  } catch (e) { console.warn('Persone non caricate', e); }
+}
+
+// persone del borgo normale (GENTE): dopo la citta' intera, una alla volta, senza bloccare i fotogrammi; modelli_pronti.js
+// le fa entrare in scena solo quando non sono in vista
+const fotogramma = () => new Promise((ok) => requestAnimationFrame(ok));
+const STRISCIA = 2 ** 18;   // pixel di texture mandati alla GPU in un fotogramma (una da 2048 tutta insieme ferma la pagina 40-90 ms)
+async function textureAPezzi(t) {
+  const img = t.image, w = img?.width, h = img?.height;
+  if (!(img instanceof ImageBitmap) || w * h <= STRISCIA || t.flipY || t.premultiplyAlpha) { await fotogramma(); renderer.initTexture(t); return; }
+  await fotogramma();
+  t.source.dataReady = false; renderer.initTexture(t); t.source.dataReady = true;   // solo lo spazio, vuoto
+  const g = renderer.getContext(), wt = renderer.properties.get(t).__webglTexture, righe = Math.max(1, Math.floor(STRISCIA / w));
+  const conTexture = (f) => { renderer.state.bindTexture(g.TEXTURE_2D, wt); f(); renderer.state.unbindTexture(); };
+  for (let y = 0; y < h; y += righe) {
+    const n = Math.min(righe, h - y), pezzo = await createImageBitmap(img, 0, y, w, n, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    await fotogramma();
+    conTexture(() => {
+      const st = renderer.state; st.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, false); st.pixelStorei(g.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      st.pixelStorei(g.UNPACK_COLORSPACE_CONVERSION_WEBGL, g.NONE); st.pixelStorei(g.UNPACK_ALIGNMENT, 4);
+      g.texSubImage2D(g.TEXTURE_2D, 0, 0, y, g.RGBA, g.UNSIGNED_BYTE, pezzo);
+    });
+    pezzo.close();
+  }
+  await fotogramma(); if (t.generateMipmaps) conTexture(() => g.generateMipmap(g.TEXTURE_2D));
+}
+async function preparaPersona(o) {   // shader (stessa variante del disegno vero), texture e geometria sulla GPU, un pezzo per fotogramma
+  renderer.setRenderTarget(composer.readBuffer);
+  const compila = renderer.compileAsync(o, camera, scena);
+  renderer.setRenderTarget(null); await compila;
+  const tex = new Set(), mesh = [];
+  o.traverse((x) => { if (x.isMesh) mesh.push(x); for (const m of [x.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) tex.add(v); });
+  for (const t of tex) await textureAPezzi(t);
+  // primo disegno sotto terra, una mesh alla volta: buffer e shader delle ombre si preparano qui e non quando compare
+  const y = o.position.y; o.position.y = y - 40; for (const m of mesh) m.visible = false;
+  scena.add(o);
+  for (const m of mesh) { await fotogramma(); m.visible = true; await fotogramma(); await fotogramma(); m.visible = false; }
+  scena.remove(o); for (const m of mesh) m.visible = true; o.position.y = y;
+}
+const _piramide = new THREE.Frustum(), _vp = new THREE.Matrix4(), _palla = new THREE.Sphere(), _raggioVista = new THREE.Ray();
+function inVista(punti, raggio) {   // almeno un punto dentro l'inquadratura e non coperto da case, banchi o terreno
+  camera.updateMatrixWorld(); _piramide.setFromProjectionMatrix(_vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  return punti.some((p) => {
+    if (!_piramide.intersectsSphere(_palla.set(p, raggio))) return false;
+    _raggioVista.origin.copy(camera.position); _raggioVista.direction.subVectors(p, camera.position);
+    const d = _raggioVista.direction.length() - 0.15; _raggioVista.direction.normalize();
+    return !citta.collisori.some((g) => g.boundsTree?.raycastFirst(_raggioVista, THREE.DoubleSide, 0, d));
+  });
+}
+async function caricaGente() {
+  if (!GENTE) return;
+  try {
+    const m = await import('./modelli_pronti.js');
+    persone = await m.caricaPersone({ scena, base: BASE, quotaSuolo, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
+      graduale: { prepara: preparaPersona, respiro: fotogramma, visibile: inVista, distanza: (p) => p.distanceTo(camera.position),
+        ombra: (piede, quota, v) => v.copy(piede).addScaledVector(dirSole, -quota / dirSole.y).setY(piede.y + 0.05) } });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
   } catch (e) { console.warn('Persone non caricate', e); }
 }
@@ -329,6 +388,7 @@ async function avvia() {
 // dopo l'ultima zona (tutti i preset): segnali per i test, controllo delle trappole, controllo degli fps
 async function borgoIntero(oggetti) {
   window.__tutto = { zone: citta.zoneCaricate, oggetti };
+  caricaGente();        // prima dei suoni nell'elenco, ma senza attenderla: non trattiene niente
   segnaBorgoIntero();   // i suoni si scaricano solo da qui: non rallentano il caricamento della citta'
   window.__alberi = () => ({ vicini: campagna.vicini, distanza: citta.distanzaAlberi });
   // ?trappole: controllo automatico dei punti da cui il giocatore non esce (src/trappole.js), risultato in __trappole
