@@ -8929,7 +8929,12 @@ def oggetti_scena(coll, facciate):
     for q in range(4):
         sacco(bm, rr(-0.8, 0.2), rr(-0.35, 0.35), Il['juta'], Mc @ T(0, 0, 0.45), rr(0, 3))
     cassetta(bm, 0.56, 0.42, 0.18, Il['legno_grezzo'], Mc @ T(0.35, -0.3, 0.7))
-    riempi(bm, 0.56, 0.42, 'cavolo', Il['cavolo'], Mc @ T(0.35, -0.3, 0.7))
+    # i cavoli sono quelli del banco delle verdure (Merce_carretto, da vicino e da lontano); il vecchio riempimento a sfere si
+    # calcola a vuoto: consuma gli stessi numeri e la sequenza casuale del borgo non cambia
+    vuoto = bmesh.new(); riempi(vuoto, 0.56, 0.42, 'cavolo', 0, Matrix.Identity(4)); vuoto.free()
+    p = Pezzi(Merce(random.Random(SEED + 990)))
+    riempi_vero(p, T(0.63, -0.09, 0.72), 'cavolo', ('cavolo',), 0.095, 0.26, 0.19, 0.2, tondo=False, forte=0.7)
+    p.oggetti("Merce_carretto", coll, Mc)
     # tavoli della locanda (casa sul lato nord piu' vicina al centro)
     nord = [f for f in facciate if (f[0] @ Vector((f[1] / 2, 0, 0))).y > PIAZZA_Y - 1]
     nord.sort(key=lambda f: abs((f[0] @ Vector((f[1] / 2, 0, 0))).x + 2.0))

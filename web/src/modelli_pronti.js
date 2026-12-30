@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { MeshBVH } from 'three-mesh-bvh';
+import { Compressore } from './texture_persone.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 // ============================== PARAMETRI ==============================
@@ -45,6 +46,7 @@ const PALPEBRE = { u1: 0.28, u3: 0.26, d4: 0.27, u4: 0.25, u5: 0.27, d5: 0.40, d
 const COPPIA = { u1: 'd6', d6: 'u1' };
 const INSIEME = [5, 10], ALTROVE = [0.9, 2.0];   // secondi sul viso dell'altro e altrove
 const DA_LONTANO = 30, DISSOLVE = 2.5;       // oltre 30 m chi e' in vista compare lo stesso, sfumando in 2,5 s (piu' vicino aspetta)
+const MARGINE_VISTA = 5;                     // raggio (m) attorno a una persona, ombra compresa: se e' tutto fuori vista sta ferma
 const VICINO = 1.2;                          // non compare addosso a chi visita (m)
 const VIVO = 0.15;                           // quanta parte del movimento registrato della testa resta mentre si guardano
 const COLLO = 0.35;                          // parte della rotazione fatta dal collo, il resto la fa la testa
@@ -59,6 +61,10 @@ function cieloNeutro(m) {
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uEntra;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
       if (uEntra < 1.0 && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) >= uEntra) discard;`);
+    // vesti: il rilievo si legge con le UV della texture unica, la direzione viene dalle UV originali (uv1); la ruvidezza e'
+    // in un'immagine di un solo canale (alleggerisci_persone.mjs, texture_persone.js)
+    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('vec3 mapN = texture2D( normalMap, vNormalMapUv )', 'vec3 mapN = texture2D( normalMap, vMapUv )'))
+      .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g', 'texelRoughness.r'));
     s.fragmentShader = s.fragmentShader.replace('#include <aomap_fragment>', `#include <aomap_fragment>
       { vec3 alb = max(material.diffuseColor, vec3(0.002)), luce = reflectedLight.indirectDiffuse / alb;
         reflectedLight.indirectDiffuse = mix(luce, vec3(dot(luce, vec3(0.2126, 0.7152, 0.0722))), ${CIELO_NEUTRO.toFixed(2)}) * alb;
@@ -182,8 +188,9 @@ async function ingombro(radice, respiro) {
   return box;
 }
 
-export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore, graduale }) {
+export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo, aggiungiCollisore, graduale }) {
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+  const compressore = Compressore.crea(renderer); if (compressore) loader.register((parser) => compressore.componente(parser));
   if (graduale) {
     MeshoptDecoder.useWorkers(1);   // decodifica fuori dal thread della pagina
     loader.register((parser) => {   // le immagini di una persona una alla volta: tutte insieme fermano i fotogrammi per 30-40 ms
@@ -204,8 +211,9 @@ export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore
     const box = await ingombro(g.scene, graduale?.respiro), scala = p.altezza / (box.max.y - box.min.y);
     g.scene.traverse((o) => {
       if (!o.isMesh) return;
-      o.castShadow = o.receiveShadow = true; o.frustumCulled = false;
-      if (o.isSkinnedMesh) o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.2);   // serve solo all'ordine di disegno: calcolarla costa 20 ms
+      o.castShadow = o.receiveShadow = true;
+      if (o.isSkinnedMesh) o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.2);   // tutta la persona in ogni posa: calcolarla costa 20 ms
+      if (o.material.metalness === 0) o.material.metalnessMap = null;
       if (o.material.transparent) { o.material.transparent = false; o.material.alphaTest = 0.5; o.material.depthWrite = true; }   // capelli, ciglia
     });
     const materiali = new Set(); g.scene.traverse((o) => o.isMesh && materiali.add(o.material)); materiali.forEach(cieloNeutro);
@@ -266,7 +274,10 @@ export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore
     if (!attesa.length || (guardaTra -= dt) > 0) return; guardaTra = 0.15;
     const k = attesa.findIndex((us) => !us.some(siVede)); if (k >= 0) attesa.splice(k, 1)[0].forEach(inScena);
   };
-  const finito = carica(); if (!graduale) await finito; else finito.then(() => { window.__personePronte = true; }, (e) => console.warn('Persone non caricate', e));
+  const finito = carica(); if (!graduale) { await finito; compressore?.chiudi(); } else finito.then(() => { compressore?.chiudi(); window.__personePronte = true; }, (e) => console.warn('Persone non caricate', e));
+  // chi non e' inquadrato (corpo e ombra, con margine) non si muove: il tempo si accumula e lo recupera appena torna in vista
+  const piramide = new THREE.Frustum(), vp = new THREE.Matrix4(), palla = new THREE.Sphere(new THREE.Vector3(), MARGINE_VISTA), fermi = [];
+  const inquadrato = (i) => { palla.center.copy(gruppo.children.find((p) => p.name === `persona:${elenco[i].nome}`).position); palla.center.y += 0.9; return piramide.intersectsSphere(palla); };
   let fermo = false;
   window.__personaGruppo = gruppo;   // prove
   window.__personaTempo = (t) => { fermo = t !== null; if (fermo) { for (const m of mixer) m.setTime(t); for (const s of sguardi) if (s.altro) s.applica(0, ...s.guarda(9)); } };
@@ -276,5 +287,8 @@ export async function caricaPersone({ scena, base, quotaSuolo, aggiungiCollisore
     let l = null; scena.traverse((o) => { if (!l && o.isMesh) l = [].concat(o.material).find((m) => m.name === 'legno_grezzo_web') ?? null; });
     if (l) { for (const m of pedane) m.material = l; pedane.length = 0; }
   };
-  return { gruppo, aggiorna(dt) { if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return; for (const i of attivi) mixer[i].update(dt); for (const i of attivi) sguardi[i].aggiorna(dt); } };
+  return { gruppo, aggiorna(dt) { if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return;
+    camera.updateMatrixWorld(); piramide.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const vivi = attivi.filter((i) => { fermi[i] = (fermi[i] ?? 0) + dt; return inquadrato(i); });
+    for (const i of vivi) mixer[i].update(fermi[i]); for (const i of vivi) { sguardi[i].aggiorna(fermi[i]); fermi[i] = 0; } } };
 }

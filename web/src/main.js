@@ -73,10 +73,9 @@ const LEGGERO = Q === 'basso' || Q === 'telefono';     // vento ridotto se gli f
 const AUDIO = parametri.get('audio') !== '0';
 const AUDIO_HZ_TELEFONO = 32000;
 // persone in piazza (src/modelli_pronti.js): accese nei preset da PC, mai nel preset telefono; ?persone=0 le spegne.
-// Si caricano dopo la citta' (caricaGente). Prove, caricate prima di entrare: ?modelli=... e ?persone=1 (vecchia
-// anteprima, src/persone.js)
+// Si caricano dopo la citta' (caricaGente); ?persone=1 e' il borgo normale. ?modelli=... = prove, caricate prima di entrare
 const MODELLI = parametri.has('modelli') && Q !== 'telefono';
-const PERSONE = (parametri.get('persone') === '1' || MODELLI) && parametri.get('persone') !== '0' && Q !== 'telefono';
+const PERSONE = MODELLI && parametri.get('persone') !== '0';
 const GENTE = !PERSONE && parametri.get('persone') !== '0' && Q !== 'telefono';
 opzioniCaricamento.cedi = !!qualita.attesa;            // caricamento a pezzi, collisioni e meshopt nei worker
 // distanza di vista (solo preset con 'vista', che ha anche 'attesa': nessun materiale si compila prima che il cielo
@@ -261,8 +260,8 @@ function quotaSuolo(x, y) {   // coordinate Blender; raggio dall'alto di 1,2 m (
 async function caricaPersone() {
   if (!PERSONE) return;
   try {
-    const m = await (MODELLI ? import('./modelli_pronti.js') : import('./persone.js'));
-    persone = await m.caricaPersone({ scena, base: BASE, telefono: Q === 'telefono', quotaSuolo,
+    const m = await import('./modelli_pronti.js');
+    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo,
       aggiungiCollisore: (g, m) => citta.aggiungiCollisore(g, m) });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
   } catch (e) { console.warn('Persone non caricate', e); }
@@ -272,7 +271,22 @@ async function caricaPersone() {
 // le fa entrare in scena solo quando non sono in vista
 const fotogramma = () => new Promise((ok) => requestAnimationFrame(ok));
 const STRISCIA = 2 ** 18;   // pixel di texture mandati alla GPU in un fotogramma (una da 2048 tutta insieme ferma la pagina 40-90 ms)
+const STRISCIA_BLOCCHI = 2 ** 20;   // byte di texture compressa mandati in un fotogramma
 async function textureAPezzi(t) {
+  if (t.isCompressedTexture) {   // gia' in blocchi 4x4 (texture_persone.js)
+    await fotogramma(); t.source.dataReady = false; renderer.initTexture(t); t.source.dataReady = true;
+    const g = renderer.getContext(), wt = renderer.properties.get(t).__webglTexture, f = formatoBlocchi(t); let mandati = 0;
+    for (const [l, { data, width, height }] of t.mipmaps.entries()) {
+      const bh = Math.ceil(height / 4), riga = data.byteLength / bh, passo = Math.max(1, Math.floor(STRISCIA_BLOCCHI / riga));
+      for (let y = 0; y < bh; y += passo) {
+        const n = Math.min(passo, bh - y); if ((mandati += n * riga) > STRISCIA_BLOCCHI) { await fotogramma(); mandati = n * riga; }
+        renderer.state.bindTexture(g.TEXTURE_2D, wt);
+        g.compressedTexSubImage2D(g.TEXTURE_2D, l, 0, y * 4, width, Math.min(n * 4, height - y * 4), f, data.subarray(y * riga, (y + n) * riga));
+        renderer.state.unbindTexture();
+      }
+    }
+    return;
+  }
   const img = t.image, w = img?.width, h = img?.height;
   if (!(img instanceof ImageBitmap) || w * h <= STRISCIA || t.flipY || t.premultiplyAlpha) { await fotogramma(); renderer.initTexture(t); return; }
   await fotogramma();
@@ -290,6 +304,11 @@ async function textureAPezzi(t) {
     pezzo.close();
   }
   await fotogramma(); if (t.generateMipmaps) conTexture(() => g.generateMipmap(g.TEXTURE_2D));
+}
+function formatoBlocchi(t) {   // costante WebGL del formato (il colore in sRGB, come lo alloca three)
+  const b = renderer.extensions.get('EXT_texture_compression_bptc'), r = renderer.extensions.get('EXT_texture_compression_rgtc');
+  if (t.format === THREE.RGBA_BPTC_Format) return t.colorSpace === THREE.SRGBColorSpace ? b.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT : b.COMPRESSED_RGBA_BPTC_UNORM_EXT;
+  return t.format === THREE.RED_GREEN_RGTC2_Format ? r.COMPRESSED_RED_GREEN_RGTC2_EXT : r.COMPRESSED_RED_RGTC1_EXT;
 }
 async function preparaPersona(o) {   // shader (stessa variante del disegno vero), texture e geometria sulla GPU, un pezzo per fotogramma
   renderer.setRenderTarget(composer.readBuffer);
@@ -318,7 +337,7 @@ async function caricaGente() {
   if (!GENTE) return;
   try {
     const m = await import('./modelli_pronti.js');
-    persone = await m.caricaPersone({ scena, base: BASE, quotaSuolo, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
+    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
       graduale: { prepara: preparaPersona, respiro: fotogramma, visibile: inVista, distanza: (p) => p.distanceTo(camera.position),
         ombra: (piede, quota, v) => v.copy(piede).addScaledVector(dirSole, -quota / dirSole.y).setY(piede.y + 0.05) } });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
