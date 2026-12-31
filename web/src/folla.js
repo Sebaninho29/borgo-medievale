@@ -1,4 +1,4 @@
-// PROVA DI FOLLA (31/12/2026), attiva solo con ?folla=N (N = persone in tutto, comprese le sette della piazza).
+// PROVA DI FOLLA (31/12/2026), attiva solo con ?folla=N (N = persone in tutto, comprese le otto fisse: sette in piazza e la guardia).
 // Copie provvisorie delle persone gia' approvate, con i vestiti tinti: servono a misurare quanta gente regge il sito, non a
 // restare. Geometrie, texture e shader sono quelli degli originali; ogni copia ha ossa, movimento, stoffa e sguardo suoi.
 // ?risparmio=0 = tutti calcolati a ogni fotogramma anche da lontano (per misurare quanto si risparmia).
@@ -16,7 +16,7 @@ const COPERTO = { da: 14, ogni: 0.12, largo: 1.3 };       // oltre 'da' m, chi e
 export const GIRI = [
   { nome: 'Via Maestra', punti: [[23, 1], [35, 1], [47, 1], [58, 5.5]] },
   { nome: 'Via degli Artigiani', punti: [[9, -15.5], [8, -27], [10, -37.5]] },
-  { nome: 'Ponte Est', punti: [[96, 12.5], [106, 14.4], [112, 15.5], [124, 17.7], [131, 19.1]] },
+  { nome: 'Ponte Est', punti: [[96, 12.5], [101, 14.2], [106, 15.35], [112, 15.7], [124, 17.7], [131, 19.1]] },
   { nome: 'Vicolo della Chiesa', punti: [[-10, 14], [-9.5, 26], [-9.5, 33.5], [-6, 41]] },
   { nome: 'Via dei Nobili', punti: [[-19, 10.5], [-31, 10.5], [-43, 13.5], [-55, 18]] },
   { nome: 'Ponte Sud', destra: 0.25, punti: [[12, -58.5], [12, -68], [11.2, -76], [9.8, -82], [8.9, -88], [7.8, -98.5], [7.1, -104]] },
@@ -70,7 +70,7 @@ function dati(giro, chi) {
 
 export async function creaFolla({ N, fonti, gruppo, camera, quotaSuolo, aggiungiCollisore, visitatore, respiro, altri, vista, spazio }) {
   const risparmio = new URLSearchParams(location.search).get('risparmio') !== '0', gente = [];
-  const nuovi = Math.max(0, N - 7), cammina = Math.min(GIRI.length, Math.max(0, Math.round(N * QUOTA_CAMMINA) - 2), nuovi), fermi = Math.min(POSTI_FOLLA.length, nuovi - cammina);
+  const nuovi = Math.max(0, N - 8), cammina = Math.min(GIRI.length, Math.max(0, Math.round(N * QUOTA_CAMMINA) - 2), nuovi), fermi = Math.min(POSTI_FOLLA.length, nuovi - cammina);
   const suoloIn = (x, y, senza, prima) => { const q = quotaSuolo(x, y, senza); return q === null || q < -0.2 ? prima ?? 0 : q; };   // fra un'asse e l'altra del ponte si vede il fossato
   const metti = (nome, i, posto, giro) => {
     const f = fonti[nome], radice = copiaScheletro(f.scena), mesh = [], materie = new Map(); radice.traverse((o) => o.isSkinnedMesh && mesh.push(o));

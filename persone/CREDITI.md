@@ -54,6 +54,7 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 | u5, mercante | testa Business_Male_07 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_04` |
 | d5, ortolana | testa Female_Adult_02 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_02` |
 | d6, ragazza | testa Female_Adult_15 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_gestic_listen_sad_01` (dita di partenza da `f_idle_neutral_01`) |
+| g1, guardia della Porta Est (dal 31/12/2026) | testa Business_Male_04 sul corpo di u4 (Male_Adult_15) | `m_idle_neutral_01`, rallentata; la mano che tiene la lancia parte da `f_umbrella_idle_01` |
 
 - Autori e licenza: **Microsoft Rocketbox Avatar Library**, github.com/microsoft/Microsoft-Rocketbox (commit 0943055),
   "Copyright (c) 2020 Microsoft", licenza MIT; testo in `LICENSE_Rocketbox_Microsoft.md` e, accanto ai modelli, in
@@ -66,6 +67,9 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 - Animazioni della camminata: stessa libreria, stesso commit e stessa licenza MIT. Modifiche: riportate sulla statura del
   garzone, passo reso ripetibile, piedi fermi a terra calcolati nel sito, mani a riposo del modello approvato. La gonna della
   tunica (forma, ossa, trama e pieghe, ricavate dalla stoffa della tunica) e il suo movimento (`web/src/gonna.js`) sono del Borgo.
+- Guardia: elmo, piastre, cubitiere, imbottitura, sopravveste, stemma (una torre merlata disegnata per il Borgo), cintura, spada,
+  fodero, guanti e lancia (forme e texture) sono generati dagli script del Borgo; nessun modello di terzi oltre a Rocketbox.
+  I riflessi dell'acciaio (`riflessi_porta.webp`) sono un panorama del Borgo stesso, preso alla Porta Est.
 - Citazione chiesta dagli autori per usi di ricerca: Gonzalez-Franco M. et al. (2020), *The Rocketbox Library and the
   Utility of Freely Available Rigged Avatars*, Frontiers in Virtual Reality 1:561558, doi:10.3389/frvir.2020.561558.
 

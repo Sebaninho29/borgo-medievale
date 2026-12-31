@@ -673,6 +673,19 @@ if (BENCH) window.__coperto = (a, b) => {   // test: fra due punti (coordinate B
   const p = daBlender(...a), v = daBlender(...b).sub(p), d = v.length() - 0.15, r = new THREE.Ray(p, v.normalize()); return citta.collisori.some((g) => !g.userData.persona && g.boundsTree?.raycastFirst(r, THREE.DoubleSide, 0, d));
 };
 if (BENCH) window.__spazio = spazioLibero;
+if (BENCH) window.__riflessi = (bx, by, bz, max = 8, L = 256) => {   // strumento: panorama di cio' che si vede da un punto, per i riflessi dell'armatura (riflessi_porta.webp); con ?persone=0
+  const n = 256, rt = new THREE.WebGLRenderTarget(n, n, { type: THREE.FloatType }), cam = new THREE.PerspectiveCamera(90, 1, 0.05, 600), o = daBlender(bx, by, bz), facce = [], H = L / 2, out = new Uint8ClampedArray(L * H * 4), d = new THREE.Vector3();
+  for (const [v, su] of [[[1, 0, 0], [0, 1, 0]], [[-1, 0, 0], [0, 1, 0]], [[0, 0, 1], [0, 1, 0]], [[0, 0, -1], [0, 1, 0]], [[0, 1, 0], [0, 0, 1]], [[0, -1, 0], [0, 0, 1]]]) {
+    cam.up.set(...su); cam.position.copy(o); cam.lookAt(o.x + v[0], o.y + v[1], o.z + v[2]); cam.updateMatrixWorld(true);
+    renderer.setRenderTarget(rt); renderer.render(scena, cam); const p = new Float32Array(n * n * 4); renderer.readRenderTargetPixels(rt, 0, 0, n, n, p); facce.push({ p, inv: cam.matrixWorldInverse.clone() });
+  }
+  renderer.setRenderTarget(null); const q = 2;   // q x q campioni per pixel; riga 0 = in basso (come la legge three)
+  for (let y = 0; y < H; y++) for (let x = 0; x < L; x++) { const c = [0, 0, 0];
+    for (let k = 0; k < q * q; k++) { const lo = ((x + (k % q + 0.5) / q) / L - 0.5) * 2 * Math.PI, la = ((y + ((k / q | 0) + 0.5) / q) / H - 0.5) * Math.PI;
+      for (const f of facce) { d.set(Math.cos(la) * Math.cos(lo), Math.sin(la), Math.cos(la) * Math.sin(lo)).transformDirection(f.inv); if (d.z >= 0) continue; const u = -d.x / d.z, v = -d.y / d.z; if (Math.abs(u) > 1 || Math.abs(v) > 1) continue;
+        const i = (Math.min(n - 1, (v + 1) / 2 * n | 0) * n + Math.min(n - 1, (u + 1) / 2 * n | 0)) * 4; for (let t = 0; t < 3; t++) c[t] += Math.min(max, f.p[i + t]) / (q * q); break; } }
+    for (let t = 0; t < 3; t++) out[(y * L + x) * 4 + t] = Math.sqrt(c[t] / max) * 255; out[(y * L + x) * 4 + 3] = 255; }
+  rt.dispose(); return Array.from(out); };
 // test: n fotogrammi JPEG (data URL) a passo fisso di 'passo' secondi del vento
 window.__registra = (n, passo = 1 / 15, qualita = 0.88) => new Promise((ok) => { registra = { n, passo, qualita, fotogrammi: [], ok }; });
 // test: forza del vento (0 = fermo), tempo fermo, stato delle riduzioni

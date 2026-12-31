@@ -7,7 +7,7 @@
 // Le UV originali restano in TEXCOORD_1: servono al rilievo per avere la stessa direzione e la stessa forza di prima.
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
-import { meshopt, resample, prune, dedup, weld, simplifyPrimitive } from '@gltf-transform/functions';
+import { meshopt, resample, prune, dedup, weld, simplifyPrimitive, compactPrimitive } from '@gltf-transform/functions';
 import { MeshoptEncoder, MeshoptDecoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import fs from 'node:fs';
@@ -18,14 +18,22 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 const d = await io.read(inp), R = d.getRoot(), buf = R.listBuffers()[0]; await d.transform(dedup(), prune(), weld());
 // teli molto fitti: meno triangoli, scarto massimo 0,15% della misura del telo (come nella versione approvata)
 for (const m of R.listMeshes()) for (const q of m.listPrimitives()) {
-  const n = q.getIndices().getCount() / 3, pan = /^(lino_|cappuccio|collo_|berretto)/.test(q.getMaterial().getName()), molto = /d[56]\.glb$/.test(out);
+  const n = q.getIndices().getCount() / 3, arma = /^(ferro|sopravveste)$/.test(q.getMaterial().getName()), pan = /^(lino_|cappuccio|collo_|berretto)/.test(q.getMaterial().getName()), molto = /d[56]\.glb$/.test(out);
+  const cv = q.getAttribute('COLOR_0');
+  if (cv) {   // piastre con luce e usura nei colori dei vertici: si semplifica senza perdere bordi e incavi
+    const P = q.getAttribute('POSITION'), N = q.getAttribute('NORMAL'), k = P.getCount(), pos = new Float32Array(k * 3), at = new Float32Array(k * 5), e = [];
+    for (let i = 0; i < k; i++) { P.getElement(i, e); pos.set(e.slice(0, 3), i * 3); cv.getElement(i, e); at.set([e[0], e[1]], i * 5); N.getElement(i, e); at.set(e.slice(0, 3), i * 5 + 2); }
+    const [ix] = MeshoptSimplifier.simplifyWithAttributes(new Uint32Array(q.getIndices().getArray()), pos, 3, at, 5, [0.25, 0.25, 0.15, 0.15, 0.15], null, Math.floor(n * 0.6) * 3, 0.0009, ['LockBorder']);
+    q.setIndices(q.getIndices().clone().setArray(ix)); compactPrimitive(q); continue;
+  }
+  if (arma) { simplifyPrimitive(q, { simplifier: MeshoptSimplifier, ratio: 0.55, error: 0.0003, lockBorder: true }); continue; }   // armatura: le piastre sono vicine fra loro, scarto massimo mezzo millimetro
   if (n > (molto ? 11000 : 12000) || (pan && n > 1500)) simplifyPrimitive(q, { simplifier: MeshoptSimplifier, ratio: pan ? (molto ? 0.47 : 0.45) : 0.4, error: 0.0015, lockBorder: true });
 }
 // una pelle sola: le ossa di tutti i pezzi devono avere la stessa posa di riposo
 const pelli = R.listSkins(), chiave = (s) => s.listJoints().map((j) => j.getName()).join(), ibm = (s) => s.getInverseBindMatrices().getArray();
 for (const s of pelli) { if (chiave(s) !== chiave(pelli[0])) throw new Error('ossa in ordine diverso'); const a = ibm(s), b = ibm(pelli[0]); for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 1e-5) throw new Error('posa di riposo diversa'); }
 const pezzi = []; for (const nd of R.listNodes()) if (nd.getMesh()) for (const p of nd.getMesh().listPrimitives()) pezzi.push({ nd, p, m: p.getMaterial(), nome: p.getMaterial().getName() });
-const testa = pezzi.filter((x) => /_head$/.test(x.nome)), ciglia = pezzi.filter((x) => /_opacity$/.test(x.nome)), metallo = pezzi.filter((x) => !x.m.getBaseColorTexture() && !/_opacity$/.test(x.nome)), vesti = pezzi.filter((x) => ![testa, ciglia, metallo].some((l) => l.includes(x)));
+const testa = pezzi.filter((x) => /_head$/.test(x.nome)), ciglia = pezzi.filter((x) => /_opacity$/.test(x.nome)), metallo = pezzi.filter((x) => !x.m.getBaseColorTexture() && !/_opacity$/.test(x.nome)), ferro = pezzi.filter((x) => x.nome === 'ferro'), vesti = pezzi.filter((x) => ![testa, ciglia, metallo, ferro].some((l) => l.includes(x)));   // ferro: elmo, spada e bottoni della guardia, metallo con le sue immagini
 const triPrima = pezzi.reduce((s, x) => s + x.p.getIndices().getCount() / 3, 0);
 
 // immagini: come prima al massimo 2048 per lato
@@ -62,7 +70,7 @@ const mv = await materiale('vesti', tela, D.L, D.A);
 // geometria: un pezzo solo, tutti gli attributi in virgola mobile (la compressione viene dopo)
 const unisci = (nome, l, mat, uvDi) => {
   const nv = l.reduce((s, x) => s + x.p.getAttribute('POSITION').getCount(), 0), ni = l.reduce((s, x) => s + x.p.getIndices().getCount(), 0);
-  const A = { POSITION: new Float32Array(nv * 3), NORMAL: new Float32Array(nv * 3), JOINTS_0: new (pelli[0].listJoints().length > 255 ? Uint16Array : Uint8Array)(nv * 4), WEIGHTS_0: new Float32Array(nv * 4) }, uv = new Float32Array(nv * 2), uv1 = new Float32Array(nv * 2), I = new Uint32Array(ni); let v = 0, i = 0;
+  const A = { POSITION: new Float32Array(nv * 3), NORMAL: new Float32Array(nv * 3), JOINTS_0: new (pelli[0].listJoints().length > 255 ? Uint16Array : Uint8Array)(nv * 4), WEIGHTS_0: new Float32Array(nv * 4), ...(l.every((x) => x.p.getAttribute('COLOR_0')) && { COLOR_0: new Float32Array(nv * 4) }) }, uv = new Float32Array(nv * 2), uv1 = new Float32Array(nv * 2), I = new Uint32Array(ni); let v = 0, i = 0;
   for (const x of l) { const e = [], n = x.p.getAttribute('POSITION').getCount();
     // telo dell'anziano e (31/12/2026) gonna del garzone: texture larga e bassa; con le due direzioni in scala diversa three.js spegnerebbe il rilievo di traverso (le pieghe)
     const tc = x.m.getBaseColorTexture(), lg = /telo_u3/.test(tc?.getName() ?? '') ? tc.getSize()[0] / tc.getSize()[1] : /out_gonna_colore|^gonna_colore/.test(tc?.getName() ?? '') ? GONNA_U4 : 1;
@@ -89,6 +97,10 @@ for (const x of ciglia) { const t = x.m.getBaseColorTexture(), u = x.p.getAttrib
   const q = (v, m) => Math.max(0, Math.min(m, v)), L = q(Math.floor(a[0] * w / 16 - 1) * 16, w), A = q(Math.floor(a[1] * h / 16 - 1) * 16, h), W = q(Math.ceil(b[0] * w / 16 + 1) * 16, w) - L, H = q(Math.ceil(b[1] * h / 16 + 1) * 16, h) - A;
   const nt = d.createTexture('ciglia').setMimeType('image/webp').setImage(new Uint8Array(await s.extract({ left: L, top: A, width: W, height: H }).webp({ quality: 92, alphaQuality: 100 }).toBuffer())), nu = u.clone(); for (let i = 0; i < nu.getCount(); i++) { nu.getElement(i, e); nu.setElement(i, [(e[0] * w - L) / W, (e[1] * h - A) / H]); } x.p.setAttribute('TEXCOORD_0', nu);
   for (const o of ['getNormalTexture', 'getMetallicRoughnessTexture']) if (x.m[o]()) console.log('ciglia: anche', o); x.m.setBaseColorTexture(nt); }
+if (ferro.length) {   // un pezzo solo, metallico
+  const T = await Promise.all(texDi(ferro[0].m).map(crude)), k = ferro[0].m.getMetallicFactor(), mf = (await materiale('ferro', T.map((t) => t.d), T[0].w, T[0].h)).setMetallicFactor(k), n = d.createNode('ferro').setMesh(d.createMesh('ferro').addPrimitive(unisci('ferro', ferro, mf, (x, e) => [e[0], e[1]]))).setSkin(pelli[0]);
+  (ferro[0].nd.getParentNode?.() ?? R.listScenes()[0]).addChild(n); for (const x of ferro) { const M = x.nd.getMesh(); M?.removePrimitive(x.p); if (M && !M.listPrimitives().length) x.nd.setMesh(null).setSkin(null); }
+}
 // nodi: vesti al posto del primo pezzo vestito, tutti con la prima pelle
 const casa = vesti[0].nd.getParentNode?.() ?? null, nv = d.createNode('vesti').setMesh(d.createMesh('vesti').addPrimitive(qv)).setSkin(pelli[0]); (casa ?? R.listScenes()[0]).addChild(nv);
 for (const x of vesti) { const M = x.nd.getMesh(); M?.removePrimitive(x.p); if (M && !M.listPrimitives().length) { x.nd.setMesh(null).setSkin(null); } }

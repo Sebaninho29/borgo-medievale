@@ -1,5 +1,5 @@
 // Persone Rocketbox (Copyright (c) 2020 Microsoft, licenza MIT: public/persone/rocketbox/LICENSE.md) rivestite da gente
-// comune del Trecento (dicembre 2026), in piazza. Nel borgo normale (preset da PC) si caricano tutte e sette dopo la
+// comune del Trecento (dicembre 2026), in piazza. Nel borgo normale (preset da PC) si caricano tutte e otto dopo la
 // citta', una alla volta, e ognuna compare solo quando chi visita non la sta guardando (vedi 'graduale'); con
 // ?modelli=sette|coppia|<nome> si caricano prima di entrare (prove); con ?persone=0 e nel preset telefono mai. I .glb stanno in public/persone/rocketbox: ogni build li copia
 // nel sito da sola (crediti in persone/CREDITI.md).
@@ -22,8 +22,9 @@ const MODELLI = [
   { nome: 'u5', altezza: 1.74, largo: 1.03 },    // mercante robusto con la veste lunga e il berretto
   { nome: 'd5', altezza: 1.61, largo: 1.03 },    // ortolana con il fazzoletto di lino
   { nome: 'd6', altezza: 1.66, largo: 0.96 },    // ragazza con il fazzoletto annodato dietro la nuca
+  { nome: 'g1', altezza: 1.7735 },               // guardia della Porta Est in armatura (elmo compreso; la stessa scala del corpo di prima)
 ];
-export const GRUPPI = { sette: ['u1', 'd6', 'u3', 'd4', 'u4', 'u5', 'd5'], coppia: ['u1', 'd6'] };
+export const GRUPPI = { sette: ['u1', 'd6', 'u3', 'd4', 'u4', 'u5', 'd5', 'g1'], coppia: ['u1', 'd6'] };
 // ?modelli=sette e coppia: posto e punto guardato (coordinate Blender, metri), fase e velocita' del movimento. Le velocita'
 // diverse e le clip di durata diversa non li fanno mai tornare in sincronia
 export const POSTI = {
@@ -36,6 +37,7 @@ export const POSTI = {
   u4: { a: [12.75, -3.70], guarda: [14.20, -4.25], mira: [13.75, -4.85, 0.95], fase: 0.45, velocita: 0.91 },  // controlla il carico del carretto
   u5: { a: [-4.88, 8.59], guarda: [-3.20, 4.20], fase: 0.20, velocita: 0.85 },    // dietro il banco dei formaggi
   d5: { a: [-11.78, -0.57], guarda: [-7.20, -0.70], fase: 0.65, velocita: 0.90, pedana: 0.26 }, // dietro il banco delle verdure, sulla pedana: la merce arriva a 1,25 m
+  g1: { a: [106.40, 13.50], guarda: [109.0, 15.6], fase: 0.35, velocita: 0.72, lontano: 12 },   // Porta Est, sul selciato appena oltre lo spigolo sud dell'arco, a mezzo metro dal filo del muro: chi entra la vede subito (lontano: compare sfumando gia' oltre 12 m, perche' dal ponte si guarda proprio li')
 };
 export const INGOMBRO = 0.30;                       // raggio in metri del cilindro che ferma il visitatore
 const STRETTO = 0.20 / INGOMBRO;                     // garzone fermo con il visitatore a ridosso: quanto si stringe il cilindro
@@ -44,7 +46,7 @@ const VERSO_ALTRO = 14;                      // nella coppia ognuno e' girato un
 const BATTITO = [1.8, 6.5], DOPPIO = 0.14;   // secondi fra un battito e l'altro; quante volte ne segue subito un secondo
 const FISSA = [0.5, 3.2];                    // secondi in cui gli occhi restano fermi su un punto
 const OCCHI = [7, 3];                        // ampiezza dei movimenti degli occhi (gradi: di lato, in altezza)
-export const PALPEBRE = { u1: 0.28, u3: 0.26, d4: 0.27, u4: 0.25, u5: 0.27, d5: 0.40, d6: 0.26 };   // quanto sono abbassate a riposo (0 = spalancate, 1 = chiuse)
+export const PALPEBRE = { u1: 0.28, u3: 0.26, d4: 0.27, u4: 0.25, u5: 0.27, d5: 0.40, d6: 0.26, g1: 0.27 };   // quanto sono abbassate a riposo (0 = spalancate, 1 = chiuse)
 // chi parla: testa e occhi cercano il viso dell'altro, con brevi sguardi altrove
 const COPPIA = { u1: 'd6', d6: 'u1' };
 const INSIEME = [5, 10], ALTROVE = [0.9, 2.0];   // secondi sul viso dell'altro e altrove
@@ -53,13 +55,16 @@ const MARGINE_VISTA = 5;                     // raggio (m) attorno a una persona
 const VICINO = 1.2;                          // non compare addosso a chi visita (m)
 const VIVO = 0.15;                           // quanta parte del movimento registrato della testa resta mentre si guardano
 const COLLO = 0.35;                          // parte della rotazione fatta dal collo, il resto la fa la testa
+const BLU_IN_OMBRA = 1.65;                   // sopravveste della guardia: luce d'ambiente moltiplicata, solo sul blu (al sole cambia poco)
+const FERRO = { riflessi: 1.0, neutro: 0.65 };      // armatura: forza dei riflessi del posto (pietra, selciato, cielo: riflessi_porta.webp) e quanto se ne toglie il colore
+const BLU_AL_SOLE = [0.95, 0.84, 0.60];      // sopravveste: luce diretta del sole moltiplicata, solo sul blu (stoffa tinta, meno accesa); in ombra non cambia
 const CIELO_NEUTRO = 0.7;                    // 0 = luce del cielo com'e', 1 = del tutto grigia (solo sulle persone)
 // =======================================================================
 
 /** In ombra la luce del cielo tingeva di blu acceso anche la lana grigia: sulle persone la luce ambiente e' in parte neutra. */
-function cieloNeutro(m) {
+function cieloNeutro(m, panno = 1) {   // panno: quanta luce d'ambiente in piu' sul panno blu (guardia), che in ombra sarebbe quasi nero
   const prima = m.onBeforeCompile, chiave = m.customProgramCacheKey?.bind(m), entra = m.userData.entra = { value: 1 };   // 0 = invisibile, 1 = intera
-  m.onBeforeCompile = (s, r) => {
+  const ferro = m.name === 'ferro'; m.onBeforeCompile = (s, r) => {
     prima?.call(m, s, r); s.uniforms.uEntra = entra;
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uEntra;')
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
@@ -68,13 +73,28 @@ function cieloNeutro(m) {
     // in un'immagine di un solo canale (alleggerisci_persone.mjs, texture_persone.js)
     s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('vec3 mapN = texture2D( normalMap, vNormalMapUv )', 'vec3 mapN = texture2D( normalMap, vMapUv )'))
       .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace('texelRoughness.g', 'texelRoughness.r'));
+    if (ferro || panno !== 1) {   // guardia: le ombre leggono 5 punti ruotati a caso per pixel: sul metallo e sul cuoio lisci la grana si vede come un retino. Qui 16 punti fissi
+      const pezzo = THREE.ShaderChunk.shadowmap_pars_fragment, da = pezzo.indexOf('float phi = interleavedGradientNoise'), a = pezzo.indexOf(') * 0.2;', da);
+      if (da < 0 || a < 0) throw new Error('ferro: shadowmap_pars_fragment di three cambiato');
+      s.fragmentShader = s.fragmentShader.replace('#include <shadowmap_pars_fragment>', () => `${pezzo.slice(0, da)}shadow = 0.0;
+				for ( int k = 0; k < 16; k ++ ) shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( k, 16, 0.0 ) * radius, shadowCoord.z ) );
+				shadow *= 0.0625;${pezzo.slice(a + 8)}`);
+    }
+    if (ferro) s.fragmentShader = s.fragmentShader.replace('#include <color_fragment>', 'diffuseColor.rgb *= mix(0.45, 1.0, smoothstep(0.0, 0.5, vColor.r)) * (1.0 + 0.30 * vColor.g);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor + 0.22 * (1.0 - smoothstep(0.0, 0.5, vColor.r)) - 0.14 * vColor.g, 0.2, 1.0);');
     s.fragmentShader = s.fragmentShader.replace('#include <aomap_fragment>', `#include <aomap_fragment>
       { vec3 alb = max(material.diffuseColor, vec3(0.002)), luce = reflectedLight.indirectDiffuse / alb;
         reflectedLight.indirectDiffuse = mix(luce, vec3(dot(luce, vec3(0.2126, 0.7152, 0.0722))), ${CIELO_NEUTRO.toFixed(2)}) * alb;
+${panno === 1 ? '' : `        float blu = smoothstep(1.8, 3.0, alb.b / (alb.r + 0.001)); reflectedLight.indirectDiffuse *= mix(1.0, ${panno.toFixed(2)}, blu); reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(${BLU_AL_SOLE.join(', ')}), blu);
+`}${ferro ? `        { vec3 rif = reflectedLight.indirectSpecular; float luce1 = vColor.r;   // colori dei vertici: r = luce che arriva (incavi scuri), g = bordo consumato
+          reflectedLight.indirectSpecular = mix(rif, vec3(dot(rif, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.02, 1.0, 0.96), ${FERRO.neutro.toFixed(2)}) * smoothstep(0.0, 0.55, luce1);
+          reflectedLight.indirectDiffuse *= luce1; }
+` : ''}
         // capelli del tutto opachi (ruvidezza 1): niente riflesso grigio in controluce
         float opaco = 1.0 - 0.9 * smoothstep(0.985, 1.0, roughnessFactor); reflectedLight.directSpecular *= opaco; reflectedLight.indirectSpecular *= opaco; }`);
   };
-  m.customProgramCacheKey = () => `${chiave?.() ?? ''}|cieloNeutro`;
+  if (ferro) m.vertexColors = true;
+  m.customProgramCacheKey = () => `${chiave?.() ?? ''}|cieloNeutro${panno}${ferro}`;
   m.needsUpdate = true;
 }
 
@@ -194,6 +214,23 @@ function pedana(alta, larga = 0.90, fonda = 0.66) {
 // graduale (borgo normale): { prepara(oggetto), visibile(punti three, raggio), distanza(punto three), respiro() } da main.js.
 // Una persona alla volta si scarica, si prepara (shader e texture sulla GPU, a pezzi) e aspetta fuori scena; entra
 // quando nessuno dei suoi punti (corpo e ombra) e' in vista. La coppia entra insieme
+/** Lancia della guardia: asta di frassino e punta a foglia di ferro. In piedi nell'origine, alta LANCIA.lunga; metri. */
+const LANCIA = { lunga: 2.25, raggio: 0.0165 };
+const IN_MANO = { x: -0.262, y: -0.262, raggio: 0.0145 * 0.975 };   // dove sta l'asta rispetto alla persona (m nel modello), dalla posa approvata (posa_b.json)
+function lancia(raggio = LANCIA.raggio) {
+  const V2 = (r, y) => new THREE.Vector2(r, y), R = raggio, L = LANCIA.lunga, P = L - 0.30, asta = new THREE.LatheGeometry([V2(0.0001, 0.045), V2(R * 0.95, 0.045), V2(R, 0.7), V2(R * 0.97, 1.4), V2(R * 0.88, P)], 14), p = asta.attributes.position, uv = asta.attributes.uv;
+  for (let i = 0; i < p.count; i++) { const y = p.getY(i), a = uv.getX(i); p.setX(i, p.getX(i) + Math.sin(y * 2.3) * 0.003); p.setZ(i, p.getZ(i) + Math.sin(y * 1.7 + 1) * 0.0025); uv.setXY(i, a * 0.10 + 0.31, y); }
+  asta.computeVertexNormals(); const ao = new Float32Array(p.count * 4); for (let i = 0; i < p.count; i++) ao.set([0.92, 0.502, 0, 0], i * 4); asta.setAttribute('ao', new THREE.BufferAttribute(ao, 4));
+  const ghiera = new THREE.LatheGeometry([V2(0.0001, 0), V2(0.006, 0.004), V2(R * 1.12, 0.05), V2(R * 1.12, 0.085), V2(R * 0.9, 0.087)], 14), gorbia = new THREE.LatheGeometry([V2(R * 0.9, P - 0.101), V2(R * 1.08, P - 0.10), V2(R * 1.02, P - 0.02), V2(0.0085, P + 0.045), V2(0.006, P + 0.06)], 14);
+  const N = 14, pos = [], idx = [];   // lama: sezione a losanga che si allarga e si chiude in punta
+  for (let i = 0; i <= N; i++) { const t = i / N, w = 0.0065 + 0.0245 * Math.sin(Math.PI * Math.min(1, t * 0.86 + 0.14) ** 0.72) * (t < 1 ? 1 : 0), k = t < 1 ? w : 0.0005, s = 0.0055 * (1 - t) + 0.0005, y = P + 0.04 + t * 0.26; for (const [x, z] of [[s, 0], [0, k], [-s, 0], [0, -k]]) pos.push(x, y, z); }
+  for (let i = 0; i < N; i++) for (let j = 0; j < 4; j++) { const a = i * 4 + j, b = i * 4 + (j + 1) % 4; idx.push(a, a + 4, b, b, a + 4, b + 4); }
+  let lama = new THREE.BufferGeometry(); lama.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); lama.setIndex(idx); lama = lama.toNonIndexed(); lama.computeVertexNormals(); lama.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(lama.attributes.position.count * 2), 2));
+  const ferro = mergeGeometries([ghiera, gorbia].map((g) => g.toNonIndexed()).concat(lama)), q = ferro.attributes.position, u = ferro.attributes.uv; for (let i = 0; i < q.count; i++) u.setXY(i, 0.2 + Math.atan2(q.getZ(i), q.getX(i)) * 0.02 + q.getX(i) * 1.4, 0.3 + q.getY(i) * 0.25);
+  ferro.setAttribute('color', new THREE.BufferAttribute(new Float32Array(q.count * 4).map((_, i) => (i & 3) === 1 ? 0.25 : 1), 4));   // come le piastre: tutta in luce, un po' lucida
+  return { asta, ferro };
+}
+
 /** Ingombro esatto nella posa di riposo, a pezzi per non fermare i fotogrammi. */
 async function ingombro(radice, respiro) {
   const box = new THREE.Box3(), v = new THREE.Vector3(), mesh = []; radice.traverse((o) => o.isMesh && mesh.push(o));
@@ -203,6 +240,14 @@ async function ingombro(radice, respiro) {
     box.expandByPoint(o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld));
   }
   return box;
+}
+
+/** Cio' che il ferro riflette alla Porta Est, ripreso una volta sola dal borgo (window.__riflessi in main.js): panorama 256x128, radice del valore / RIF_MAX. */
+const RIF_MAX = 8;
+async function riflessiPorta(base) {
+  const im = await createImageBitmap(await (await fetch(`${base}persone/rocketbox/riflessi_porta.webp`)).blob(), { colorSpaceConversion: 'none' }), c = new OffscreenCanvas(im.width, im.height).getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0);
+  const p = c.getImageData(0, 0, im.width, im.height).data, d = new Uint16Array(p.length), mezzo = THREE.DataUtils.toHalfFloat; for (let i = 0; i < p.length; i++) d[i] = mezzo((i & 3) === 3 ? 1 : (p[i] / 255) ** 2 * RIF_MAX);
+  const t = new THREE.DataTexture(d, im.width, im.height, THREE.RGBAFormat, THREE.HalfFloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 }
 
 export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo, aggiungiCollisore, graduale, vista, spazio = () => 9, visitatore = () => null }) {
@@ -237,10 +282,12 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
       if (!o.isMesh) return;
       o.castShadow = o.receiveShadow = true;
       if (o.isSkinnedMesh) o.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.2);   // tutta la persona in ogni posa: calcolarla costa 20 ms
-      if (o.material.metalness === 0) o.material.metalnessMap = null;
+      if (o.material.metalness === 0 || o.material.name === 'ferro') o.material.metalnessMap = null;
       if (o.material.transparent) { o.material.transparent = false; o.material.alphaTest = 0.5; o.material.depthWrite = true; }   // capelli, ciglia
     });
-    const materiali = new Set(); g.scene.traverse((o) => o.isMesh && materiali.add(o.material)); materiali.forEach(cieloNeutro);
+    const materiali = new Set(); g.scene.traverse((o) => o.isMesh && materiali.add(o.material));
+    for (const m of materiali) if (m.name === 'ferro') { m.envMap = await riflessiPorta(base); m.envMapIntensity = FERRO.riflessi; }
+    materiali.forEach((m) => cieloNeutro(m, p.nome === 'g1' && m.name === 'vesti' ? BLU_IN_OMBRA : 1));
     scheletroUnico(g.scene); if (FOLLA) fonti[p.nome] = { scena: copiaScheletro(g.scene), dati, clip: g.animations, scala, altezza: p.altezza, alto: -box.min.y * scala, scala3: new THREE.Vector3(scala * (p.largo ?? 1), scala, scala * (p.largo ?? 1)) };   // prova di folla: da qui le copie
     if (va) ossaDiStoffa(g.scene);
     sguardi[i] = sguardoVivo(g.scene, PALPEBRE[p.nome]);
@@ -256,6 +303,12 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
       const m = new THREE.Mesh(pedana(su), new THREE.MeshStandardMaterial({ color: 0x5f4a36, roughness: 0.9 })); m.name = 'pedana';
       m.position.set(x, suolo, -y); m.castShadow = m.receiveShadow = true; pezzi.push([scena, m]); pedane.push(m); m.updateMatrixWorld(true);
       const c = new THREE.BoxGeometry(0.66, su, 0.90).translate(x, suolo + su / 2, -y); c.boundsTree = new MeshBVH(c); c.computeBoundingBox(); miei.push(c);
+    }
+    if (p.nome === 'g1') {   // la lancia in mano: verticale, base a terra, segue la persona
+      let mf = null; g.scene.traverse((o) => { if (o.isMesh && o.material.name === 'ferro') mf = o.material; });
+      const pz = lancia(IN_MANO.raggio), tutta = new THREE.Group(); tutta.name = 'lancia'; const legno = new THREE.Mesh(pz.asta, new THREE.MeshStandardMaterial({ color: 0x7a6248, roughness: 0.85 })), punta = new THREE.Mesh(pz.ferro, mf);
+      for (const m of [legno, punta]) { m.castShadow = m.receiveShadow = true; m.name = 'lancia'; tutta.add(m); } legno.userData.tinta = 0xcdb08c; pedane.push(legno);
+      tutta.position.set(IN_MANO.x, box.min.y, -IN_MANO.y); tutta.scale.setScalar(1 / scala); persona.add(tutta); window.__lancia = { tutta };
     }
     persona.position.set(x, suolo + su - box.min.y * scala, -y);
     persona.rotation.y = Math.atan2(SGUARDO[0], -SGUARDO[1]) + (elenco.length > 1 ? (i ? -1 : 1) * VERSO_ALTRO * Math.PI / 180 : 0);
@@ -273,7 +326,7 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     for (const [dove, o] of u.pezzi) dove.add(o);
     for (const g of u.miei) aggiungiCollisore?.(g, 'lana');
     gruppo.updateMatrixWorld(true); attivi.push(u.i);
-    if (u.sfuma) { for (const m of u.materiali) m.userData.entra.value = 0; sfumano.push(u); }
+    if (u.sfuma) { u.pezzi.forEach(([, o]) => o.traverse?.((q) => { if (q.userData.tinta) (u.asta = q).visible = false; })); for (const m of u.materiali) m.userData.entra.value = 0; sfumano.push(u); }
   };
   const siGuardano = (i) => { const j = elenco.findIndex((q) => q.nome === COPPIA[elenco[i].nome]); if (j >= 0 && sguardi[j]) { sguardi[i].conAltro(sguardi[j]); sguardi[j].conAltro(sguardi[i]); } return j; };
   const attivi = [];   // indici delle persone in scena
@@ -281,7 +334,7 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
   const carica = async () => {
     if (!graduale) { const u = await Promise.all(elenco.map(costruisci)); u.forEach(inScena); u.forEach((x) => siGuardano(x.i)); return; }
     const pronte = {};
-    for (const [i, p] of elenco.entries()) {
+    for (const [i, p] of [...elenco.entries()].sort(([, a], [, b]) => (b.nome === 'g1') - (a.nome === 'g1'))) {   // la guardia per prima: si entra dalla sua porta
       const u = pronte[i] = await costruisci(p, i);
       for (const [, o] of u.pezzi) await graduale.prepara(o);
       const j = siGuardano(i);
@@ -293,13 +346,14 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     [0.1, 0.55, 0.95].forEach((q, k) => punti[k].copy(u.piede).setY(u.piede.y + u.alta * q));
     [0.4, 0.7, 1].forEach((q, k) => graduale.ombra(u.piede, u.alta * q, punti[3 + k]));
     const d = graduale.distanza(u.piede), vista = graduale.visibile(punti, 0.6);
-    u.sfuma = vista && d > DA_LONTANO;
+    u.sfuma = vista && d > (POSTI[elenco[u.i].nome]?.lontano ?? DA_LONTANO);
     return d < VICINO || (vista && !u.sfuma);
   };
   let guardaTra = 0; const sfumano = [];
   const faEntrare = (dt) => {   // al massimo un gruppo ogni 0,15 s
     for (const u of [...sfumano]) {
       let e = 1; for (const m of u.materiali) e = m.userData.entra.value = Math.min(1, m.userData.entra.value + dt / DISSOLVE);
+      if (u.asta && e > 0.5) u.asta.visible = true;   // l'asta della lancia non sfuma: compare a meta'
       if (e >= 1) sfumano.splice(sfumano.indexOf(u), 1);
     }
     if (!attesa.length || (guardaTra -= dt) > 0) return; guardaTra = 0.15;
@@ -336,7 +390,7 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
   window.__personaSguardi = sguardi;
   const vestiPedane = () => {   // prende il legno grezzo dei banchi appena la citta' e' caricata
     let l = null; scena.traverse((o) => { if (!l && o.isMesh) l = [].concat(o.material).find((m) => m.name === 'legno_grezzo_web') ?? null; });
-    if (l) { for (const m of pedane) m.material = l; pedane.length = 0; }
+    if (l) { for (const m of pedane) { m.material = l; if (m.userData.tinta) { const c = m.material = l.clone(); c.onBeforeCompile = l.onBeforeCompile; c.customProgramCacheKey = l.customProgramCacheKey; c.color.multiply(new THREE.Color(m.userData.tinta)); } } pedane.length = 0; }
   };
   return { gruppo, garzone: () => inCammino().find((g) => g === garzone) ?? null, anziano: () => inCammino().find((g) => g === anziano) ?? null, aggiorna(dt) { if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return;
     camera.updateMatrixWorld(); piramide.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
