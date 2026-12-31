@@ -29,6 +29,8 @@ export const ANZIANO = {
 const SBANDA = 0.62;                         // quanto sono morbide le curve (m)
 const LARGO = 0.80, FERMO_A = 1.20;          // visitatore: mezza corsia che deve essere libera; distanza a cui si ferma (m, da centro a centro)
 const VEDE = 4.5, RIPARTE = [0.8, 1.6];      // quanto avanti guarda (m); secondi di via libera prima di ripartire
+const AGGIRA = 0.90;                         // quanto si tiene largo da chi gli sta di fronte e aspetta anche lui (m)
+const ATTESA_PARI = 2.5;                      // secondi di attesa reciproca prima di girargli attorno
 const MINIMO = 0.74;                         // non si avvicina mai di piu' (m): non spinge
 const DISSOLVI = { gira_d: 0.18, gira_s: 0.18, passo: 0.22, parti: 0.30, ferma: 0.20, ferma_d: 0.20, attesa: 0.55 };   // secondi
 const STACCO = 7;                            // fotogrammi prima della fine in cui svolta e partenza lasciano il posto al passo
@@ -134,7 +136,33 @@ export class Cammino {
     }
     this.velocita = Math.hypot(nx - this.x, ny - this.y) / dt; this.x = nx; this.y = ny; this.dir = nd;
   }
+  /** Fermo di fronte a qualcuno che a sua volta aspetta: gli gira attorno, se di lato c'e' posto. v = [x, y] dell'altro; spazio(x, y) = metri liberi attorno a un punto. */
+  aggira(v, spazio) {
+    const o = this.strada; if (!o || o.lungo - this.s < 1.5) return false; let k = this.s, m = 9; for (let s = this.s; s <= Math.min(o.lungo, this.s + 3); s += 0.05) { const p = o.in(s), q = Math.hypot(p[0] - v[0], p[1] - v[1]); if (q < m) { m = q; k = s; } }
+    const p = o.in(k), l = (v[0] - p[0]) * -Math.sin(p[2]) + (v[1] - p[1]) * Math.cos(p[2]);   // l > 0: l'altro sta alla sua sinistra
+    for (const lato of l >= 0 ? [-1, 1] : [1, -1]) {
+      const largo = AGGIRA + lato * l, P = [[this.x, this.y]]; let ok = true;
+      for (let s = this.s + 0.5; s < o.lungo - 0.6; s += 0.5) { const q = o.in(s), e = Math.exp(-0.5 * ((s - k) / 0.95) ** 2) * largo * lato, a = [q[0] - Math.sin(q[2]) * e, q[1] + Math.cos(q[2]) * e]; if (Math.abs(e) > 0.05 && spazio(...a) < 0.36) { ok = false; break; } P.push(a); }
+      if (!ok) continue; const T = traccia([...P, o.in(o.lungo).slice(0, 2)], this.dir, o.in(o.lungo)[2]); let min = 9; for (let s = 0; s < Math.min(T.lungo, 4); s += 0.1) { const q = T.in(s); min = Math.min(min, Math.hypot(q[0] - v[0], q[1] - v[1])); }
+      if (min < 0.62) continue; this.strada = T; this.s = 0; return true;
+    }
+    return false;
+  }
   riprendiStrada(x, y, d) { const o = this.strada, r = [[x, y]]; for (let s = 1.2; s < o.lungo - 0.6; s += 1.0) r.push(o.in(s).slice(0, 2)); r.push(o.in(o.lungo).slice(0, 2)); this.strada = traccia(r, d, o.in(o.lungo)[2]); this.s = 0; }
+}
+
+/**
+ * Chi deve far passare 'io' (chi cammina): il piu' vicino, entro 5 m, fra il visitatore e gli altri che camminano. altri: [{ cammino, suolo }].
+ * Se l'altro sta fermo anche lui, dopo ATTESA_PARI secondi 'io' gli gira attorno; se di lato non c'e' posto riprova, e alla fine passa per primo.
+ */
+export function chiPassa(io, visitatore, altri, dt, spazio) {
+  const c = io.cammino, P = io.precedenza ??= { chi: null, t: 0, prove: 0 }, dist = (q) => Math.hypot(q.cammino.x - c.x, q.cammino.y - c.y); let m = visitatore, d = m ? Math.hypot(m[0] - c.x, m[1] - c.y) : 5, chi = null;
+  if (P.chi && dist(P.chi) > 2.2) P.chi = null;
+  for (const q of altri) { if (q === io || q === P.chi) continue; const e = dist(q); if (e < 5 && e < d) { d = e; chi = q; m = [q.cammino.x, q.cammino.y, q.suolo + 1.6]; } }
+  if (!chi || c.stato !== 'aspetta' || !/aspetta|sosta/.test(chi.cammino.stato)) { P.t = 0; return m; }
+  if ((P.t += dt) < ATTESA_PARI * (1 + 0.3 * (io.turno ?? 0))) return m;   // turni diversi: non si muovono insieme
+  P.t = 0; if (c.aggira([chi.cammino.x, chi.cammino.y], spazio) || ++P.prove > 3) { P.chi = chi; P.prove = 0; }
+  return m;
 }
 
 // ------------------------------ posa ------------------------------------

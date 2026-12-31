@@ -11,7 +11,7 @@ import { meshopt, resample, prune, dedup, weld, simplifyPrimitive } from '@gltf-
 import { MeshoptEncoder, MeshoptDecoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 import fs from 'node:fs';
-const LATO = 2048, MARGINE = 16, QUALITA = 88, FORME = /EyeBlink(Left|Right)$/;   // MARGINE: pixel attorno a ogni pezzo, contro le sbavature da lontano
+const LATO = 2048, MARGINE = 16, QUALITA = 88, FORME = /EyeBlink(Left|Right)$/, GONNA_U4 = 2.21;   // MARGINE: pixel attorno a ogni pezzo, contro le sbavature da lontano
 const [, , inp, out] = process.argv;
 await MeshoptEncoder.ready; await MeshoptSimplifier.ready; await MeshoptDecoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
@@ -64,8 +64,8 @@ const unisci = (nome, l, mat, uvDi) => {
   const nv = l.reduce((s, x) => s + x.p.getAttribute('POSITION').getCount(), 0), ni = l.reduce((s, x) => s + x.p.getIndices().getCount(), 0);
   const A = { POSITION: new Float32Array(nv * 3), NORMAL: new Float32Array(nv * 3), JOINTS_0: new (pelli[0].listJoints().length > 255 ? Uint16Array : Uint8Array)(nv * 4), WEIGHTS_0: new Float32Array(nv * 4) }, uv = new Float32Array(nv * 2), uv1 = new Float32Array(nv * 2), I = new Uint32Array(ni); let v = 0, i = 0;
   for (const x of l) { const e = [], n = x.p.getAttribute('POSITION').getCount();
-    // telo dell'anziano: texture larga e bassa; con le due direzioni in scala diversa three.js spegnerebbe il rilievo di traverso (le pieghe)
-    const tc = x.m.getBaseColorTexture(), lg = /telo_u3/.test(tc?.getName() ?? '') ? tc.getSize()[0] / tc.getSize()[1] : 1;
+    // telo dell'anziano e (31/12/2026) gonna del garzone: texture larga e bassa; con le due direzioni in scala diversa three.js spegnerebbe il rilievo di traverso (le pieghe)
+    const tc = x.m.getBaseColorTexture(), lg = /telo_u3/.test(tc?.getName() ?? '') ? tc.getSize()[0] / tc.getSize()[1] : /out_gonna_colore|^gonna_colore/.test(tc?.getName() ?? '') ? GONNA_U4 : 1;
     for (const [k, arr] of Object.entries(A)) { const a = x.p.getAttribute(k), z = a.getElementSize(); for (let j = 0; j < n; j++) { a.getElement(j, e); for (let c = 0; c < z; c++) arr[(v + j) * z + c] = e[c]; } }
     const u = x.p.getAttribute('TEXCOORD_0'); for (let j = 0; j < n; j++) { u.getElement(j, e); uv1.set([e[0] * lg, e[1]], (v + j) * 2); uv.set(uvDi(x, e), (v + j) * 2); }
     const ix = x.p.getIndices(); for (let j = 0; j < ix.getCount(); j++) I[i++] = ix.getScalar(j) + v; v += n; }

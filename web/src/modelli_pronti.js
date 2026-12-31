@@ -10,7 +10,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { Compressore } from './texture_persone.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as copiaScheletro } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { Cammino, Passi, Sguardo, ANZIANO } from './cammina.js';
+import { Cammino, Passi, Sguardo, ANZIANO, chiPassa } from './cammina.js';
 
 // ============================== PARAMETRI ==============================
 // altezza in metri (berretto e velo compresi); nella coppia, nell'ordine scritto qui, da sinistra per chi guarda
@@ -205,7 +205,7 @@ async function ingombro(radice, respiro) {
   return box;
 }
 
-export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo, aggiungiCollisore, graduale, vista, visitatore = () => null }) {
+export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo, aggiungiCollisore, graduale, vista, spazio = () => 9, visitatore = () => null }) {
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   const compressore = Compressore.crea(renderer); if (compressore) loader.register((parser) => compressore.componente(parser));
   if (graduale) {
@@ -307,20 +307,17 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
   };
   const finito = carica().then(async () => {
     if (!FOLLA) return; const t = performance.now(), { creaFolla } = await import('./folla.js');
-    folla = await creaFolla({ N: FOLLA, fonti, gruppo, camera, quotaSuolo, aggiungiCollisore, visitatore, respiro: graduale?.respiro, altri: inCammino, vista }); folla.ms = performance.now() - t; window.__folla = folla;
+    folla = await creaFolla({ N: FOLLA, fonti, gruppo, camera, quotaSuolo, aggiungiCollisore, visitatore, respiro: graduale?.respiro, altri: inCammino, vista, spazio }); folla.ms = performance.now() - t; window.__folla = folla;
   }); if (!graduale) { await finito; compressore?.chiudi(); } else finito.then(() => { compressore?.chiudi(); window.__personePronte = true; }, (e) => console.warn('Persone non caricate', e));
   // chi non e' inquadrato (corpo e ombra, con margine) non si muove: il tempo si accumula e lo recupera appena torna in vista
   const piramide = new THREE.Frustum(), vp = new THREE.Matrix4(), palla = new THREE.Sphere(new THREE.Vector3(), MARGINE_VISTA), fermi = [];
   const inquadrato = (i) => { palla.center.copy(persone[i].position); palla.center.y += 0.9; return piramide.intersectsSphere(palla); };
   let fermo = false;
-  /** Chi l'anziano deve far passare: il visitatore, oppure il garzone se e' piu' vicino (il garzone non sa di lui: aspetta sempre l'anziano). */
-  const davantiA = (G) => {
-    const v = visitatore(), a = v ? [v.x, -v.z, v.y] : null; if (G !== anziano || !garzone || !attivi.includes(garzone.i)) return a;
-    const c = G.cammino, g = garzone.cammino, d = (q) => q ? Math.hypot(q[0] - c.x, q[1] - c.y) : 99, b = [g.x, g.y, garzone.suolo + 1.6]; return d(b) < 5 && d(b) < d(a) ? b : a;
-  };
+  /** Chi garzone e anziano devono far passare: il piu' vicino fra il visitatore e gli altri che camminano (entro 5 m). */
+  const davantiA = (G, dt = 0) => { const v = visitatore(); return chiPassa(G, v ? [v.x, -v.z, v.y] : null, inCammino().concat(folla?.gente.filter((q) => q.cammino) ?? []), dt, spazio); };
   /** Chi cammina va avanti sempre, anche fuori vista (li' solo la posizione, senza posa): non si congela e non salta. */
   const cammina = (G, dt) => {
-    const c = G.cammino, v = visitatore(), ox = c.x, oy = c.y; c.aggiorna(dt, davantiA(G));
+    const c = G.cammino, v = visitatore(), ox = c.x, oy = c.y; c.aggiorna(dt, davantiA(G, dt));
     // se resta fermo con il visitatore a ridosso si "stringe" (30 -> 20 cm): cosi' non lo chiude mai fra un banco e se'; torna largo quando e' lontano
     const lontano = v ? Math.hypot(v.x - c.x, -v.z - c.y) : 99, prima = G.largo ??= 1; G.addosso = lontano < 1.1 && c.velocita < 0.05 ? (G.addosso ?? 0) + dt : 0;
     if (G.addosso > 3) G.stretto = true; else if (lontano > 0.8) G.stretto = false; G.largo = G.stretto ? Math.max(STRETTO, prima - dt * 0.5) : Math.min(1, prima + dt * 0.5);

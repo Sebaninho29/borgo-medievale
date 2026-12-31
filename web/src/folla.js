@@ -4,7 +4,7 @@
 // ?risparmio=0 = tutti calcolati a ogni fotogramma anche da lontano (per misurare quanto si risparmia).
 import * as THREE from 'three';
 import { clone as copiaScheletro } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { Cammino, Passi, Sguardo } from './cammina.js';
+import { Cammino, Passi, Sguardo, chiPassa } from './cammina.js';
 import { sguardoVivo, ostacolo, ossaDiStoffa, PALPEBRE } from './modelli_pronti.js';
 
 // ============================== PARAMETRI ==============================
@@ -68,7 +68,7 @@ function dati(giro, chi) {
   return { tappe: [tappa('partenza', A), tappa('arrivo', B)], andata: mezzo(A), ritorno: mezzo(B), ritmo: chi === 'u3' ? [0.96, 1.06] : [0.88, 0.96], attesa: chi === 'u3' ? 0.88 : 0.91, dissolvi: chi === 'u3' ? 1.25 : 1 };
 }
 
-export async function creaFolla({ N, fonti, gruppo, camera, quotaSuolo, aggiungiCollisore, visitatore, respiro, altri, vista }) {
+export async function creaFolla({ N, fonti, gruppo, camera, quotaSuolo, aggiungiCollisore, visitatore, respiro, altri, vista, spazio }) {
   const risparmio = new URLSearchParams(location.search).get('risparmio') !== '0', gente = [];
   const nuovi = Math.max(0, N - 7), cammina = Math.min(GIRI.length, Math.max(0, Math.round(N * QUOTA_CAMMINA) - 2), nuovi), fermi = Math.min(POSTI_FOLLA.length, nuovi - cammina);
   const suoloIn = (x, y, senza, prima) => { const q = quotaSuolo(x, y, senza); return q === null || q < -0.2 ? prima ?? 0 : q; };   // fra un'asse e l'altra del ponte si vede il fossato
@@ -76,7 +76,7 @@ export async function creaFolla({ N, fonti, gruppo, camera, quotaSuolo, aggiungi
     const f = fonti[nome], radice = copiaScheletro(f.scena), mesh = [], materie = new Map(); radice.traverse((o) => o.isSkinnedMesh && mesh.push(o));
     for (const m of mesh) { if (m !== mesh[0]) m.bind(mesh[0].skeleton, m.bindMatrix); if (!materie.has(m.material)) materie.set(m.material, tinto(m.material, TINTE[(i + 1) % TINTE.length])); m.material = materie.get(m.material).c; }
     const persona = new THREE.Group(); persona.name = `folla:${i}:${nome}`; persona.add(radice); persona.scale.copy(f.scala3);
-    const G = { i, nome, persona, radice, t: 0, pose: i, saltata: false, da: null, cil: null, alto: f.alto };
+    const G = { i, nome, persona, radice, t: 0, pose: i, saltata: false, da: null, cil: null, alto: f.alto, turno: 1 + i };
     persona.updateMatrixWorld = function (q) { if (this.visible && !G.saltata) THREE.Group.prototype.updateMatrixWorld.call(this, q); };   // posa non rifatta: niente conti
     const sch = mesh[0].skeleton, agg = sch.update; sch.update = function () { if (!G.saltata) agg.call(this); };
     const [x, y] = giro ? giro.punti[0] : posto.a, suolo = suoloIn(x, y); G.suolo = suolo; persona.position.set(x, suolo + f.alto, -y); G.da = [x, y];
@@ -96,12 +96,8 @@ export async function creaFolla({ N, fonti, gruppo, camera, quotaSuolo, aggiungi
   for (let i = 0; i < cammina; i++) { metti(INCAMMINO[i % 2], i, null, GIRI[i]); await respiro?.(); }
   for (let i = 0; i < fermi; i++) { metti(FERMI[i % FERMI.length], cammina + i, POSTI_FOLLA[i], null); await respiro?.(); }
   const palla = new THREE.Sphere(new THREE.Vector3(), 5);
-  /** chi deve far passare: il visitatore o chi cammina ed e' entrato prima (mai aspettarsi a vicenda) */
-  const davanti = (G, v) => {
-    const c = G.cammino; let m = v ? [v.x, -v.z, v.y] : null, d = m ? Math.hypot(m[0] - c.x, m[1] - c.y) : 5;
-    for (const q of altri().concat(gente)) { if (q === G) break; if (!q.cammino) continue; const e = Math.hypot(q.cammino.x - c.x, q.cammino.y - c.y); if (e < 5 && e < d) { d = e; m = [q.cammino.x, q.cammino.y, q.suolo + 1.6]; } }
-    return m;
-  };
+  /** chi deve far passare: il visitatore o chi cammina (regola comune in cammina.js) */
+  const davanti = (G, v, dt) => chiPassa(G, v ? [v.x, -v.z, v.y] : null, altri().concat(gente.filter((q) => q.cammino)), dt, spazio);
   const q = new THREE.Vector3(), o = new THREE.Vector3(), lato = new THREE.Vector3();
   /** tutto coperto? Prova testa, vita e piedi, al centro e ai due lati, e la punta dell'ombra: basta un punto scoperto e si disegna */
   const nascosto = (p, k, dt) => {
@@ -118,7 +114,7 @@ export async function creaFolla({ N, fonti, gruppo, camera, quotaSuolo, aggiungi
       for (const G of gente) {
         const p = G.persona, c = G.cammino; G.t += dt; let dv = null;
         if (c) {   // la posizione va avanti sempre, anche fuori vista
-          const ox = c.x, oy = c.y; dv = davanti(G, v); c.aggiorna(dt, dv);
+          const ox = c.x, oy = c.y; dv = davanti(G, v, dt); c.aggiorna(dt, dv);
           if (c.x !== ox || c.y !== oy) {
             const a = G.cil.attributes.position.array; for (let k = 0; k < a.length; k += 3) { a[k] = c.x + G.fermo[k] - G.da[0]; a[k + 2] = -c.y + G.fermo[k + 2] + G.da[1]; } G.cil.boundsTree.refit(); G.cil.computeBoundingBox();
             if ((G.tq = (G.tq ?? 0) + dt) > 0.12) { G.tq = 0; G.meta = suoloIn(c.x, c.y, G.cil, G.meta); } G.suolo += ((G.meta ?? G.suolo) - G.suolo) * (1 - Math.exp(-dt / 0.15));

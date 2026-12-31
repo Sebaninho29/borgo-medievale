@@ -277,6 +277,16 @@ function seguiGarzone(dt) {
 }
 // prova di folla (?folla=N): un punto e' coperto da case, muri o terreno? E dove cade la punta dell'ombra di chi sta li'?
 const _rf = new THREE.Ray();
+/** Distanza (m) dall'ostacolo piu' vicino, fra 0,5 e 1,7 m da terra (coordinate Blender); senzaGente: non conta le persone. */
+const spazioLibero = (x, y, max = 1, senzaGente = false) => {
+  let d = max; const h = {}, p = new THREE.Vector3();
+  for (const q of [0.5, 0.8, 1.1, 1.4, 1.7]) for (const g of citta.collisori) {
+    if (senzaGente && g.userData.persona) continue;
+    p.copy(daBlender(x, y, q)); if (g.boundingBox.distanceToPoint(p) >= d) continue;
+    const r = g.boundsTree.closestPointToPoint(p, h, 0, Math.min(d, q - 0.12)); if (r && r.distance < d && r.point.y > 0.12) d = r.distance;
+  }
+  return d;
+};
 const VISTA_FOLLA = {
   coperto: (p, m = null) => {   // m.g = muro che copriva questo punto l'ultima volta: si prova per primo
     _rf.origin.copy(camera.position); _rf.direction.subVectors(p, camera.position); const d = _rf.direction.length() - 0.15; _rf.direction.normalize();
@@ -288,7 +298,7 @@ async function caricaPersone() {
   if (!PERSONE) return;
   try {
     const m = await import('./modelli_pronti.js');
-    persone = await m.caricaPersone({ scena, vista: VISTA_FOLLA, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita,
+    persone = await m.caricaPersone({ scena, vista: VISTA_FOLLA, spazio: (x, y) => spazioLibero(x, y, 0.6, true), base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita,
       aggiungiCollisore: (g, m) => citta.aggiungiCollisore(g, m) });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
   } catch (e) { console.warn('Persone non caricate', e); }
@@ -364,7 +374,7 @@ async function caricaGente() {
   if (!GENTE) return;
   try {
     const m = await import('./modelli_pronti.js');
-    persone = await m.caricaPersone({ scena, vista: VISTA_FOLLA, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
+    persone = await m.caricaPersone({ scena, vista: VISTA_FOLLA, spazio: (x, y) => spazioLibero(x, y, 0.6, true), base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
       graduale: { prepara: preparaPersona, respiro: fotogramma, visibile: inVista, distanza: (p) => p.distanceTo(camera.position),
         ombra: (piede, quota, v) => v.copy(piede).addScaledVector(dirSole, -quota / dirSole.y).setY(piede.y + 0.05) } });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
@@ -662,14 +672,7 @@ if (BENCH) { window.__cameraPos = () => giocatore.pos.clone(); window.__gira = (
 if (BENCH) window.__coperto = (a, b) => {   // test: fra due punti (coordinate Blender) c'e' un muro, un banco o altro?
   const p = daBlender(...a), v = daBlender(...b).sub(p), d = v.length() - 0.15, r = new THREE.Ray(p, v.normalize()); return citta.collisori.some((g) => !g.userData.persona && g.boundsTree?.raycastFirst(r, THREE.DoubleSide, 0, d));
 };
-if (BENCH) window.__spazio = (x, y, max = 1) => {        // test: distanza (m) dall'ostacolo piu' vicino, fra 0,5 e 1,7 m da terra (coordinate Blender)
-  let d = max; const h = {}, p = new THREE.Vector3();
-  for (const q of [0.5, 0.8, 1.1, 1.4, 1.7]) for (const g of citta.collisori) {
-    p.copy(daBlender(x, y, q)); if (g.boundingBox.distanceToPoint(p) >= d) continue;
-    const r = g.boundsTree.closestPointToPoint(p, h, 0, Math.min(d, q - 0.12)); if (r && r.distance < d && r.point.y > 0.12) d = r.distance;
-  }
-  return d;
-};
+if (BENCH) window.__spazio = spazioLibero;
 // test: n fotogrammi JPEG (data URL) a passo fisso di 'passo' secondi del vento
 window.__registra = (n, passo = 1 / 15, qualita = 0.88) => new Promise((ok) => { registra = { n, passo, qualita, fotogrammi: [], ok }; });
 // test: forza del vento (0 = fermo), tempo fermo, stato delle riduzioni
