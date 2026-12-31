@@ -10,6 +10,7 @@ import { MeshBVH } from 'three-mesh-bvh';
 import { Compressore } from './texture_persone.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as copiaScheletro } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { BLU_IN_OMBRA, BLU_AL_SOLE, CIELO_NEUTRO } from './panno.js';
 import { Cammino, Passi, Sguardo, ANZIANO, chiPassa } from './cammina.js';
 
 // ============================== PARAMETRI ==============================
@@ -59,10 +60,7 @@ const MARGINE_VISTA = 5;                     // raggio (m) attorno a una persona
 const VICINO = 1.2;                          // non compare addosso a chi visita (m)
 const VIVO = 0.15;                           // quanta parte del movimento registrato della testa resta mentre si guardano
 const COLLO = 0.35;                          // parte della rotazione fatta dal collo, il resto la fa la testa
-const BLU_IN_OMBRA = 1.65;                   // sopravveste della guardia: luce d'ambiente moltiplicata, solo sul blu (al sole cambia poco)
 const FERRO = { riflessi: 1.0, neutro: 0.65 };      // armatura: forza dei riflessi del posto (pietra, selciato, cielo: riflessi_porta.webp) e quanto se ne toglie il colore
-const BLU_AL_SOLE = [0.95, 0.84, 0.60];      // sopravveste: luce diretta del sole moltiplicata, solo sul blu (stoffa tinta, meno accesa); in ombra non cambia
-const CIELO_NEUTRO = 0.7;                    // 0 = luce del cielo com'e', 1 = del tutto grigia (solo sulle persone)
 // =======================================================================
 
 /** In ombra la luce del cielo tingeva di blu acceso anche la lana grigia: sulle persone la luce ambiente e' in parte neutra. */

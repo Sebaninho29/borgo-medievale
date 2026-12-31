@@ -28,6 +28,10 @@ MARGINE_MURA  = 4.5           # distanza minima (m) delle case dall'asse delle m
 RIEMPI_ISOLATI = True         # case sul retro, cortili, rimesse e vicoli dentro gli isolati
 FILE_INTERNE  = 3             # file di case sul retro, parallele a ogni strada
 MURA_ALTEZZA  = 7.4           # quota del camminamento (con parapetto e merli le mura arrivano a ~9 m)
+# stemma del borgo: torre merlata d'oro su blu scuro, la stessa delle guardie (texture: strumenti\\crea_texture_stemma.py)
+# Via Maestra: lato (1 = nord, -1 = sud) e distanza in metri lungo la strada da (32; 0,6); teli perpendicolari al muro
+STENDARDI_VIA = [(1, 15.0), (-1, 29.6), (-1, 40.6), (1, 53.7), (1, 65.2)]
+STENDARDI_VIA_ASTA = 6.6      # quota dell'asta (m): il telo finisce a 4,5 m, sopra insegne, tende e lampade
 FOSSATO       = True          # fossato fuori dalle mura, con ponti di legno davanti alle porte
 FOSSATO_ACQUA = -0.9          # quota del pelo dell'acqua nel fossato (fondo a -1,4: 50 cm, si cammina) - None = asciutto
 # sponde a tre fasce (erba in alto, terra, fango sopra l'acqua) e ciglio irregolare: quote delle fasce (m), ampiezza
@@ -508,6 +512,19 @@ def tessuto(nome, c1, c2=None, righe=0.22):
     L.new(ms.outputs[0], out.inputs['Surface'])
     return m
 
+def tela_stemma(nome):
+    """Tela blu con la torre d'oro (immagine con UV proprie: STEMMA_RIQUADRI); lascia passare un po' di luce come gli altri tessuti."""
+    m, nt, b, out = nuovo_mat(nome); L = nt.links
+    t = _img(nt, _tex('stemma_borgo', 'diff'), -700, 300); L.new(t.outputs['Color'], b.inputs['Base Color'])
+    b.inputs['Roughness'].default_value = 0.9
+    ni = _img(nt, _tex('stemma_borgo', 'nor_gl'), -1100, -300, False)
+    nm = _n(nt, 'ShaderNodeNormalMap', -800, -300); nm.inputs['Strength'].default_value = 0.8
+    L.new(ni.outputs['Color'], nm.inputs['Color']); L.new(nm.outputs['Normal'], b.inputs['Normal'])
+    tr = _n(nt, 'ShaderNodeBsdfTranslucent', 1150, -300); L.new(t.outputs['Color'], tr.inputs['Color'])
+    ms = _n(nt, 'ShaderNodeMixShader', 1350, 0); ms.inputs[0].default_value = 0.12
+    L.new(b.outputs[0], ms.inputs[1]); L.new(tr.outputs[0], ms.inputs[2]); L.new(ms.outputs[0], out.inputs['Surface'])
+    return m
+
 def vetro():
     m, nt, b, out = nuovo_mat('vetro')
     b.inputs['Base Color'].default_value = (0.015, 0.02, 0.022, 1)
@@ -851,7 +868,7 @@ def crea_materiali():
     semplice('tintura_ocra', (0.5, 0.3, 0.06), 0.06, False, 0.05)
     tessuto('tenda_bottega', (0.45, 0.04, 0.03), (0.75, 0.68, 0.52))
     pbr('tenda_bottega_tinte', 'tende_botteghe', tile=1.0, var=0.05, sporco=0.0, rugo=0.12)   # tende fuori dalla piazza: un'immagine sola per tutte le tele
-    tessuto('stendardo', (0.45, 0.03, 0.03), (0.65, 0.42, 0.06), righe=0.25)
+    tela_stemma('stendardo')   # teli e scudi con lo stemma del borgo
     tessuto('festone_rosso', (0.5, 0.03, 0.03)); tessuto('festone_ocra', (0.7, 0.45, 0.06))
     tessuto('festone_blu', (0.05, 0.12, 0.35)); tessuto('festone_crema', (0.8, 0.74, 0.6))
     # stemmi: tempera consumata sull'intonaco (la grana e lo sporco della texture), colori poco saturi
@@ -4480,24 +4497,116 @@ def campana(det, cx, cy, ztop):
             (0.62, ztop - 1.15), (0.6, ztop - 1.2)]
     lathe(det, [(r, z) for r, z in prof], 20, I['bronzo'], T(cx, cy, 0))
 
-def stendardo(det, xb, yb, ztop, larg=1.0, alt=3.0, onda=0.05):
-    box(det, (xb - larg / 2 - 0.15, yb - 0.05, ztop), (xb + larg / 2 + 0.15, yb + 0.05, ztop + 0.08), I['ferro'])
-    nu, nv = 6, 12
-    grid = []
-    for i in range(nu + 1):
-        u = i / nu; x = xb - larg / 2 + larg * u; col = []
-        for jv in range(nv + 1):
-            v = jv / nv
-            z = ztop - alt * v
-            if jv == nv:
-                z = ztop - alt + 0.35 * (1 - abs(2 * u - 1))
-            y = yb - onda * math.sin(math.pi * 2 * v + u * 2)
-            col.append(det.verts.new((x, y, z)))
-        grid.append(col)
-    for i in range(nu):
-        for jv in range(nv):
-            f = det.faces.new((grid[i][jv], grid[i + 1][jv], grid[i + 1][jv + 1], grid[i][jv + 1]))
-            f.material_index = I['stendardo']; f.smooth = True
+STENDARDI = []; SCUDI = []   # messi in lista mentre si fanno gli edifici, costruiti alla fine (stendardi_borgo, scudi_borgo)
+# riquadri dell'immagine stemma_borgo (2048 px, y dall'alto): x, y, px al metro, larghezza, altezza e punta in metri (crea_texture_stemma.py)
+STEMMA_RIQUADRI = dict(lungo=(16, 16, 472, 0.95, 3.40, 0.36), corto=(496, 16, 472, 0.80, 2.10, 0.30),
+                       scudo=(496, 1040, 300, 1.60, 2.10, 0.0), bandiera=(496, 1700, 440, 1.15, 0.73, 0.14))
+
+def stendardo(M, xb, yb, ztop, larg=1.0, alt=3.0, muro=None, verso=-1, tipo='lungo', albero=None):
+    """Telo con lo stemma: M = matrice dell'edificio, asta in alto lungo x, dritto verso y * verso, muro = y della parete
+    (due bracci di ferro), albero = x dell'asta verticale (banderuole in cima alle torri)."""
+    STENDARDI.append((M @ T(xb, yb, ztop) @ (RZ(math.pi) if verso > 0 else T(0, 0, 0)), larg, alt, tipo,
+                      None if muro is None else abs(muro - yb), None if albero is None else (albero - xb) * -verso))
+
+def _telo_stemma(bm, uv, sua, M, larg, alt, tipo, distanza, albero, taglio=False):
+    """Telo appeso: guaina attorno all'asta, pieghe che nascono all'asta e si aprono verso il basso, orlo a punta. Il
+    dritto guarda -y. Le pieghe cambiano da un telo all'altro (numeri casuali dalla posizione). Una sola faccia: il sito
+    mette il retro (fodera) leggendo il verso della faccia."""
+    c = M.translation; g = random.Random('stemma %.1f %.1f %.1f' % tuple(c)); st, fe = I['stendardo'], I['ferro']
+    px, py, k, w0, h0, p0 = STEMMA_RIQUADRI[tipo]; punta = p0 * alt / h0; piccolo = alt < 1.2
+    nu, nv = (12, 8) if piccolo else (18, 22); ra = 0.018 if piccolo else 0.024
+    f1, f2, f3 = (g.uniform(0, 6.28) for _ in range(3)); n1 = g.uniform(1.6, 2.2); n2 = g.uniform(3.2, 4.2)
+    amp = (0.026 if piccolo else 0.050) * g.uniform(0.85, 1.15); storto = g.uniform(-0.012, 0.012); Q = []
+    for j in range(-4, nv + 1):
+        riga = []
+        for i in range(nu + 1):
+            u = i / nu; x = (u - 0.5) * larg; orlo = alt - punta * abs(2 * u - 1)
+            if j < 0:   # guaina: da dietro, sopra l'asta, fin davanti
+                a = math.pi * (0.5 - (j + 4) / 4 * 0.95); y = ra * 1.35 * math.sin(a); z = ra * 1.35 * math.cos(a) + (0.0 if j > -4 else -0.05)
+                v = max(0.0, -z) if j == -4 else 0.0
+            else:
+                t = j / nv; v = orlo * t; q = min(1.0, v / 0.5) * (0.45 + 0.55 * t)
+                y = -ra * 1.35 + amp * q * (math.sin(6.283 * n1 * (u + 0.05 * t) + f1) + 0.45 * math.sin(6.283 * n2 * u + f2 + 1.2 * t)) \
+                    + 0.018 * t * math.sin(3.1 * v + f3) - 0.02 * abs(2 * u - 1) ** 3 * t   # gli orli laterali girano appena
+                x = x * (1 - 0.022 * math.sin(math.pi * min(1.0, t * 1.1))) + storto * t; z = -ra * 0.3 - v
+            riga.append((bm.verts.new(M @ Vector((x, y, z))), ((px + u * w0 * k) / 2048, 1 - (py + min(1.0, v / alt) * h0 * k) / 2048)))
+        Q.append(riga)
+    for A, B in zip(Q, Q[1:]):
+        for i in range(nu):
+            q = (B[i], B[i + 1], A[i + 1], A[i]); f = bm.faces.new([p[0] for p in q]); f.material_index = st; f.smooth = True; f[sua] = 1
+            for l, p in zip(f.loops, q): l[uv].uv = p[1]
+    def tubo(a, b, r, seg=8):
+        d = b - a; lathe(bm, [(r, 0), (r, d.length)], seg, fe, M @ Matrix.Translation(a) @ d.to_track_quat('Z', 'Y').to_matrix().to_4x4())
+    if taglio:   # telo perpendicolare al muro: il muro e' a x = -distanza; asta che ne esce, piastra e saetta
+        xm = -distanza; tubo(Vector((xm - 0.12, 0, 0)), Vector((larg / 2 + 0.10, 0, 0)), ra); sfera(bm, M @ Vector((larg / 2 + 0.12, 0, 0)), 0.042, fe)
+        box(bm, (xm - 0.10, -0.06, -0.10), (xm + 0.014, 0.06, 0.30), fe, M)
+        tubo(Vector((xm - 0.04, 0, 0.26)), Vector((larg * 0.18, 0, 0.0)), 0.011, 6)   # tirante sopra l'asta: il telo resta libero
+        return
+    for sx in (-1, 1):
+        if albero is None: sfera(bm, M @ Vector((sx * (larg / 2 + 0.12), 0, 0)), 0.042, fe)
+    if albero is None:
+        tubo(Vector((-larg / 2 - 0.10, 0, 0)), Vector((larg / 2 + 0.10, 0, 0)), ra)
+        for sx in (-1, 1):   # bracci dal muro, fuori dal telo
+            x = sx * (larg / 2 + 0.055); tubo(Vector((x, 0, 0)), Vector((x, distanza + 0.1, 0)), 0.016, 6); box(bm, (x - 0.04, distanza - 0.012, -0.07), (x + 0.04, distanza + 0.1, 0.07), fe, M)
+    else:
+        s = 1 if albero > 0 else -1; tubo(Vector((albero, 0, 0)), Vector((-s * (larg / 2 + 0.08), 0, 0)), ra); sfera(bm, M @ Vector((-s * (larg / 2 + 0.10), 0, 0)), 0.034, fe)
+
+def _muro_via(dg, lato, s, z):
+    """Punto del muro di Via Maestra alla distanza s, alla quota z, con un raggio dal centro della strada."""
+    A = Vector((*STRADE[0][2][1], 0)); d = (Vector((*STRADE[0][2][2], 0)) - A).normalized(); n = Vector((-d.y, d.x, 0)) * lato
+    o = A + d * s + Vector((0, 0, z)); ok, p, nn, _, ob, _ = bpy.context.scene.ray_cast(dg, o, n, distance=6.0)
+    if not ok: raise RuntimeError(f'stendardo di Via Maestra senza muro: lato {lato}, {s} m')
+    return p, n, d, ob.name
+
+def stendardi_borgo(coll, dg):
+    """Tutti gli stendardi con lo stemma in un oggetto solo: palazzo, Torre dei Nobili, porte (registrati da stendardo())
+    e Via Maestra. Da chiamare alla fine: non usa ne' RNG ne' RNG_D e non sposta niente."""
+    bm = nuovo_bm(); uv = bm.loops.layers.uv.verify(); sua = bm.faces.layers.int.new('uv_sua')
+    for M, larg, alt, tipo, dist, alb in STENDARDI: _telo_stemma(bm, uv, sua, M, larg, alt, tipo, dist, alb)
+    larg, alt = 0.8, 2.1
+    for lato, s in STENDARDI_VIA:
+        z = STENDARDI_VIA_ASTA; p, n, d, chi = _muro_via(dg, lato, s, z); via = -n   # via = dal muro verso la strada
+        sporge = max((p - _muro_via(dg, lato, s, h)[0]).dot(via) * -1 for h in (z - 0.4, z - 0.9, z - 1.4, z - 1.9))   # piani e marcapiani sotto l'asta
+        dist = larg / 2 + 0.22 + max(0.0, sporge); c = p + via * dist
+        # x del telo = verso la strada; il dritto (-y) guarda la piazza sul lato nord e la Porta Est sul lato sud
+        y = Vector((0, 0, 1)).cross(via); M = Matrix(((via.x, y.x, 0, c.x), (via.y, y.y, 0, c.y), (0, 0, 1, z), (0, 0, 0, 1)))
+        _telo_stemma(bm, uv, sua, M, larg, alt, 'corto', dist, None, taglio=True)
+        print(f"    stendardo di Via Maestra: {chi}, lato {'nord' if lato > 0 else 'sud'}, {s} m, punta a {z - alt:.1f} m, sporge {dist + larg / 2:.2f} m")
+    ob = oggetto('Stendardi_del_borgo', bm, MB, coll, ricalcola=False); uv_finale(ob)
+    print(f"Stendardi con lo stemma: {len(STENDARDI)} su palazzo, torre e porte, {len(STENDARDI_VIA)} in Via Maestra")
+    return ob
+
+def scudi_borgo(coll):
+    """Scudi di legno dipinto sopra le porte, appena bombati, nella cornice di pietra fatta con la porta."""
+    bm = nuovo_bm(); uv = bm.loops.layers.uv.verify(); sua = bm.faces.layers.int.new('uv_sua'); px, py, k, w0, h0, _ = STEMMA_RIQUADRI['scudo']
+    for M, xc, y0, zalto, larg in SCUDI:
+        alt = larg * h0 / w0; Q = []; nu, nv = 12, 22
+        for j in range(nv + 1):
+            t = j / nv; hw = max(0.004, larg / 2 * scudo_semi(t)); riga = []
+            for i in range(nu + 1):
+                e = 2 * i / nu - 1; x = e * hw; y = 0.05 + 0.075 * (1 - (2 * x / larg) ** 2) * (1 - 0.35 * t)
+                riga.append((bm.verts.new(M @ Vector((xc - x, y0 + y, zalto - alt * t))), ((px + (0.5 + x / larg) * w0 * k) / 2048, 1 - (py + t * h0 * k) / 2048)))
+            Q.append(riga)
+        def faccia(q, liscia):
+            f = bm.faces.new([p[0] for p in q]); f.material_index = I['stendardo']; f.smooth = liscia; f[sua] = 1
+            for l, p in zip(f.loops, q): l[uv].uv = p[1]
+        for A, B in zip(Q, Q[1:]):
+            for i in range(nu): faccia((B[i], B[i + 1], A[i + 1], A[i]), True)
+        giro = Q[0] + [r[-1] for r in Q[1:]] + Q[-1][-2::-1] + [r[0] for r in Q[-2:0:-1]]   # bordo: spessore del legno fino alla cornice
+        dietro = [(bm.verts.new(p.co - M.to_3x3() @ Vector((0, (M.inverted() @ p.co).y - y0, 0))), c) for p, c in giro]; fronte = [(bm.verts.new(p.co), c) for p, c in giro]
+        for i in range(len(giro)): j = (i + 1) % len(giro); faccia((fronte[i], fronte[j], dietro[j], dietro[i]), False)
+    ob = oggetto('Scudi_del_borgo', bm, MB, coll, ricalcola=False); uv_finale(ob); return ob
+
+def scudo_semi(t):
+    """Mezza larghezza dello scudo (1 = intera) alla frazione t dall'alto: la stessa curva di crea_texture_stemma.py."""
+    return 1 - min(1.0, max(0.0, (t - 0.45) / 0.55)) ** 2.2
+
+def scudo_porta(det, M, y0, zalto, larg):
+    """Cornice di pietra attorno allo scudo (nella porta) e posto dello scudo dipinto."""
+    alt = larg * 2.10 / 1.60; b = 0.13; lati = [(larg / 2 * scudo_semi(i / 14) + b * (1 - 0.35 * max(0.0, i / 14 - 0.45)), zalto - alt * i / 14) for i in range(14)]
+    prism(det, [(x, z) for x, z in [(lati[0][0], zalto + b)] + lati + [(0.0, zalto - alt - b * 1.25)]] + [(-x, z) for x, z in reversed([(lati[0][0], zalto + b)] + lati)],
+          y0, y0 + 0.07, I['pietra_cornici'], 'y')
+    SCUDI.append((M.copy(), 0.0, y0 + 0.05, zalto, larg))
 
 def finestre_laterali_palazzo(det, tg, W, D, z0, k, pb):
     for lato in ('sx', 'dx'):
@@ -4579,11 +4688,10 @@ def palazzo(M, coll):
     ap = piramide(det, tx0 - 0.3, ty0 - 0.3, tx1 + 0.3, ty1 + 0.3, zt + 4.85, 2.6, I['ardesia'])
     lathe(det, [(0.03, ap.z - 0.2), (0.03, ap.z + 2.2)], 8, I['ferro'], T(ap.x, ap.y, 0))
     sfera(det, (ap.x, ap.y, ap.z + 0.5), 0.12, I['ferro'])
-    stendardo(det, ap.x + 0.6, ap.y, ap.z + 2.15, larg=1.1, alt=0.7, onda=0.12)
+    stendardo(M, ap.x + 0.6, ap.y, ap.z + 2.15, larg=1.1, alt=0.7, tipo='bandiera', albero=ap.x)
     # stendardi in facciata
     for xb in (W * 0.4, W * 0.6):
-        stendardo(det, xb, -0.55, zt - 0.75, larg=0.95, alt=3.4)
-        box(det, (xb - 0.04, -0.55, zt - 0.75), (xb + 0.04, 0.0, zt - 0.67), I['ferro'])
+        stendardo(M, xb, -0.55, zt - 0.75, larg=0.95, alt=3.4, muro=0.0)
     parti.append(oggetto("Palazzo_det", det, MB, coll))
     ob = unisci(parti, "Palazzo_Comunale")
     uv_finale(ob); ob.matrix_world = M; smussa(ob)
@@ -4848,8 +4956,7 @@ def torre_nobili(M, coll):
                 box(det, (x - 0.08, -0.03, z), (x + 0.08, 0.0, z + 0.16), I['interno_buio'], Mf[1])
         z += 1.7
     coronamento(det, 0, 0, S, S, H, pb)
-    stendardo(det, S / 2, -0.55, H - 1.0, larg=1.0, alt=3.6)
-    box(det, (S / 2 - 0.04, -0.55, H - 1.0), (S / 2 + 0.04, 0.0, H - 0.92), I['ferro'])
+    stendardo(M, S / 2, -0.55, H - 1.0, larg=1.0, alt=3.6, muro=0.0)
     ob = unisci([corpo, oggetto("Torre_Nobili_det", det, MB, coll)], "Torre_dei_Nobili")
     uv_finale(ob); _uv_scala_torre(ob, S, 3.2 / SCALA_TORRE[0]); ob.matrix_world = M; smussa(ob)
     return ob
@@ -5898,8 +6005,8 @@ def coronamento(det, x0, y0, x1, y1, H, mi):
         y += 1.4
 
 def porta(g, coll):
-    """Torre-porta. 'grande': alta, beccatelli e merli, stemma a pali e stendardi, padiglione dentro i merli.
-    'sobria': piu' bassa e stretta, tetto a falde in coppi, stemma crociato. Entrambe con portone aperto,
+    """Torre-porta. 'grande': alta, beccatelli e merli, stemma del borgo e stendardi, padiglione dentro i merli.
+    'sobria': piu' bassa e stretta, tetto a falde in coppi, stemma del borgo. Entrambe con portone aperto,
     saracinesca sollevata e ponte di legno sul fossato."""
     G = g['punto']; M = T(G.x, G.y, 0) @ RZ(g['ang'])
     pm, pc, fe, lg = I['pietra_mura'], I['pietra_cornici'], I['ferro'], I['legno_travi']
@@ -5938,15 +6045,12 @@ def porta(g, coll):
         coronamento(det, -X, Y0, X, Y1, H, pm)
         ap = piramide(det, -X + 0.15, Y0 + 0.15, X - 0.15, Y1 - 0.15, H + 0.05, 3.2, I['coppi'])
         lathe(det, [(0.04, ap.z - 0.3), (0.04, ap.z + 2.4)], 8, fe, T(ap.x, ap.y, 0))
-        stendardo(det, ap.x + 0.65, ap.y, ap.z + 2.35, larg=1.2, alt=0.75, onda=0.12)
-        # stemma a pali sopra l'arco e due stendardi appesi
-        scudo = [(-0.8, 10.4), (0.8, 10.4), (0.8, 9.2), (0.5, 8.6), (0.0, 8.3), (-0.5, 8.6), (-0.8, 9.2)]
-        prism(det, [(x * 1.18, 9.35 + (z - 9.35) * 1.18) for x, z in scudo], Y1, Y1 + 0.1, pc, 'y')
-        prism(det, scudo, Y1 + 0.1, Y1 + 0.16, I['stendardo'], 'y')
+        stendardo(M, ap.x + 0.65, ap.y, ap.z + 2.35, larg=1.2, alt=0.75, verso=1, tipo='bandiera', albero=ap.x)
+        # stemma del borgo sopra l'arco, due stendardi verso il ponte e due verso Via Maestra
+        scudo_porta(det, M, Y1, 10.4, 1.6)
         box(det, (-1.2, Y1, 10.75), (1.2, Y1 + 0.28, 10.95), pc)
-        for xb in (-2.7, 2.7):
-            stendardo(det, xb, Y1 + 0.55, 12.4, larg=0.9, alt=3.2)
-            box(det, (xb - 0.04, Y1, 12.4), (xb + 0.04, Y1 + 0.55, 12.48), fe)
+        for xb in (-2.7, 2.7): stendardo(M, xb, Y1 + 0.55, 12.4, larg=0.9, alt=3.2, muro=Y1, verso=1)
+        for xb in (-0.75, 0.75): stendardo(M, xb, Y0 - 0.34, 12.72, larg=0.8, alt=2.1, muro=Y0, tipo='corto')   # al centro, sopra le finestre: oltre 1 m quello a nord finisce dietro il tetto della casa accanto
         fuori = [(3.4, 0.22, 8.0, 9.4), (-3.4, 0.22, 8.0, 9.4)]
         dentro = [(1.8, 0.8, 9.0, 10.4), (-1.8, 0.8, 9.0, 10.4)]
     else:
@@ -5959,13 +6063,9 @@ def porta(g, coll):
                 prism(det, [(0, H), (2 * X, H), (X, zr)], y0, y1, pm, 'y')
         finally:
             CM[0] = None
-        # stemma sannitico, crema con croce rossa
-        scudo = [(-0.65, 8.9), (0.65, 8.9)] + [(0.65 * math.cos(-math.pi * i / 8), 7.8 + 0.7 * math.sin(-math.pi * i / 8))
-                                               for i in range(9)]
-        prism(det, [(x * 1.2, 8.0 + (z - 8.0) * 1.2) for x, z in scudo], Y1, Y1 + 0.08, pc, 'y')
-        prism(det, scudo, Y1 + 0.08, Y1 + 0.14, I['festone_crema'], 'y')
-        box(det, (-0.1, Y1 + 0.14, 7.25), (0.1, Y1 + 0.18, 8.75), I['festone_rosso'])
-        box(det, (-0.55, Y1 + 0.14, 8.05), (0.55, Y1 + 0.18, 8.25), I['festone_rosso'])
+        # stemma del borgo fra il marcapiano e la gronda; due stendardi verso Via degli Artigiani, ai lati della finestra
+        scudo_porta(det, M, Y1, 9.72, 1.42)
+        for xb in (-1.55, 1.55): stendardo(M, xb, Y0 - 0.34, 9.75, larg=0.8, alt=2.1, muro=Y0, tipo='corto')
         fuori = [(2.5, 0.2, 7.2, 8.3), (-2.5, 0.2, 7.2, 8.3)]
         dentro = [(0.0, 0.7, 7.3, 8.5)]
     # feritoie verso fuori, finestre verso il borgo
@@ -9091,6 +9191,7 @@ def impostazioni_render():
 #  MAIN
 # ----------------------------------------------------------------------
 def main():
+    STENDARDI.clear(); SCUDI.clear()
     t0 = time.time()
     FACCIATE.clear(); OSTACOLI.clear(); GRIGLIA.clear(); APERTURE.clear(); RIMESSE.clear()
     INFO_AP.clear(); DET_ID.clear(); PALAZZI.clear(); SCALE.clear(); LUOGHI.clear()
@@ -9207,6 +9308,7 @@ def main():
     print("Casali pronti", round(time.time() - t0, 1))
     bpy.context.view_layer.update(); _DG_PIANTE[0] = bpy.context.evaluated_depsgraph_get()
     piante_borgo(collezione("Campagna"))   # con le case finite; nessun numero casuale
+    stendardi_borgo(c_ogg, _DG_PIANTE[0]); scudi_borgo(c_ogg)
     print("Alberi dentro le mura pronti", round(time.time() - t0, 1))
     if SOVRAPPOSIZIONI:
         print("Sovrapposizioni a terra (superfici di terreno con un'altra sopra):")

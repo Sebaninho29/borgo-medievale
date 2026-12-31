@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { MeshBVH } from 'three-mesh-bvh';
 import { GenerateMeshBVHWorker } from 'three-mesh-bvh/worker';
 import { ACQUA_FOSSATO as PELO_FOSSATO } from './giocatore.js';   // quota del pelo dell'acqua (passi)
+import { BLU_IN_OMBRA, BLU_AL_SOLE, CIELO_NEUTRO } from './panno.js';
 import { uniformiAcqua, FONTANA_GLSL, GETTO_VERTEX, GETTO_FRAGMENT, VASCA_FRAGMENT, FOSSATO_FRAGMENT } from './fontana.js';
 
 THREE.Cache.enabled = true;   // la stessa immagine scaricata e decodificata una volta sola
@@ -272,6 +273,8 @@ function materialeProfonditaVento() {
 
 // erba dei giardini nobili: colore verso cui si sposta (per la sua luminosita'), quanto resta della tinta di partenza, luce
 const PRATO_GIARDINI = { verde: 'vec3(0.86, 1.08, 0.50)', originale: 0.3, luce: 1.0 };
+const LUCIDO_TELO = 0.1;    // stendardi e scudi: quanto resta del riflesso (sulla sopravveste delle guardie, 0,1)
+const PIEGHE_OMBRA = 0.6;   // stendardi: quanto le pieghe schiariscono e scuriscono in ombra (0 = luce uguale ovunque)
 function conAO(mat) {
   if (mat.userData.conAO) return;
   mat.userData.conAO = true;
@@ -287,6 +290,7 @@ function conAO(mat) {
   // tele sottili: visibili e in ombra da entrambi i lati (a una faccia, nella mappa delle ombre three disegna solo il
   // retro e un telo con il dritto verso il sole non faceva ombra; alcune bancarelle sono specchiate)
   if (/^(stendardo|tenda|telo_|merci_orto|vite)/.test(mat.name || '')) { mat.side = THREE.DoubleSide; mat.shadowSide = THREE.DoubleSide; }
+  const stemma = /^stendardo/.test(mat.name || '');   // teli e scudi del borgo: retro cucito e blu delle guardie
   const comune = !vento && !getto && !fossato && !vasca && !vetro && !intonaco && !pietra;
   mat.vertexColors = false;          // l'AO non deve tingere il colore di base
   mat.onBeforeCompile = (sh) => {
@@ -373,6 +377,17 @@ function conAO(mat) {
       if (sassi) sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_maps>',
         THREE.ShaderChunk.normal_fragment_maps.replaceAll('texture2D( normalMap, vNormalMapUv )', 'sassiNormale(normalMap, vNormalMapUv)'));
     }
+    if (stemma) {   // da dietro si legge la meta' destra dell'immagine (fodera); la luce sul blu e' corretta come sulla sopravveste
+      const uvLato = (s) => s.replace(/texture2D\( (map|normalMap), (vMapUv|vNormalMapUv) \)/g, 'texture2D( $1, $2 + vec2(gl_FrontFacing ? 0.0 : 0.5, 0.0) )');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', uvLato(THREE.ShaderChunk.map_fragment))
+        .replace('#include <normal_fragment_maps>', uvLato(THREE.ShaderChunk.normal_fragment_maps))
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        { vec3 albS = max(material.diffuseColor, vec3(0.002)), luceS = reflectedLight.indirectDiffuse / albS; float bluS = smoothstep(1.8, 3.0, albS.b / (albS.r + 0.001));
+          reflectedLight.indirectDiffuse = mix(luceS, vec3(dot(luceS, vec3(0.2126, 0.7152, 0.0722))), ${CIELO_NEUTRO.toFixed(2)}) * albS * mix(1.0, ${BLU_IN_OMBRA.toFixed(2)}, bluS);
+          reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(${BLU_AL_SOLE.join(', ')}), bluS);
+          reflectedLight.directSpecular *= ${f(LUCIDO_TELO)}; reflectedLight.indirectSpecular *= ${f(LUCIDO_TELO)};   // panno opaco: col riflesso, al sole il blu diventava grigio
+          vec3 nS = inverseTransformDirection(normal, viewMatrix); reflectedLight.indirectDiffuse *= 1.0 + ${f(PIEGHE_OMBRA)} * clamp(2.0 * nS.x * nS.z, -0.8, 0.8); }   // pieghe leggibili anche in ombra: luce del cielo un po' piu' forte da un lato`);
+    }
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vAO;\nuniform float uForzaAO;\nuniform float uAODiretta;\nuniform float uMostraAO;\nuniform float uLuceMinima;')
       .replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (uMostraAO > 0.5) gl_FragColor = vec4(vec3(vAO), 1.0);')
@@ -383,7 +398,7 @@ function conAO(mat) {
           if (uTipoBase > 4.5) { reflectedLight.directSpecular = vec3(0.0); reflectedLight.indirectSpecular *= 0.25; }   // erba e siepi: col riflesso radente, al sole diventavano color sabbia` : ''}
           reflectedLight.indirectDiffuse += diffuseColor.rgb * uLuceMinima; }   // niente nero pieno in ombra`);
   };
-  mat.customProgramCacheKey = () => (vetro ? 'conAO_vetro' : intonaco ? 'conAO_intonaco' : sassi ? (/^pietra_mura/.test(mat.name) ? 'conAO_mura' : 'conAO_sassi') : pietra ? 'conAO_pietra' : vento ? 'conAO_vento'
+  mat.customProgramCacheKey = () => (vetro ? 'conAO_vetro' : intonaco ? 'conAO_intonaco' : sassi ? (/^pietra_mura/.test(mat.name) ? 'conAO_mura' : 'conAO_sassi') : pietra ? 'conAO_pietra' : stemma ? 'conAO_stemma' : vento ? 'conAO_vento'
     : getto ? 'conAO_getto' : vasca ? 'conAO_vasca' : fossato ? 'conAO_fossato' : 'conAO');
   // strati di suolo a pochi cm l'uno dall'altro: il selciato delle strade vince sulla terra, la terra sul suolo
   // erboso. Il lastricato di passaggi e cortili (materiale 'lastricato', esporta_borgo.py) non ha spostamento: con

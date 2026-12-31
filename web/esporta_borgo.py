@@ -470,7 +470,7 @@ def materiale_web(m):
     d = leggi_materiale(m)
     w, nt, b = nuovo_mat_web(m.name + "_web")
     b.inputs['Roughness'].default_value = min(1.0, d['rugo']); b.inputs['Metallic'].default_value = d['metallo']
-    lato = LATO_TEX_SUOLO if m.name in SUOLO else LATO_TEX
+    lato = LATO_TEX_SUOLO if m.name in SUOLO or m.name == 'stendardo' else LATO_TEX   # stendardo: la torre si legge da vicino
     contrasto = CONTRASTO_TERRA if m.name.startswith('terra') and m.name != 'terracotta' else 1.0
     if m.name == 'interno_buio' and 'tavole' in bpy.data.materials:
         # fondo delle botteghe e delle rimesse: tavole scure invece del nero pieno (il web aggiunge un filo di luce)
@@ -798,8 +798,8 @@ def liberta_tele(scelti):
     """Vento (citta.js): per ogni vertice di tela salva 'liberta' (0 sul bordo fissato ad asta, trave o corda, 1 sul
     bordo libero), 'tela' (tipo: ampiezze e ritmo) e 'oscillo' (festoni: quanto la corda scende sotto la retta fra i
     capi, per il dondolio). Si leggono dalla geometria del generatore:
-    - stendardi e banderuole (materiale stendardo, facce lisce; lo stemma della porta e' un prisma piatto e resta
-      fermo): appesi alla traversa di ferro in alto, liberta' = discesa dalla cima / altezza. Sotto 1,2 m di
+    - stendardi e banderuole (materiale stendardo, facce lisce; gli scudi delle porte sono nell'oggetto
+      Scudi_del_borgo e restano fermi): appesi alla traversa di ferro in alto, liberta' = discesa dalla cima / altezza. Sotto 1,2 m di
       altezza e' una banderuola in cima a un'asta (torretta del palazzo, porte);
     - teli delle bancarelle e tende delle botteghe: la falda sta sulle travi e resta ferma, si muove solo la balza
       che pende (facce verticali), dal bordo cucito alla falda (0) all'orlo (1);
@@ -811,7 +811,7 @@ def liberta_tele(scelti):
       attorno al braccio (perno e asse in citta.json, vedi insegne_web)."""
     conta = {}; per_oggetto = {}
     for ob in scelti:
-        if ob.type != 'MESH':
+        if ob.type != 'MESH' or ob.name == 'Scudi_del_borgo':   # scudi di legno: stessa immagine dei teli, ma fermi
             continue
         nomi = [s.material.name if s.material else '' for s in ob.material_slots] or ['']
         festoni = ob.name == 'Festoni'
