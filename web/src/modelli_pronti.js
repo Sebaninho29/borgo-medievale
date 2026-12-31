@@ -1,5 +1,5 @@
 // Persone Rocketbox (Copyright (c) 2020 Microsoft, licenza MIT: public/persone/rocketbox/LICENSE.md) rivestite da gente
-// comune del Trecento (dicembre 2026), in piazza. Nel borgo normale (preset da PC) si caricano tutte e otto dopo la
+// comune del Trecento (dicembre 2026), in piazza. Nel borgo normale (preset da PC) si caricano tutte e nove dopo la
 // citta', una alla volta, e ognuna compare solo quando chi visita non la sta guardando (vedi 'graduale'); con
 // ?modelli=sette|coppia|<nome> si caricano prima di entrare (prove); con ?persone=0 e nel preset telefono mai. I .glb stanno in public/persone/rocketbox: ogni build li copia
 // nel sito da sola (crediti in persone/CREDITI.md).
@@ -23,8 +23,11 @@ const MODELLI = [
   { nome: 'd5', altezza: 1.61, largo: 1.03 },    // ortolana con il fazzoletto di lino
   { nome: 'd6', altezza: 1.66, largo: 0.96 },    // ragazza con il fazzoletto annodato dietro la nuca
   { nome: 'g1', altezza: 1.7735 },               // guardia della Porta Est in armatura (elmo compreso; la stessa scala del corpo di prima)
+  { nome: 'g2', altezza: 1.72 },                 // guardia della Porta Sud: corpo e armatura di g1 (geometria e texture condivise), testa sua (g2.glb), 3% piu' bassa
 ];
-export const GRUPPI = { sette: ['u1', 'd6', 'u3', 'd4', 'u4', 'u5', 'd5', 'g1'], coppia: ['u1', 'd6'] };
+/** Guardie: da dove viene il corpo e che cosa riflette l'acciaio (panorama del loro posto). La testa in piu' solo se diversa. */
+const GUARDIE = { g1: { riflessi: 'riflessi_porta.webp' }, g2: { corpo: 'g1', riflessi: 'riflessi_sud.webp' } };
+export const GRUPPI = { sette: ['u1', 'd6', 'u3', 'd4', 'u4', 'u5', 'd5', 'g1', 'g2'], coppia: ['u1', 'd6'] };
 // ?modelli=sette e coppia: posto e punto guardato (coordinate Blender, metri), fase e velocita' del movimento. Le velocita'
 // diverse e le clip di durata diversa non li fanno mai tornare in sincronia
 export const POSTI = {
@@ -38,6 +41,7 @@ export const POSTI = {
   u5: { a: [-4.88, 8.59], guarda: [-3.20, 4.20], fase: 0.20, velocita: 0.85 },    // dietro il banco dei formaggi
   d5: { a: [-11.78, -0.57], guarda: [-7.20, -0.70], fase: 0.65, velocita: 0.90, pedana: 0.26 }, // dietro il banco delle verdure, sulla pedana: la merce arriva a 1,25 m
   g1: { a: [106.40, 13.50], guarda: [109.0, 15.6], fase: 0.35, velocita: 0.72, lontano: 12 },   // Porta Est, sul selciato appena oltre lo spigolo sud dell'arco, a mezzo metro dal filo del muro: chi entra la vede subito (lontano: compare sfumando gia' oltre 12 m, perche' dal ponte si guarda proprio li')
+  g2: { a: [11.15, -80.70], guarda: [9.05, -83.30], fase: 0.80, velocita: 0.79, lontano: 12 },   // Porta Sud, lato est, appena oltre lo spigolo dell'arco: a ovest la tettoia la nasconderebbe dalla strada
 };
 export const INGOMBRO = 0.30;                       // raggio in metri del cilindro che ferma il visitatore
 const STRETTO = 0.20 / INGOMBRO;                     // garzone fermo con il visitatore a ridosso: quanto si stringe il cilindro
@@ -46,7 +50,7 @@ const VERSO_ALTRO = 14;                      // nella coppia ognuno e' girato un
 const BATTITO = [1.8, 6.5], DOPPIO = 0.14;   // secondi fra un battito e l'altro; quante volte ne segue subito un secondo
 const FISSA = [0.5, 3.2];                    // secondi in cui gli occhi restano fermi su un punto
 const OCCHI = [7, 3];                        // ampiezza dei movimenti degli occhi (gradi: di lato, in altezza)
-export const PALPEBRE = { u1: 0.28, u3: 0.26, d4: 0.27, u4: 0.25, u5: 0.27, d5: 0.40, d6: 0.26, g1: 0.27 };   // quanto sono abbassate a riposo (0 = spalancate, 1 = chiuse)
+export const PALPEBRE = { u1: 0.28, u3: 0.26, d4: 0.27, u4: 0.25, u5: 0.27, d5: 0.40, d6: 0.26, g1: 0.27, g2: 0.30 };   // quanto sono abbassate a riposo (0 = spalancate, 1 = chiuse)
 // chi parla: testa e occhi cercano il viso dell'altro, con brevi sguardi altrove
 const COPPIA = { u1: 'd6', d6: 'u1' };
 const INSIEME = [5, 10], ALTROVE = [0.9, 2.0];   // secondi sul viso dell'altro e altrove
@@ -242,10 +246,10 @@ async function ingombro(radice, respiro) {
   return box;
 }
 
-/** Cio' che il ferro riflette alla Porta Est, ripreso una volta sola dal borgo (window.__riflessi in main.js): panorama 256x128, radice del valore / RIF_MAX. */
+/** Cio' che il ferro riflette al posto della guardia (uno per porta), ripreso una volta sola dal borgo (window.__riflessi in main.js): panorama 256x128, radice del valore / RIF_MAX. */
 const RIF_MAX = 8;
-async function riflessiPorta(base) {
-  const im = await createImageBitmap(await (await fetch(`${base}persone/rocketbox/riflessi_porta.webp`)).blob(), { colorSpaceConversion: 'none' }), c = new OffscreenCanvas(im.width, im.height).getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0);
+async function riflessiPorta(base, file) {
+  const im = await createImageBitmap(await (await fetch(`${base}persone/rocketbox/${file}`)).blob(), { colorSpaceConversion: 'none' }), c = new OffscreenCanvas(im.width, im.height).getContext('2d', { willReadFrequently: true }); c.drawImage(im, 0, 0);
   const p = c.getImageData(0, 0, im.width, im.height).data, d = new Uint16Array(p.length), mezzo = THREE.DataUtils.toHalfFloat; for (let i = 0; i < p.length; i++) d[i] = mezzo((i & 3) === 3 ? 1 : (p[i] / 255) ** 2 * RIF_MAX);
   const t = new THREE.DataTexture(d, im.width, im.height, THREE.RGBAFormat, THREE.HalfFloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
 }
@@ -270,12 +274,25 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
   // dal 31/12/2026 anche l'anziano, fra il banco della frutta e la fontana; ?anziano=fermo = resta al banco (stesso modello)
   const chiede = new URLSearchParams(location.search), CAMMINA = { u4: tutti && chiede.get('garzone') !== 'fermo', u3: tutti }, NOME = { u3: 'u3_cammina' };   // l'anziano ha un modello solo, fermo o in cammino
   const FOLLA = tutti ? Math.min(60, Number(chiede.get('folla')) || 0) : 0, fonti = {}; let folla = null;   // ?folla=N: folla.js
-  let garzone = null, anziano = null;
+  let garzone = null, anziano = null; const sospesi = [];
+  // corpo delle guardie: g1.glb si scarica una volta; la seconda ne usa una copia con scheletro e materiali suoi, ma le stesse geometrie e texture
+  let corpoGuardia = null; const copiaCorpo = async () => {
+    const { scene, animations } = await (corpoGuardia ??= loader.loadAsync(`${base}persone/rocketbox/g1.glb`)), copia = copiaScheletro(scene), miei = new Map();
+    copia.traverse((o) => { if (o.isMesh) o.material = miei.get(o.material) ?? miei.set(o.material, o.material.clone()).get(o.material); });
+    return { scene: copia, animations };
+  };
+  /** Testa di un'altra persona sullo stesso scheletro (ossa abbinate per nome). */
+  const cambiaTesta = async (g, nome) => {
+    const t = await loader.loadAsync(`${base}persone/rocketbox/${nome}.glb`), ossa = {}; let vecchia, nuova; g.scene.traverse((o) => { if (o.isBone) ossa[o.name] = o; if (o.isMesh && /_head$/.test(o.material.name)) vecchia = o; }); t.scene.traverse((o) => { if (o.isSkinnedMesh) nuova = o; });
+    const bm = nuova.bindMatrix.clone(), sk = new THREE.Skeleton(nuova.skeleton.bones.map((b) => { if (!ossa[b.name]) throw new Error(`testa ${nome}: manca l'osso ${b.name}`); return ossa[b.name]; }), nuova.skeleton.boneInverses.map((m) => m.clone()));
+    nuova.position.copy(vecchia.position); nuova.quaternion.copy(vecchia.quaternion); nuova.scale.copy(vecchia.scale); vecchia.parent.add(nuova); vecchia.removeFromParent(); nuova.bind(sk, bm);
+  };
   const inCammino = () => [garzone, anziano].filter((g) => g && attivi.includes(g.i));
   const costruisci = async (p, i) => {
     const va = CAMMINA[p.nome] ?? false;
     const pezzi = [], miei = [];   // cio' che va in scena e gli ostacoli di questa persona
-    const g = await loader.loadAsync(`${base}persone/rocketbox/${NOME[p.nome] ?? p.nome + (va ? '_cammina' : '')}.glb`), dati = va ? await (await fetch(`${base}persone/rocketbox/${p.nome}_cammina.json`)).json() : null;
+    const guardia = GUARDIE[p.nome], g = guardia ? await copiaCorpo() : await loader.loadAsync(`${base}persone/rocketbox/${NOME[p.nome] ?? p.nome + (va ? '_cammina' : '')}.glb`), dati = va ? await (await fetch(`${base}persone/rocketbox/${p.nome}_cammina.json`)).json() : null;
+    if (guardia?.corpo) await cambiaTesta(g, p.nome);
     g.scene.updateMatrixWorld(true);
     const box = await ingombro(g.scene, graduale?.respiro), scala = p.altezza / (box.max.y - box.min.y);
     g.scene.traverse((o) => {
@@ -286,8 +303,8 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
       if (o.material.transparent) { o.material.transparent = false; o.material.alphaTest = 0.5; o.material.depthWrite = true; }   // capelli, ciglia
     });
     const materiali = new Set(); g.scene.traverse((o) => o.isMesh && materiali.add(o.material));
-    for (const m of materiali) if (m.name === 'ferro') { m.envMap = await riflessiPorta(base); m.envMapIntensity = FERRO.riflessi; }
-    materiali.forEach((m) => cieloNeutro(m, p.nome === 'g1' && m.name === 'vesti' ? BLU_IN_OMBRA : 1));
+    for (const m of materiali) if (m.name === 'ferro') { m.envMap = await riflessiPorta(base, guardia.riflessi); m.envMapIntensity = FERRO.riflessi; }
+    materiali.forEach((m) => cieloNeutro(m, guardia && m.name === 'vesti' ? BLU_IN_OMBRA : 1));
     scheletroUnico(g.scene); if (FOLLA) fonti[p.nome] = { scena: copiaScheletro(g.scene), dati, clip: g.animations, scala, altezza: p.altezza, alto: -box.min.y * scala, scala3: new THREE.Vector3(scala * (p.largo ?? 1), scala, scala * (p.largo ?? 1)) };   // prova di folla: da qui le copie
     if (va) ossaDiStoffa(g.scene);
     sguardi[i] = sguardoVivo(g.scene, PALPEBRE[p.nome]);
@@ -297,18 +314,18 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     const d = (i - (elenco.length - 1) / 2) * PASSO, posto = tutti ? POSTI[p.nome] : null;
     const [x, y] = posto?.a ?? [CENTRO[0] - lato[0] * d, CENTRO[1] - lato[1] * d];
     const persona = new THREE.Group(); persona.name = `persona:${p.nome}`; persone[i] = persona; persona.updateMatrixWorld = function (f) { if (this.visible && !this.saltata) THREE.Group.prototype.updateMatrixWorld.call(this, f); }; persona.add(g.scene); persona.scale.set(scala * (p.largo ?? 1), scala, scala * (p.largo ?? 1));
-    const suolo = quotaSuolo(x, y) ?? 0;
+    const qs = quotaSuolo(x, y), suolo = qs ?? 0;
     const su = posto?.pedana ?? 0;
     if (su) {
       const m = new THREE.Mesh(pedana(su), new THREE.MeshStandardMaterial({ color: 0x5f4a36, roughness: 0.9 })); m.name = 'pedana';
       m.position.set(x, suolo, -y); m.castShadow = m.receiveShadow = true; pezzi.push([scena, m]); pedane.push(m); m.updateMatrixWorld(true);
       const c = new THREE.BoxGeometry(0.66, su, 0.90).translate(x, suolo + su / 2, -y); c.boundsTree = new MeshBVH(c); c.computeBoundingBox(); miei.push(c);
     }
-    if (p.nome === 'g1') {   // la lancia in mano: verticale, base a terra, segue la persona
+    if (guardia) {   // la lancia in mano: verticale, base a terra, segue la persona
       let mf = null; g.scene.traverse((o) => { if (o.isMesh && o.material.name === 'ferro') mf = o.material; });
-      const pz = lancia(IN_MANO.raggio), tutta = new THREE.Group(); tutta.name = 'lancia'; const legno = new THREE.Mesh(pz.asta, new THREE.MeshStandardMaterial({ color: 0x7a6248, roughness: 0.85 })), punta = new THREE.Mesh(pz.ferro, mf);
+      const pz = lancia(IN_MANO.raggio * p.altezza / MODELLI.find((m) => m.nome === 'g1').altezza), tutta = new THREE.Group(); tutta.name = 'lancia'; const legno = new THREE.Mesh(pz.asta, new THREE.MeshStandardMaterial({ color: 0x7a6248, roughness: 0.85 })), punta = new THREE.Mesh(pz.ferro, mf);
       for (const m of [legno, punta]) { m.castShadow = m.receiveShadow = true; m.name = 'lancia'; tutta.add(m); } legno.userData.tinta = 0xcdb08c; pedane.push(legno);
-      tutta.position.set(IN_MANO.x, box.min.y, -IN_MANO.y); tutta.scale.setScalar(1 / scala); persona.add(tutta); window.__lancia = { tutta };
+      tutta.position.set(IN_MANO.x, box.min.y, -IN_MANO.y); tutta.scale.setScalar(1 / scala); persona.add(tutta); if (p.nome === 'g1') window.__lancia = { tutta };
     }
     persona.position.set(x, suolo + su - box.min.y * scala, -y);
     persona.rotation.y = Math.atan2(SGUARDO[0], -SGUARDO[1]) + (elenco.length > 1 ? (i ? -1 : 1) * VERSO_ALTRO * Math.PI / 180 : 0);
@@ -320,7 +337,9 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
       persona.updateMatrixWorld(true); passi.posa(0, true); sguardi[i].centro(occhiate.testa); occhiate.y = -0.5; sguardi[i].conAltro({ centro: (v) => occhiate.centro(v) }, 0);
       const chi = { i, cammino, passi, occhiate, persona, suolo, cil, fermo: cil.attributes.position.array.slice(), da: [x, y], piede: new THREE.Vector3(x, suolo, -y), fuori: 1, testa: new THREE.Vector3() }; if (p.nome === 'u4') garzone = chi; else anziano = chi;
     } else if (posto?.mira) { const m = new THREE.Vector3(posto.mira[0], suolo + posto.mira[2], -posto.mira[1]); sguardi[i].conAltro({ centro: (v) => v.copy(m) }, 0); }   // collo fermo: girandolo, la veste buca il mantello sulla spalla
-    return { i, pezzi, miei, piede: va ? (p.nome === 'u4' ? garzone : anziano).piede : new THREE.Vector3(x, suolo + su, -y), alta: p.altezza, materiali };
+    const piede = va ? (p.nome === 'u4' ? garzone : anziano).piede : new THREE.Vector3(x, suolo + su, -y);
+    if (guardia && !graduale) sospesi.push({ x, y, persona, cil, piede, suolo });
+    return { i, pezzi, miei, piede, alta: p.altezza, materiali };
   };
   const inScena = (u) => {   // gli ostacoli per ultimi: la quota del suolo si legge senza di loro
     for (const [dove, o] of u.pezzi) dove.add(o);
@@ -329,12 +348,22 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     if (u.sfuma) { u.pezzi.forEach(([, o]) => o.traverse?.((q) => { if (q.userData.tinta) (u.asta = q).visible = false; })); for (const m of u.materiali) m.userData.entra.value = 0; sfumano.push(u); }
   };
   const siGuardano = (i) => { const j = elenco.findIndex((q) => q.nome === COPPIA[elenco[i].nome]); if (j >= 0 && sguardi[j]) { sguardi[i].conAltro(sguardi[j]); sguardi[j].conAltro(sguardi[i]); } return j; };
+  // con ?modelli= (prove) le persone arrivano prima delle zone lontane: alle porte sotto i piedi c'e' ancora il prato, a quota 0.
+  // Le guardie salgono sul selciato appena c'e'; si guarda una volta al secondo per due minuti
+  let guardaSuolo = 0; const appoggia = (dt) => {
+    const prima = Math.floor(guardaSuolo); guardaSuolo += dt; if (Math.floor(guardaSuolo) === prima) return; if (guardaSuolo > 120) { sospesi.length = 0; return; }
+    for (const q of sospesi) {
+      const su = (quotaSuolo(q.x, q.y, q.cil) ?? q.suolo) - q.suolo; if (Math.abs(su) < 0.001) continue; q.suolo += su;
+      q.persona.position.y += su; q.piede.y += su; if (q.cil) { q.cil.translate(0, su, 0); q.cil.boundsTree.refit(); q.cil.computeBoundingBox(); }
+    }
+  };
   const attivi = [];   // indici delle persone in scena
   scena.add(gruppo);
   const carica = async () => {
     if (!graduale) { const u = await Promise.all(elenco.map(costruisci)); u.forEach(inScena); u.forEach((x) => siGuardano(x.i)); return; }
-    const pronte = {};
-    for (const [i, p] of [...elenco.entries()].sort(([, a], [, b]) => (b.nome === 'g1') - (a.nome === 'g1'))) {   // la guardia per prima: si entra dalla sua porta
+    const pronte = {}, daQui = (p) => Math.hypot(POSTI[p.nome].a[0] - camera.position.x, POSTI[p.nome].a[1] + camera.position.z), prima = elenco.filter((p) => GUARDIE[p.nome]).sort((a, b) => daQui(a) - daQui(b))[0];
+    const turno = (p) => p === prima ? 0 : GUARDIE[p.nome] ? 2 : 1;
+    for (const [i, p] of [...elenco.entries()].sort(([, a], [, b]) => turno(a) - turno(b))) {   // per prima la guardia della porta da cui si entra, l'altra per ultima
       const u = pronte[i] = await costruisci(p, i);
       for (const [, o] of u.pezzi) await graduale.prepara(o);
       const j = siGuardano(i);
@@ -392,7 +421,7 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     let l = null; scena.traverse((o) => { if (!l && o.isMesh) l = [].concat(o.material).find((m) => m.name === 'legno_grezzo_web') ?? null; });
     if (l) { for (const m of pedane) { m.material = l; if (m.userData.tinta) { const c = m.material = l.clone(); c.onBeforeCompile = l.onBeforeCompile; c.customProgramCacheKey = l.customProgramCacheKey; c.color.multiply(new THREE.Color(m.userData.tinta)); } } pedane.length = 0; }
   };
-  return { gruppo, garzone: () => inCammino().find((g) => g === garzone) ?? null, anziano: () => inCammino().find((g) => g === anziano) ?? null, aggiorna(dt) { if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return;
+  return { gruppo, garzone: () => inCammino().find((g) => g === garzone) ?? null, anziano: () => inCammino().find((g) => g === anziano) ?? null, aggiorna(dt) { if (sospesi.length) appoggia(dt); if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return;
     camera.updateMatrixWorld(); piramide.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const vivi = attivi.filter((i) => { fermi[i] = (fermi[i] ?? 0) + dt; let v = inquadrato(i); if (v && folla?.risparmio) v = !folla.nascosto(persone[i], i, dt); persone[i].visible = v; if (!folla?.risparmio) return v; persone[i].saltata = v && fermi[i] < folla.pausa(persone[i].position.distanceTo(camera.position)); return v && !persone[i].saltata; });   // fuori inquadratura non si disegna nemmeno nelle ombre
     const vanno = inCammino(); for (const g of vanno) cammina(g, dt);

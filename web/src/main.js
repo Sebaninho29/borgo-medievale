@@ -347,13 +347,14 @@ function formatoBlocchi(t) {   // costante WebGL del formato (il colore in sRGB,
   if (t.format === THREE.RGBA_BPTC_Format) return t.colorSpace === THREE.SRGBColorSpace ? b.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT : b.COMPRESSED_RGBA_BPTC_UNORM_EXT;
   return t.format === THREE.RED_GREEN_RGTC2_Format ? r.COMPRESSED_RED_GREEN_RGTC2_EXT : r.COMPRESSED_RED_RGTC1_EXT;
 }
+const _sullaGpu = new WeakSet();   // texture gia' mandate: la seconda guardia usa quelle della prima
 async function preparaPersona(o) {   // shader (stessa variante del disegno vero), texture e geometria sulla GPU, un pezzo per fotogramma
   renderer.setRenderTarget(composer.readBuffer);
   const compila = renderer.compileAsync(o, camera, scena);
   renderer.setRenderTarget(null); await compila;
   const tex = new Set(), mesh = [];
   o.traverse((x) => { if (x.isMesh) mesh.push(x); for (const m of [x.material].flat()) if (m) for (const v of Object.values(m)) if (v?.isTexture) tex.add(v); });
-  for (const t of tex) await textureAPezzi(t);
+  for (const t of tex) if (!_sullaGpu.has(t)) { await textureAPezzi(t); _sullaGpu.add(t); }
   // primo disegno sotto terra, una mesh alla volta: buffer e shader delle ombre si preparano qui e non quando compare
   const y = o.position.y; o.position.y = y - 40; for (const m of mesh) m.visible = false;
   scena.add(o);
