@@ -50,6 +50,7 @@ Geometria e texture (colore e rilievo) generate dallo script, direttamente sulla
 | d4, donna giovane | testa e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_04` |
 | u4, garzone | testa Male_Adult_06 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_01` |
 | u4, garzone che cammina (`u4_cammina.glb`, dal 30/12/2026) | come u4 | attesa `m_idle_neutral_01`; passo `m_walk_neutral_02`; partenza `m_walk_start`; arresto `m_walk_stop` (anche specchiato); svolte `m_turn_left_120_to_walk` (a destra: la stessa, specchiata) |
+| u3, anziano che cammina (`u3_cammina.glb`, dal 31/12/2026) | come u3 | attesa approvata di u3; passo `m_walk_slow_01`; partenza `m_walk_start`; arresto `m_walk_stop` (anche specchiato); svolte `m_turn_left_120_to_walk` (a destra: specchiata), rallentate e accorciate |
 | u5, mercante | testa Business_Male_07 sul corpo di u1 (Male_Adult_15) | `m_idle_neutral_04` |
 | d5, ortolana | testa Female_Adult_02 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_idle_neutral_02` |
 | d6, ragazza | testa Female_Adult_15 e corpetto Female_Adult_17 sul corpo di d1 (Female_Adult_06) | `f_gestic_listen_sad_01` (dita di partenza da `f_idle_neutral_01`) |

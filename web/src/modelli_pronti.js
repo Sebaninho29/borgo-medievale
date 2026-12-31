@@ -9,7 +9,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { MeshBVH } from 'three-mesh-bvh';
 import { Compressore } from './texture_persone.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { Cammino, Passi, Sguardo } from './cammina.js';
+import { Cammino, Passi, Sguardo, ANZIANO } from './cammina.js';
 
 // ============================== PARAMETRI ==============================
 // altezza in metri (berretto e velo compresi); nella coppia, nell'ordine scritto qui, da sinistra per chi guarda
@@ -207,11 +207,14 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
   const l = Math.hypot(...SGUARDO), lato = [SGUARDO[1] / l, -SGUARDO[0] / l];   // verso la destra di chi li guarda = sinistra loro
   const attesa = [];   // graduale: gruppi pronti che aspettano di non essere visti
   // prova del 30/12/2026: il garzone cammina fra il carretto e il banco del pane (cammina.js); ?garzone=fermo = al carretto come prima
-  const CAMMINA = tutti && new URLSearchParams(location.search).get('garzone') !== 'fermo'; let garzone = null;
+  // dal 31/12/2026 anche l'anziano, fra il banco della frutta e la fontana; ?anziano=fermo = resta al banco (stesso modello)
+  const chiede = new URLSearchParams(location.search), CAMMINA = { u4: tutti && chiede.get('garzone') !== 'fermo', u3: tutti }, NOME = { u3: 'u3_cammina' };   // l'anziano ha un modello solo, fermo o in cammino
+  let garzone = null, anziano = null;
+  const inCammino = () => [garzone, anziano].filter((g) => g && attivi.includes(g.i));
   const costruisci = async (p, i) => {
-    const va = CAMMINA && p.nome === 'u4';
+    const va = CAMMINA[p.nome] ?? false;
     const pezzi = [], miei = [];   // cio' che va in scena e gli ostacoli di questa persona
-    const g = await loader.loadAsync(`${base}persone/rocketbox/${p.nome}${va ? '_cammina' : ''}.glb`), dati = va ? await (await fetch(`${base}persone/rocketbox/u4_cammina.json`)).json() : null;
+    const g = await loader.loadAsync(`${base}persone/rocketbox/${NOME[p.nome] ?? p.nome + (va ? '_cammina' : '')}.glb`), dati = va ? await (await fetch(`${base}persone/rocketbox/${p.nome}_cammina.json`)).json() : null;
     g.scene.updateMatrixWorld(true);
     const box = await ingombro(g.scene, graduale?.respiro), scala = p.altezza / (box.max.y - box.min.y);
     g.scene.traverse((o) => {
@@ -223,7 +226,7 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     });
     const materiali = new Set(); g.scene.traverse((o) => o.isMesh && materiali.add(o.material)); materiali.forEach(cieloNeutro);
     sguardi[i] = sguardoVivo(g.scene, PALPEBRE[p.nome]);
-    const mx = new THREE.AnimationMixer(g.scene), clip = g.animations[0];
+    const mx = new THREE.AnimationMixer(g.scene), clip = g.animations.find((c) => !dati && NOME[p.nome] && !/passo|parti|ferma|gira/.test(c.name)) ?? g.animations[0];
     if (clip && !va) { const a = mx.clipAction(clip); const f = tutti ? POSTI[p.nome] : null; a.time = (f?.fase ?? i * 0.37 % 1) * clip.duration; a.timeScale = f?.velocita ?? 1; a.play(); }   // non tutti all'unisono
     mixer[i] = mx;
     const d = (i - (elenco.length - 1) / 2) * PASSO, posto = tutti ? POSTI[p.nome] : null;
@@ -241,11 +244,12 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     if (posto) persona.rotation.y = Math.atan2(posto.guarda[0] - x, -(posto.guarda[1] - y));
     pezzi.push([gruppo, persona]); const cil = tutti ? ostacolo(x, suolo, -y, p.altezza + su) : null; if (cil) miei.push(cil);
     if (va) {
-      const cammino = new Cammino(dati, scala), passi = new Passi({ radice: g.scene, persona, mixer: mx, clip: g.animations, dati, cammino, base: suolo, quota: (a, b) => quotaSuolo(a, b, cil) }), occhiate = new Sguardo(cammino);
+      const cammino = new Cammino(dati, scala, 0, p.nome === 'u3' ? ANZIANO : undefined), passi = new Passi({ radice: g.scene, persona, mixer: mx, clip: g.animations, dati, cammino, base: suolo, quota: (a, b) => quotaSuolo(a, b, cil) }), occhiate = new Sguardo(cammino);
+      if (p.nome === 'u3' && chiede.get('anziano') === 'fermo') cammino.resta = Infinity;
       persona.updateMatrixWorld(true); passi.posa(0, true); sguardi[i].centro(occhiate.testa); occhiate.y = -0.5; sguardi[i].conAltro({ centro: (v) => occhiate.centro(v) }, 0);
-      garzone = { i, cammino, passi, occhiate, persona, suolo, cil, fermo: cil.attributes.position.array.slice(), da: [x, y], piede: new THREE.Vector3(x, suolo, -y), fuori: 1, testa: new THREE.Vector3() };
+      const chi = { i, cammino, passi, occhiate, persona, suolo, cil, fermo: cil.attributes.position.array.slice(), da: [x, y], piede: new THREE.Vector3(x, suolo, -y), fuori: 1, testa: new THREE.Vector3() }; if (p.nome === 'u4') garzone = chi; else anziano = chi;
     } else if (posto?.mira) { const m = new THREE.Vector3(posto.mira[0], suolo + posto.mira[2], -posto.mira[1]); sguardi[i].conAltro({ centro: (v) => v.copy(m) }, 0); }   // collo fermo: girandolo, la veste buca il mantello sulla spalla
-    return { i, pezzi, miei, piede: va ? garzone.piede : new THREE.Vector3(x, suolo + su, -y), alta: p.altezza, materiali };
+    return { i, pezzi, miei, piede: va ? (p.nome === 'u4' ? garzone : anziano).piede : new THREE.Vector3(x, suolo + su, -y), alta: p.altezza, materiali };
   };
   const inScena = (u) => {   // gli ostacoli per ultimi: la quota del suolo si legge senza di loro
     for (const [dove, o] of u.pezzi) dove.add(o);
@@ -288,9 +292,14 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
   const piramide = new THREE.Frustum(), vp = new THREE.Matrix4(), palla = new THREE.Sphere(new THREE.Vector3(), MARGINE_VISTA), fermi = [];
   const inquadrato = (i) => { palla.center.copy(gruppo.children.find((p) => p.name === `persona:${elenco[i].nome}`).position); palla.center.y += 0.9; return piramide.intersectsSphere(palla); };
   let fermo = false;
-  /** Il garzone va avanti sempre, anche fuori vista (li' solo la posizione, senza posa): non si congela e non salta. */
-  const camminaGarzone = (dt) => {
-    const G = garzone, c = G.cammino, v = visitatore(), ox = c.x, oy = c.y; c.aggiorna(dt, v ? [v.x, -v.z] : null);
+  /** Chi l'anziano deve far passare: il visitatore, oppure il garzone se e' piu' vicino (il garzone non sa di lui: aspetta sempre l'anziano). */
+  const davantiA = (G) => {
+    const v = visitatore(), a = v ? [v.x, -v.z, v.y] : null; if (G !== anziano || !garzone || !attivi.includes(garzone.i)) return a;
+    const c = G.cammino, g = garzone.cammino, d = (q) => q ? Math.hypot(q[0] - c.x, q[1] - c.y) : 99, b = [g.x, g.y, garzone.suolo + 1.6]; return d(b) < 5 && d(b) < d(a) ? b : a;
+  };
+  /** Chi cammina va avanti sempre, anche fuori vista (li' solo la posizione, senza posa): non si congela e non salta. */
+  const cammina = (G, dt) => {
+    const c = G.cammino, v = visitatore(), ox = c.x, oy = c.y; c.aggiorna(dt, davantiA(G));
     // se resta fermo con il visitatore a ridosso si "stringe" (30 -> 20 cm): cosi' non lo chiude mai fra un banco e se'; torna largo quando e' lontano
     const lontano = v ? Math.hypot(v.x - c.x, -v.z - c.y) : 99, prima = G.largo ??= 1; G.addosso = lontano < 1.1 && c.velocita < 0.05 ? (G.addosso ?? 0) + dt : 0;
     if (G.addosso > 3) G.stretto = true; else if (lontano > 0.8) G.stretto = false; G.largo = G.stretto ? Math.max(STRETTO, prima - dt * 0.5) : Math.min(1, prima + dt * 0.5);
@@ -299,10 +308,10 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
       G.cil.boundsTree.refit(); G.cil.computeBoundingBox(); G.piede.set(c.x, G.suolo, -c.y); G.persona.position.x = c.x; G.persona.position.z = -c.y;
     }
   };
-  const posaGarzone = (dt) => {
-    const G = garzone, v = visitatore(); G.passi.posa(Math.min(dt, 0.1), dt > 0.3); sguardi[G.i].centro(G.testa); G.occhiate.aggiorna(dt, G.testa, v ? [v.x, -v.z, v.y] : null, G.suolo);
+  const posaCammino = (G, dt) => {
+    const v = davantiA(G); G.passi.posa(Math.min(dt, 0.1), dt > 0.3); sguardi[G.i].centro(G.testa); G.occhiate.aggiorna(dt, G.testa, v, G.suolo);
   };
-  window.__garzone = () => garzone;   // prove
+  window.__garzone = () => garzone; window.__anziano = () => anziano;   // prove
   window.__personaGruppo = gruppo;   // prove
   window.__personaTempo = (t) => { fermo = t !== null; if (fermo) { for (const m of mixer) m.setTime(t); for (const s of sguardi) if (s.altro) s.applica(0, ...s.guarda(9)); } };
   window.__personaOcchi = (chiuso, x, y) => { for (const s of sguardi) s.applica(chiuso, x ?? s.mira?.[0] ?? 0, y ?? s.mira?.[1] ?? 0); };   // con il tempo fermo
@@ -311,9 +320,9 @@ export async function caricaPersone({ scena, base, renderer, camera, quotaSuolo,
     let l = null; scena.traverse((o) => { if (!l && o.isMesh) l = [].concat(o.material).find((m) => m.name === 'legno_grezzo_web') ?? null; });
     if (l) { for (const m of pedane) m.material = l; pedane.length = 0; }
   };
-  return { gruppo, garzone: () => (garzone && attivi.includes(garzone.i) ? garzone : null), aggiorna(dt) { if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return;
+  return { gruppo, garzone: () => inCammino().find((g) => g === garzone) ?? null, anziano: () => inCammino().find((g) => g === anziano) ?? null, aggiorna(dt) { if (pedane.length) vestiPedane(); if (graduale) faEntrare(dt); if (fermo) return;
     camera.updateMatrixWorld(); piramide.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const vivi = attivi.filter((i) => { fermi[i] = (fermi[i] ?? 0) + dt; return inquadrato(i); });
-    if (garzone && attivi.includes(garzone.i)) camminaGarzone(dt);
-    for (const i of vivi) if (garzone?.i === i) posaGarzone(fermi[i]); else mixer[i].update(fermi[i]); for (const i of vivi) { sguardi[i].aggiorna(fermi[i]); fermi[i] = 0; } } };
+    const vanno = inCammino(); for (const g of vanno) cammina(g, dt);
+    for (const i of vivi) { const g = vanno.find((q) => q.i === i); if (g) posaCammino(g, fermi[i]); else mixer[i].update(fermi[i]); } for (const i of vivi) { sguardi[i].aggiorna(fermi[i]); fermi[i] = 0; } } };
 }

@@ -3,6 +3,8 @@
 // 'Cammino' decide dove sta e quale registrazione si vede (coordinate Blender, metri; senza three: si prova da solo con
 // strumenti/prova_cammina.mjs); 'Passi' mette in posa il modello e tiene fermi a terra i piedi che appoggiano.
 import { Gonna } from './gonna.js';
+import { Mantello } from './mantello.js';
+import { Pieghe } from './pieghe.js';
 import * as THREE from 'three';
 
 // ============================== PARAMETRI ==============================
@@ -13,7 +15,17 @@ export const TAPPE = [
 // punti di passaggio fra una tappa e l'altra: [x, y, scarto casuale di lato]
 export const ANDATA = [[11.40, -4.80, 0.05], [11.05, -6.50, 0.10], [9.30, -7.55, 0.12], [7.40, -6.65, 0.04], [6.10, -4.85, 0.10], [3.6, -4.55, 0.20], [1.0, -4.55, 0.12], [-0.65, -5.05, 0.05]];
 export const RITORNO = [[0.6, -5.40, 0.08], [2.6, -4.65, 0.20], [5.35, -4.55, 0.12], [6.75, -5.95, 0.05], [8.15, -7.35, 0.05], [9.95, -7.45, 0.12], [11.35, -6.15, 0.08], [11.75, -4.70, 0.03], [12.05, -3.75, 0.02]];
-const RITMO = [0.88, 0.96];                  // velocita' della registrazione del passo (1 = 1,32 m/s): da 1,15 a 1,26 m/s
+const RITMO = [0.88, 0.96];                 // velocita' della registrazione del passo (1 = 1,32 m/s): da 1,15 a 1,26 m/s
+// l'anziano (31/12/2026): dal banco della frutta alla fontana e ritorno. Passo lento registrato (0,78 m/s sul suo corpo)
+export const ANZIANO = {
+  tappe: [
+    { nome: 'frutta', a: [11.00, 3.15], verso: [11.55, 1.95], sosta: [30, 60], svolta: ['gira_d', -112], mire: [[10.85, 1.45, 1.02], [11.25, 1.55, 1.00], [10.55, 1.50, 1.02]] },
+    { nome: 'fontana', a: [3.75, 1.75], verso: [0.35, -0.10], sosta: [20, 40], svolta: ['gira_d', -118], mire: [[1.6, 0.9, 0.70], [1.2, -0.2, 0.75], [0, 0, 1.7]] },
+  ],
+  andata: [[10.45, 3.62, 0.02], [9.60, 3.12, 0.04], [8.60, 2.78, 0.10], [6.90, 2.55, 0.18], [5.20, 2.35, 0.10]],
+  ritorno: [[3.98, 2.70, 0.04], [4.90, 3.25, 0.10], [6.60, 3.00, 0.15], [8.40, 2.80, 0.10], [9.50, 3.10, 0.04], [10.35, 3.58, 0.02]],
+  ritmo: [0.96, 1.06], attesa: 0.88, dissolvi: 1.25,
+};
 const SBANDA = 0.62;                         // quanto sono morbide le curve (m)
 const LARGO = 0.80, FERMO_A = 1.20;          // visitatore: mezza corsia che deve essere libera; distanza a cui si ferma (m, da centro a centro)
 const VEDE = 4.5, RIPARTE = [0.8, 1.6];      // quanto avanti guarda (m); secondi di via libera prima di ripartire
@@ -44,13 +56,15 @@ export function traccia(punti, dirA, dirB) {
   const passo = lungo / K; return { lungo, passo, punti: out, in(s) { const x = entro(s / passo, 0, K), i = Math.min(K - 1, Math.floor(x)), u = x - i, a = out[i], b = out[i + 1]; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]; } };
 }
 
+const GARZONE = { tappe: TAPPE, andata: ANDATA, ritorno: RITORNO, ritmo: RITMO, attesa: 0.91, dissolvi: 1 };
+
 export class Cammino {
-  constructor(dati, scala, tappa = 0) {
-    this.dati = dati; this.scala = scala; this.fps = dati.fps; this.giri = 0; this.tappa = tappa; const T = TAPPE[tappa];
+  constructor(dati, scala, tappa = 0, chi = GARZONE) {
+    this.chi = chi; this.N = dati.ciclo ?? 32; this.stacco = Math.round(STACCO * this.N / 32); this.dati = dati; this.scala = scala; this.fps = dati.fps; this.giri = 0; this.tappa = tappa; const T = chi.tappe[tappa];
     this.x = T.a[0]; this.y = T.a[1]; this.dir = Math.atan2(T.verso[1] - T.a[1], T.verso[0] - T.a[0]);
     // velocita' della registrazione, fotogramma per fotogramma, nel sistema del corpo (m a fotogramma)
     this.vel = {}; for (const [n, c] of Object.entries(dati.clip)) { const R = c.radice; this.vel[n] = R.slice(1).map((q, i) => { const p = R[i], a = -(p[2] + q[2]) / 2, dx = q[0] - p[0], dy = q[1] - p[1]; return [(dx * Math.cos(a) - dy * Math.sin(a)) * scala, (dx * Math.sin(a) + dy * Math.cos(a)) * scala, q[2] - p[2]]; }); }
-    this.mezzo = this.avanza('passo', 0, 16); this.arresto = this.avanza('ferma', 0, 60);
+    this.mezzo = this.avanza('passo', 0, this.N / 2); this.arresto = this.avanza('ferma', 0, this.durata('ferma'));
     this.strati = [{ nome: 'attesa', f: 0, a: 1 }]; this.ampio = 1; this.vuole = 1; this.ritmo = 1; this.velocita = 0; this.attesaLibera = 0;
     this.stato = 'sosta'; this.resta = tra(T.sosta); this.visto = null; this.eventi = [];
   }
@@ -63,11 +77,11 @@ export class Cammino {
   pesi() { let resto = 1; const o = []; for (let i = this.strati.length - 1; i >= 0; i--) { const s = this.strati[i], w = i ? dolce(s.a) * resto : resto; if (w > 1e-4) o.push({ s, w }); resto -= w; } return o; }
   /** strada per la prossima tappa: prima la svolta registrata (allungata o accorciata all'angolo giusto), poi la curva */
   parte() {
-    const T = TAPPE[this.tappa], N = TAPPE[1 - this.tappa], [nome, gradi] = T.svolta, v = this.vel[nome], fine = v.length - STACCO; let y = 0; for (let i = 0; i < fine; i++) y += v[i][2]; const k = gradi * RAD / y;
+    const T = this.chi.tappe[this.tappa], N = this.chi.tappe[1 - this.tappa], [nome, gradi] = T.svolta, v = this.vel[nome], fine = v.length - this.stacco; let y = 0; for (let i = 0; i < fine; i++) y += v[i][2]; const k = gradi * RAD / y;
     let x = this.x, z = this.y, d = this.dir; const Q = [[x, z, d]]; for (let i = 0; i < fine; i++) { const h = d + v[i][2] * k / 2; x += v[i][0] * Math.cos(h) - v[i][1] * Math.sin(h); z += v[i][0] * Math.sin(h) + v[i][1] * Math.cos(h); d += v[i][2] * k; Q.push([x, z, d]); }
-    const via = (this.tappa ? RITORNO : ANDATA), arr = Math.atan2(N.verso[1] - N.a[1], N.verso[0] - N.a[0]); let prec = [x, z];
+    const via = (this.tappa ? this.chi.ritorno : this.chi.andata), arr = Math.atan2(N.verso[1] - N.a[1], N.verso[0] - N.a[0]); let prec = [x, z];
     const P = [[x, z], ...via.map(([a, b, s], i) => { const q = via[i + 1] ?? N.a, l = Math.hypot(q[0] - prec[0], q[1] - prec[1]), e = (Math.random() * 2 - 1) * s, n = [-(q[1] - prec[1]) / l, (q[0] - prec[0]) / l]; prec = [a, b]; return [a + n[0] * e, b + n[1] * e]; }), [...N.a]];
-    this.strada = traccia(P, d, arr); this.curva = Q; this.s = 0; this.ritmo = tra(RITMO); this.fine = fine; this.ampio = this.vuole = 1;
+    this.strada = traccia(P, d, arr); this.curva = Q; this.s = 0; this.ritmo = tra(this.chi.ritmo); this.fine = fine; this.ampio = this.vuole = 1;
     this.stato = 'svolta'; this.metti(nome);
   }
   /** distanza lungo la strada a cui conviene fermarsi per chi sta davanti (Infinity = libera) */
@@ -79,7 +93,7 @@ export class Cammino {
   aggiorna(dt, visitatore = null) { for (let r = dt; r > 1e-6; r -= 1 / 60) this.passo(Math.min(r, 1 / 60), visitatore); }
   passo(dt, vis) {
     const df = dt * this.fps * (this.stato === 'svolta' ? 1 : this.ritmo), prima = this.ultimo.f; this.visto = null;
-    for (const s of this.strati) { s.f += s.nome === 'attesa' ? dt : df; if (s.nome !== 'passo') s.f = Math.min(s.f, this.durata(s.nome)); s.a = Math.min(1, s.a + dt / DISSOLVI[s.nome]); }
+    for (const s of this.strati) { s.f += s.nome === 'attesa' ? dt : df; if (s.nome !== 'passo') s.f = Math.min(s.f, this.durata(s.nome)); s.a = Math.min(1, s.a + dt / (DISSOLVI[s.nome] * this.chi.dissolvi)); }
     const pieno = this.strati.findLastIndex((s) => s.a >= 1); if (pieno > 0) this.strati.splice(0, pieno);
     const u = this.ultimo, vicino = vis ? Math.hypot(vis[0] - this.x, vis[1] - this.y) : Infinity, davanti = vis ? Math.abs(giro(Math.atan2(vis[1] - this.y, vis[0] - this.x) - this.dir)) : 9;
     let nx = this.x, ny = this.y, nd = this.dir;
@@ -91,27 +105,27 @@ export class Cammino {
       }
     } else if (this.stato === 'svolta') {
       const i = Math.min(this.fine, u.f), j = Math.min(this.fine - 1, Math.floor(i)), k = i - j, a = this.curva[j], b = this.curva[j + 1]; nx = a[0] + (b[0] - a[0]) * k; ny = a[1] + (b[1] - a[1]) * k; nd = a[2] + (b[2] - a[2]) * k;
-      if (u.f >= this.fine) { this.stato = 'passo'; this.metti('passo', (u.f + this.dati.aggancio[u.nome]) % 32); }
+      if (u.f >= this.fine) { this.stato = 'passo'; this.metti('passo', (u.f + this.dati.aggancio[u.nome]) % this.N); }
       else if (vis && Math.hypot(vis[0] - nx, vis[1] - ny) < MINIMO && Math.hypot(vis[0] - nx, vis[1] - ny) < vicino) { this.curva = this.curva.map((q) => [q[0] - nx + this.x, q[1] - ny + this.y, q[2]]); this.spostata = true; nx = this.x; ny = this.y; }   // gli si e' messo addosso: gira senza avanzare
       if (this.stato === 'passo' && this.spostata) { this.spostata = false; this.riprendiStrada(nx, ny, nd); }
     } else {   // sulla strada: partenza, passo, arresto
       let v = 0; for (const { s, w } of this.pesi()) if (s.nome !== 'attesa') { const V = this.vel[s.nome], q = V[s.nome === 'passo' ? Math.floor(s.f) % V.length : Math.min(V.length - 1, Math.floor(s.f))]; if (s.f < this.durata(s.nome) || s.nome === 'passo') v += w * Math.max(0, q[0]) * df / dt; }
       const R = this.strada.lungo - this.s, stop = this.libera(vis);
-      if (this.stato === 'parti' && u.f >= this.durata('parti') - STACCO) { this.stato = 'passo'; this.metti('passo', (u.f + this.dati.aggancio.parti) % 32); }
+      if (this.stato === 'parti' && u.f >= this.durata('parti') - this.stacco) { this.stato = 'passo'; this.metti('passo', (u.f + this.dati.aggancio.parti) % this.N); }
       else if (this.stato === 'passo') {
-        const f = u.f % 32, meta = (f - 1 + 32) % 16, D = this.arresto * 1.0;   // l'arresto comincia uguale al passo: si puo' entrare nei primi fotogrammi di ogni mezzo passo
-        const nuovo = Math.floor((u.f - 1 + 32) / 16) !== Math.floor((prima - 1 + 32) / 16);
-        const entra = (causa) => { const n = Math.floor(((f - 1 + 32) % 32) / 16) ? 'ferma_d' : 'ferma'; this.metti(n, meta); this.stato = 'arresto'; this.causa = causa; };
+        const n = this.N, m2 = n / 2, f = u.f % n, meta = (f - 1 + n) % m2, D = this.arresto * 1.0;   // l'arresto comincia uguale al passo: si puo' entrare nei primi fotogrammi di ogni mezzo passo
+        const nuovo = Math.floor((u.f - 1 + n) / m2) !== Math.floor((prima - 1 + n) / m2);
+        const entra = (causa) => { const nome = Math.floor(((f - 1 + n) % n) / m2) ? 'ferma_d' : 'ferma'; this.metti(nome, meta); this.stato = 'arresto'; this.causa = causa; };
         if (nuovo) { const m = Math.max(0, Math.round((R - D) / this.mezzo)); this.vuole = m ? entro((R - D) / (m * this.mezzo), 0.85, 1.15) : this.vuole; if (!m) entra('arrivo'); }
-        if (this.stato === 'passo' && stop < D + this.mezzo * (1 - meta / 16) + 0.15 && meta < 10) entra('visitatore');
+        if (this.stato === 'passo' && stop < D + this.mezzo * (1 - meta / m2) + 0.15 && meta < 10 * n / 32) entra('visitatore');
       }
       if (this.stato === 'arresto') {   // il passo si accorcia quanto serve per fermarsi nel punto giusto
-        const manca = this.avanza(this.ultimo.nome, this.ultimo.f, 60), meta = this.causa === 'arrivo' ? R : Math.min(R, stop === Infinity ? manca * this.ampio : stop); this.vuole = manca > 0.02 ? entro(meta / manca, this.causa === 'arrivo' ? 0.4 : 0.05, 1.3) : this.ampio;
-        if (this.ultimo.f >= 57) { const arrivato = R < 0.30; this.metti('attesa', Math.random() * 10); if (arrivato) { this.tappa = 1 - this.tappa; if (!this.tappa) this.giri++; this.stato = 'sosta'; this.resta = tra(TAPPE[this.tappa].sosta); this.strada = null; } else { this.stato = 'aspetta'; this.attesaLibera = tra(RIPARTE); } this.eventi.push([arrivato ? 'arrivato' : 'fermato', this.x, this.y]); }
+        const manca = this.avanza(this.ultimo.nome, this.ultimo.f, this.durata('ferma')), meta = this.causa === 'arrivo' ? R : Math.min(R, stop === Infinity ? manca * this.ampio : stop); this.vuole = manca > 0.02 ? entro(meta / manca, this.causa === 'arrivo' ? 0.4 : 0.05, 1.3) : this.ampio;
+        if (this.ultimo.f >= this.durata('ferma') - 3) { const arrivato = R < 0.30; this.metti('attesa', Math.random() * 10); if (arrivato) { this.tappa = 1 - this.tappa; if (!this.tappa) this.giri++; this.stato = 'sosta'; this.resta = tra(this.chi.tappe[this.tappa].sosta); this.strada = null; } else { this.stato = 'aspetta'; this.attesaLibera = tra(RIPARTE); } this.eventi.push([arrivato ? 'arrivato' : 'fermato', this.x, this.y]); }
       }
       if (this.stato === 'aspetta') {
         this.visto = 'visitatore';
-        if (vicino > 1.0 && this.libera(vis) > Math.min(2.4, R)) { if ((this.attesaLibera -= dt) <= 0) { this.stato = 'parti'; this.ampio = this.vuole = entro(R / (this.arresto + this.avanza('parti', 0, 29)), 0.35, 1); this.metti('parti'); } } else this.attesaLibera = Math.max(this.attesaLibera, RIPARTE[0]);
+        if (vicino > 1.0 && this.libera(vis) > Math.min(2.4, R)) { if ((this.attesaLibera -= dt) <= 0) { this.stato = 'parti'; this.ampio = this.vuole = entro(R / (this.arresto + this.avanza('parti', 0, this.durata('parti'))), 0.35, 1); this.metti('parti'); } } else this.attesaLibera = Math.max(this.attesaLibera, RIPARTE[0]);
       } else if (this.stato === 'arresto' && this.causa === 'visitatore') this.visto = 'visitatore';
       if (this.strada) {
         this.ampio += (this.vuole - this.ampio) * (1 - Math.exp(-dt / (this.stato === 'arresto' ? 0.07 : 0.18))); const s = Math.min(this.strada.lungo, this.s + v * this.ampio * dt), p = this.strada.in(s), d2 = vis ? Math.hypot(vis[0] - p[0], vis[1] - p[1]) : 9;
@@ -132,19 +146,19 @@ function ruota(o, q) { o.parent.getWorldQuaternion(_q3); o.quaternion.premultipl
 export class Passi {
   constructor({ radice, persona, mixer, clip, dati, cammino, base, quota }) {
     Object.assign(this, { radice, persona, mixer, dati, c: cammino, base, quota }); this.azioni = {};
-    for (const k of clip) { const n = k.name === 'u4' ? 'attesa' : k.name; if (n !== 'attesa' && !dati.clip[n]) continue; const a = mixer.clipAction(k); a.play(); a.timeScale = 0; a.setEffectiveWeight(0); this.azioni[n] = a; }
+    for (const k of clip) { const n = dati.clip[k.name] ? k.name : 'attesa'; if (n !== 'attesa' && !dati.clip[n]) continue; const a = mixer.clipAction(k); a.play(); a.timeScale = 0; a.setEffectiveWeight(0); this.azioni[n] = a; }
     const o = {}; radice.traverse((x) => { if (x.isBone) o[x.name.replace(/^Bip01_/, '')] = x; }); this.bacino = o.Pelvis;
     this.gambe = ['L', 'R'].map((s) => ({ s, coscia: o[`${s}_Thigh`], stinco: o[`${s}_Calf`], piede: o[`${s}_Foot`], punta: o[`${s}_Toe0`], o: new THREE.Vector3(), v: new THREE.Vector3(), psi: 0, vpsi: 0, m0: new THREE.Matrix4(), m1: new THREE.Matrix4(), av: [0, 0], yaw: 0, punto: null, alto: 0, tocca: 0, C: new THREE.Vector3() }));
-    this.giu = 0; this.nuovo = true; this.gonna = dati.gonna ? new Gonna(radice, persona, dati.gonna) : null; this.scalaAttesa = 0.91;
+    this.giu = 0; this.nuovo = true; this.gonna = dati.gonna ? new Gonna(radice, persona, dati.gonna) : null; this.mantello = dati.mantello ? new Mantello(radice, persona, dati.mantello, this.gonna) : null; this.pieghe = dati.mantello ? new Pieghe(radice, this.gonna) : null; this.scalaAttesa = cammino.chi.attesa;
   }
   /** dt = tempo dall'ultima posa; salto = era fuori vista: i piedi ripartono dalla registrazione */
   posa(dt, salto) {
     const { c, persona } = this, pesi = c.pesi(); if (salto) this.nuovo = this.salta = true;
     for (const a of Object.values(this.azioni)) a.setEffectiveWeight(0);
-    for (const { s, w } of pesi) { const a = this.azioni[s.nome]; a.enabled = true; a.setEffectiveWeight(a.getEffectiveWeight() + w); a.time = s.nome === 'attesa' ? (s.f * this.scalaAttesa) % a.getClip().duration : s.nome === 'passo' ? (s.f % 32) / this.dati.fps : Math.min(s.f, c.durata(s.nome)) / this.dati.fps; }
+    for (const { s, w } of pesi) { const a = this.azioni[s.nome]; a.enabled = true; a.setEffectiveWeight(a.getEffectiveWeight() + w); a.time = s.nome === 'attesa' ? (s.f * this.scalaAttesa) % a.getClip().duration : s.nome === 'passo' ? (s.f % c.N) / this.dati.fps : Math.min(s.f, c.durata(s.nome)) / this.dati.fps; }
     this.mixer.update(0);
     const fx = Math.cos(c.dir), fz = -Math.sin(c.dir); persona.position.x = c.x; persona.position.z = -c.y; persona.rotation.y = Math.atan2(fx, fz); persona.updateWorldMatrix(true, true);
-    const capo = pesi.reduce((m, p) => p.w > m.w ? p : m), via = 1 - pesi.filter((p) => p.s.nome === 'attesa').reduce((t, p) => t + p.w, 0), lam = 1 + (c.ampio - 1) * via * (c.stato === 'svolta' ? 0 : 1), app = capo.s.nome === 'attesa' ? null : this.dati.clip[capo.s.nome].appoggi, fr = capo.s.nome === 'passo' ? Math.round(capo.s.f) % 32 : Math.min(Math.round(capo.s.f), c.durata(capo.s.nome));
+    const capo = pesi.reduce((m, p) => p.w > m.w ? p : m), via = 1 - pesi.filter((p) => p.s.nome === 'attesa').reduce((t, p) => t + p.w, 0), lam = 1 + (c.ampio - 1) * via * (c.stato === 'svolta' ? 0 : 1), app = capo.s.nome === 'attesa' ? null : this.dati.clip[capo.s.nome].appoggi, fr = capo.s.nome === 'passo' ? Math.round(capo.s.f) % c.N : Math.min(Math.round(capo.s.f), c.durata(capo.s.nome));
     let giu = 0; const M = [];
     for (const g of this.gambe) {
       const A = g.piede.getWorldPosition(new THREE.Vector3()), av = ((A.x - c.x) * fx + (A.z + c.y) * fz) * (lam - 1), M0 = g.piede.matrixWorld, M1 = g.punta.matrixWorld;   // passo piu' corto o piu' lungo: il piede appoggia in proporzione
@@ -173,7 +187,7 @@ export class Passi {
       g.stinco.getWorldQuaternion(_q2); g.piede.quaternion.copy(_q2.invert().multiply(piedeQ)); g.piede.updateWorldMatrix(false, true);
 g.C.set(g.punto[1], g.punto[2], g.punto[3]).applyMatrix4(g.punto[0] ? g.punta.matrixWorld : g.piede.matrixWorld);   // prove: punto d'appoggio vero nel mondo
     }
-    this.gonna?.posa(dt, this.salta); this.salta = false;   // la stoffa per ultima: vede le gambe dove sono davvero
+    this.gonna?.posa(dt, this.salta); this.mantello?.posa(dt, this.salta); this.pieghe?.aggiorna(dt, c.velocita > 0.12 || c.stato === 'svolta', this.salta); this.salta = false;   // la stoffa per ultima: vede le gambe dove sono davvero
   }
 }
 
@@ -183,7 +197,7 @@ export class Sguardo {
   aggiorna(dt, testa, visitatore, suolo) {
     const c = this.c; this.testa.copy(testa); let m;   // punto guardato, coordinate Blender (z assoluta)
     if (c.visto === 'visitatore' && visitatore) m = [visitatore[0], visitatore[1], visitatore[2]];
-    else if (c.stato === 'sosta') { const l = TAPPE[c.tappa].mire; if ((this.cambia -= dt) <= 0) { this.mira = Math.floor(Math.random() * l.length); this.cambia = tra([2.5, 6]); } const q = l[this.mira]; m = [q[0], q[1], suolo + q[2]]; }
+    else if (c.stato === 'sosta') { const l = c.chi.tappe[c.tappa].mire; if ((this.cambia -= dt) <= 0) { this.mira = Math.floor(Math.random() * l.length); this.cambia = tra([2.5, 6]); } const q = l[this.mira]; m = [q[0], q[1], suolo + q[2]]; }
     else {
       const p = c.strada ? c.strada.in(c.s + (c.stato === 'svolta' ? 1.6 : 3.4)) : [c.x + Math.cos(c.dir) * 3, c.y + Math.sin(c.dir) * 3]; m = [p[0], p[1], testa.y - 0.42];
       if (this.occhiata) { if ((this.dura -= dt) <= 0) { this.occhiata = null; this.tra = tra(OCCHIATE); } else m = [this.occhiata[0], this.occhiata[1], suolo + this.occhiata[2]]; }

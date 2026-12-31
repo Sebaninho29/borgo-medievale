@@ -62,10 +62,12 @@ const mv = await materiale('vesti', tela, D.L, D.A);
 // geometria: un pezzo solo, tutti gli attributi in virgola mobile (la compressione viene dopo)
 const unisci = (nome, l, mat, uvDi) => {
   const nv = l.reduce((s, x) => s + x.p.getAttribute('POSITION').getCount(), 0), ni = l.reduce((s, x) => s + x.p.getIndices().getCount(), 0);
-  const A = { POSITION: new Float32Array(nv * 3), NORMAL: new Float32Array(nv * 3), JOINTS_0: new Uint8Array(nv * 4), WEIGHTS_0: new Float32Array(nv * 4) }, uv = new Float32Array(nv * 2), uv1 = new Float32Array(nv * 2), I = new Uint32Array(ni); let v = 0, i = 0;
+  const A = { POSITION: new Float32Array(nv * 3), NORMAL: new Float32Array(nv * 3), JOINTS_0: new (pelli[0].listJoints().length > 255 ? Uint16Array : Uint8Array)(nv * 4), WEIGHTS_0: new Float32Array(nv * 4) }, uv = new Float32Array(nv * 2), uv1 = new Float32Array(nv * 2), I = new Uint32Array(ni); let v = 0, i = 0;
   for (const x of l) { const e = [], n = x.p.getAttribute('POSITION').getCount();
+    // telo dell'anziano: texture larga e bassa; con le due direzioni in scala diversa three.js spegnerebbe il rilievo di traverso (le pieghe)
+    const tc = x.m.getBaseColorTexture(), lg = /telo_u3/.test(tc?.getName() ?? '') ? tc.getSize()[0] / tc.getSize()[1] : 1;
     for (const [k, arr] of Object.entries(A)) { const a = x.p.getAttribute(k), z = a.getElementSize(); for (let j = 0; j < n; j++) { a.getElement(j, e); for (let c = 0; c < z; c++) arr[(v + j) * z + c] = e[c]; } }
-    const u = x.p.getAttribute('TEXCOORD_0'); for (let j = 0; j < n; j++) { u.getElement(j, e); uv1.set([e[0], e[1]], (v + j) * 2); uv.set(uvDi(x, e), (v + j) * 2); }
+    const u = x.p.getAttribute('TEXCOORD_0'); for (let j = 0; j < n; j++) { u.getElement(j, e); uv1.set([e[0] * lg, e[1]], (v + j) * 2); uv.set(uvDi(x, e), (v + j) * 2); }
     const ix = x.p.getIndices(); for (let j = 0; j < ix.getCount(); j++) I[i++] = ix.getScalar(j) + v; v += n; }
   const acc = (t, a) => d.createAccessor().setType(t).setArray(a).setBuffer(buf), q = d.createPrimitive().setMaterial(mat).setIndices(acc('SCALAR', I));
   for (const [k, a] of Object.entries(A)) q.setAttribute(k, acc(a.length / nv === 3 ? 'VEC3' : 'VEC4', a)); q.setAttribute('TEXCOORD_0', acc('VEC2', uv)).setAttribute('TEXCOORD_1', acc('VEC2', uv1));

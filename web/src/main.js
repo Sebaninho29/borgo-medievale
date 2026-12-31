@@ -260,10 +260,11 @@ function quotaSuolo(x, y, senza = null) {   // 'senza': ostacolo da ignorare (il
 }
 const chiVisita = () => (window.__visitatore !== undefined ? window.__visitatore : segui || fermo ? null : giocatore.pos);   // per il garzone che cammina
 // ?segui=lato|dietro|davanti : la camera accompagna il garzone finche' non si preme un tasto per camminare (prova del 30/12/2026)
-let segui = ({ lato: [-100, 2.7, 1.25], dietro: [180, 3.2, 1.65], davanti: [0, 3.0, 1.35] })[parametri.get('segui')] ?? null;
+let segui = ({ lato: [-100, 2.7, 1.25], dietro: [180, 3.2, 1.65], davanti: [0, 3.0, 1.35] })[(parametri.get('segui') ?? '').replace('anziano-', '')] ?? null;
+const SEGUI_CHI = /^anziano-/.test(parametri.get('segui') ?? '') ? 'anziano' : 'garzone';   // ?segui=anziano-lato|anziano-dietro|anziano-davanti
 const _segui = { v: new THREE.Vector3(), m: new THREE.Vector3(), r: new THREE.Ray(), dir: null };
 function seguiGarzone(dt) {
-  const g = persone?.garzone?.(), t = giocatore.tasti; if (!g || !attivo && !BENCH) return;
+  const g = persone?.[SEGUI_CHI]?.(), t = giocatore.tasti; if (!g || !attivo && !BENCH) return;
   if (t.KeyW || t.KeyA || t.KeyS || t.KeyD || t.ArrowUp || t.ArrowDown || t.ArrowLeft || t.ArrowRight) { segui = null; giocatore.pos.y = g.suolo + ALTEZZA_OCCHI + 0.02; return; }   // si torna ad altezza d'occhi, senno' i piedi finiscono sotto il suolo
   const k = _segui, c = g.cammino; k.dir ??= c.dir; k.dir += Math.atan2(Math.sin(c.dir - k.dir), Math.cos(c.dir - k.dir)) * (1 - Math.exp(-dt / 0.9));
   k.m.set(c.x, g.suolo + 1.0, -c.y); k.r.origin.copy(k.m);
@@ -648,6 +649,9 @@ window.__sonda = (x, y) => {                           // diagnosi: cosa c'e' so
 };
 if (BENCH) window.__scena = scena;   // test: accesso diretto alla scena
 if (BENCH) { window.__cameraPos = () => giocatore.pos.clone(); window.__gira = (yaw) => camera.rotation.set(0, THREE.MathUtils.degToRad(yaw), 0, 'YXZ'); }   // test: chi visita
+if (BENCH) window.__coperto = (a, b) => {   // test: fra due punti (coordinate Blender) c'e' un muro, un banco o altro?
+  const p = daBlender(...a), v = daBlender(...b).sub(p), d = v.length() - 0.15, r = new THREE.Ray(p, v.normalize()); return citta.collisori.some((g) => !g.userData.persona && g.boundsTree?.raycastFirst(r, THREE.DoubleSide, 0, d));
+};
 if (BENCH) window.__spazio = (x, y, max = 1) => {        // test: distanza (m) dall'ostacolo piu' vicino, fra 0,5 e 1,7 m da terra (coordinate Blender)
   let d = max; const h = {}, p = new THREE.Vector3();
   for (const q of [0.5, 0.8, 1.1, 1.4, 1.7]) for (const g of citta.collisori) {
