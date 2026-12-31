@@ -25,7 +25,7 @@ export class Pieghe {
   constructor(radice, gonna) {
     this.gonna = gonna; this.tese = { value: new Float32Array(20) }; this.via = 0; const { nc, nr } = gonna;
     radice.traverse((o) => {
-      if (!o.isSkinnedMesh) return; const g = o.geometry, N = o.skeleton.bones.map((b) => /^gonna_(\d+)_(\d+)$/.exec(b.name)), si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = si.count, q = new Float32Array(n * 4); let c = 0;
+      if (!o.isSkinnedMesh || o.geometry.attributes.piega) return; const g = o.geometry, N = o.skeleton.bones.map((b) => /^gonna_(\d+)_(\d+)$/.exec(b.name)), si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = si.count, q = new Float32Array(n * 4); let c = 0;
       for (let i = 0; i < n; i++) { let x = 0, y = 0, r = 0, w = 0; for (let k = 0; k < 4; k++) { const m = N[si.getComponent(i, k)], p = sw.getComponent(i, k); if (!m || !p) continue; const a = m[2] / nc * Math.PI * 2; x += p * Math.cos(a); y += p * Math.sin(a); r += p * m[1] / (nr - 1); w += p; } if (w > 0.5) { q[i * 4] = Math.cos(Math.atan2(y, x)); q[i * 4 + 1] = Math.sin(Math.atan2(y, x)); q[i * 4 + 2] = r / w; q[i * 4 + 3] = 1; c++; } }
       if (!c) return;
       const lana = (i) => { let w = 0; for (let k = 0; k < 4; k++) if (/^mant_/.test(o.skeleton.bones[si.getComponent(i, k)].name)) w += sw.getComponent(i, k); return w > 0.5; };

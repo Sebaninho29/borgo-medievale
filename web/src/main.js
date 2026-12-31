@@ -275,11 +275,20 @@ function seguiGarzone(dt) {
   k.l = k.l === undefined ? l : k.l + (l - k.l) * (1 - Math.exp(-dt / (l < k.l ? 0.15 : 0.8)));
   giocatore.pos.copy(k.m).addScaledVector(k.v, k.l).setY(g.suolo + segui[2]); giocatore.vel.set(0, 0, 0); camera.position.copy(giocatore.pos); camera.lookAt(k.m.x, k.m.y - 0.05, k.m.z);
 }
+// prova di folla (?folla=N): un punto e' coperto da case, muri o terreno? E dove cade la punta dell'ombra di chi sta li'?
+const _rf = new THREE.Ray();
+const VISTA_FOLLA = {
+  coperto: (p, m = null) => {   // m.g = muro che copriva questo punto l'ultima volta: si prova per primo
+    _rf.origin.copy(camera.position); _rf.direction.subVectors(p, camera.position); const d = _rf.direction.length() - 0.15; _rf.direction.normalize();
+    if (m?.g?.boundsTree.raycastFirst(_rf, THREE.DoubleSide, 0, d)) return true;
+    const g = citta.collisori.find((q) => !q.userData.persona && q.boundsTree?.raycastFirst(_rf, THREE.DoubleSide, 0, d)); if (m) m.g = g; return !!g; },
+  ombra: (piede, quota, v) => v.copy(piede).addScaledVector(dirSole, -quota / dirSole.y).setY(piede.y + 0.05),
+};
 async function caricaPersone() {
   if (!PERSONE) return;
   try {
     const m = await import('./modelli_pronti.js');
-    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita,
+    persone = await m.caricaPersone({ scena, vista: VISTA_FOLLA, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita,
       aggiungiCollisore: (g, m) => citta.aggiungiCollisore(g, m) });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
   } catch (e) { console.warn('Persone non caricate', e); }
@@ -355,7 +364,7 @@ async function caricaGente() {
   if (!GENTE) return;
   try {
     const m = await import('./modelli_pronti.js');
-    persone = await m.caricaPersone({ scena, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
+    persone = await m.caricaPersone({ scena, vista: VISTA_FOLLA, base: BASE, renderer, camera, quotaSuolo, visitatore: chiVisita, aggiungiCollisore: (g, mat) => citta.aggiungiCollisore(g, mat),
       graduale: { prepara: preparaPersona, respiro: fotogramma, visibile: inVista, distanza: (p) => p.distanceTo(camera.position),
         ombra: (piede, quota, v) => v.copy(piede).addScaledVector(dirSole, -quota / dirSole.y).setY(piede.y + 0.05) } });
     window.__persone = () => persone.gruppo.children.map((p) => ({ nome: p.name, pos: p.position.toArray() }));
@@ -647,6 +656,7 @@ window.__sonda = (x, y) => {                           // diagnosi: cosa c'e' so
     tinta: col ? [col.getX(f.a), col.getY(f.a), col.getZ(f.a)].map((v) => v.toFixed(2)) : null,
     normale: f.normal.toArray().map((v) => v.toFixed(2)), lato: h.face.normal.dot(r.ray.direction) > 0 ? 'retro' : 'fronte' };
 };
+if (BENCH) window.__quotaSuolo = quotaSuolo;   // test: quota del suolo in un punto (percorsi della folla)
 if (BENCH) window.__scena = scena;   // test: accesso diretto alla scena
 if (BENCH) { window.__cameraPos = () => giocatore.pos.clone(); window.__gira = (yaw) => camera.rotation.set(0, THREE.MathUtils.degToRad(yaw), 0, 'YXZ'); }   // test: chi visita
 if (BENCH) window.__coperto = (a, b) => {   // test: fra due punti (coordinate Blender) c'e' un muro, un banco o altro?

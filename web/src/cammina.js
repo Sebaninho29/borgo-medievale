@@ -152,7 +152,7 @@ export class Passi {
     this.giu = 0; this.nuovo = true; this.gonna = dati.gonna ? new Gonna(radice, persona, dati.gonna) : null; this.mantello = dati.mantello ? new Mantello(radice, persona, dati.mantello, this.gonna) : null; this.pieghe = dati.mantello ? new Pieghe(radice, this.gonna) : null; this.scalaAttesa = cammino.chi.attesa;
   }
   /** dt = tempo dall'ultima posa; salto = era fuori vista: i piedi ripartono dalla registrazione */
-  posa(dt, salto) {
+  posa(dt, salto, stoffa = true) {   // stoffa = false: da lontano (folla.js) si ricalcola una posa ogni tante, e recupera il tempo
     const { c, persona } = this, pesi = c.pesi(); if (salto) this.nuovo = this.salta = true;
     for (const a of Object.values(this.azioni)) a.setEffectiveWeight(0);
     for (const { s, w } of pesi) { const a = this.azioni[s.nome]; a.enabled = true; a.setEffectiveWeight(a.getEffectiveWeight() + w); a.time = s.nome === 'attesa' ? (s.f * this.scalaAttesa) % a.getClip().duration : s.nome === 'passo' ? (s.f % c.N) / this.dati.fps : Math.min(s.f, c.durata(s.nome)) / this.dati.fps; }
@@ -187,7 +187,8 @@ export class Passi {
       g.stinco.getWorldQuaternion(_q2); g.piede.quaternion.copy(_q2.invert().multiply(piedeQ)); g.piede.updateWorldMatrix(false, true);
 g.C.set(g.punto[1], g.punto[2], g.punto[3]).applyMatrix4(g.punto[0] ? g.punta.matrixWorld : g.piede.matrixWorld);   // prove: punto d'appoggio vero nel mondo
     }
-    this.gonna?.posa(dt, this.salta); this.mantello?.posa(dt, this.salta); this.pieghe?.aggiorna(dt, c.velocita > 0.12 || c.stato === 'svolta', this.salta); this.salta = false;   // la stoffa per ultima: vede le gambe dove sono davvero
+    const ds = this.indietro = (this.indietro ?? 0) + dt; if (!stoffa && !this.salta) return; this.indietro = 0;
+    this.gonna?.posa(ds, this.salta); this.mantello?.posa(ds, this.salta); this.pieghe?.aggiorna(ds, c.velocita > 0.12 || c.stato === 'svolta', this.salta); this.salta = false;   // la stoffa per ultima: vede le gambe dove sono davvero
   }
 }
 

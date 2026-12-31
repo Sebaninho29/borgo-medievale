@@ -12,6 +12,7 @@ const AGIO = 0.012, AGIO_TUNICA = 0.014, CURVA = 4.2, VICINO = 0.15;   // m di s
 const SCOSTA = [0.03, 0.24];            // m: quanto al piu' si allontana dalla forma appesa, dalle spalle all'orlo
 const DIETRO = 0.008;                   // m: quanto sta piu' dentro la tunica dietro la cintura
 const SOTTO = 0.010;                    // m: quanto si abbassa la tunica nascosta sotto le spalle del mantello
+const FETTA = 0.05, FETTE = 64;         // m: fette di altezza per cercare in fretta i punti del corpo vicini (nessun effetto sulla forma)
 const V3 = THREE.Vector3, M4 = THREE.Matrix4, SU = new V3(0, 1, 0), lim = THREE.MathUtils.clamp, dolce = (a, b, x) => { const t = lim((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const v0 = new V3(), v1 = new V3(), v2 = new V3(), m0 = new M4(), m1 = new M4();
 
@@ -37,7 +38,7 @@ export class Mantello {
   /** la tunica sotto il mantello, su spalle e schiena (dove non si vede mai), sta piu' bassa: girando il busto non spunta */
   abbassa(radice) {
     radice.traverse((x) => {
-      if (!x.isSkinnedMesh) return; const g = x.geometry, P = g.attributes.position, n = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, N = x.skeleton.bones.map((b) => b.name), giu = new Map(); if (!N.some((q) => /^mant_/.test(q))) return;
+      if (!x.isSkinnedMesh) return; const g = x.geometry; if (g.userData.abbassata) return; g.userData.abbassata = true; const P = g.attributes.position, n = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, N = x.skeleton.bones.map((b) => b.name), giu = new Map(); if (!N.some((q) => /^mant_/.test(q))) return;
       for (let i = 0; i < P.count; i++) {
         let m = 0, s = 0; for (let k = 0; k < 4; k++) { const q = N[si.getComponent(i, k)], w = sw.getComponent(i, k); if (/^mant_/.test(q)) m += w; else if (/Spine[12]|Clavicle|UpperArm/.test(q)) s += w; }
         const y = P.getY(i), z = P.getZ(i); if (m > 0 || s < 0.8 || y < 0.36 || y > 0.66 || z > -0.03) continue; const c = `${P.getX(i).toFixed(4)},${y.toFixed(4)},${z.toFixed(4)}`, q = giu.get(c) ?? giu.set(c, { l: [], n: new V3() }).get(c); q.l.push(i); q.n.add(v0.fromBufferAttribute(n, i));
@@ -49,7 +50,7 @@ export class Mantello {
   /** la tunica coperta dalla cintura segue le stesse ossa della cintura e sta un po' piu' dentro: chinandosi non la copre piu' */
   cinta(radice) {
     radice.traverse((x) => {
-      if (!x.isSkinnedMesh) return; const g = x.geometry, P = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = P.count, ix = g.index.array, N = x.skeleton.bones.map((b) => b.name); if (!N.some((q) => /^mant_/.test(q))) return;
+      if (!x.isSkinnedMesh) return; const g = x.geometry; if (g.userData.cinta) return; g.userData.cinta = true; const P = g.attributes.position, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, n = P.count, ix = g.index.array, N = x.skeleton.bones.map((b) => b.name); if (!N.some((q) => /^mant_/.test(q))) return;
       const pa = Int32Array.from({ length: n }, (_, i) => i), f = (i) => { while (pa[i] !== i) i = pa[i] = pa[pa[i]]; return i; }, H = new Map(), C = new Map();
       for (let i = 0; i < n; i++) { const k = `${P.getX(i).toFixed(4)},${P.getY(i).toFixed(4)},${P.getZ(i).toFixed(4)}`; if (H.has(k)) pa[f(i)] = f(H.get(k)); else H.set(k, i); } for (let t = 0; t < ix.length; t += 3) { pa[f(ix[t + 1])] = f(ix[t]); pa[f(ix[t + 2])] = f(ix[t]); }
       for (let i = 0; i < n; i++) (C.get(f(i)) ?? C.set(f(i), []).get(f(i))).push(i);
@@ -76,10 +77,14 @@ export class Mantello {
   }
   /** quanto va alzato ogni nodo perche' il corpo resti sotto; 'cerca' = rifa' l'elenco dei punti vicini */
   rialzo(P, cerca) {
-    const { nc, G, n, dentro, sosta, alza, vicini } = this, tot = G.length / 3;
+    const { nc, G, n, dentro, sosta, alza, vicini } = this, tot = G.length / 3, quanti = this.quanti ??= new Int32Array(P.length), inizi = this.inizi ??= new Int32Array(FETTE + 1), ordine = this.ordine ??= new Int32Array(tot);
+    let y0 = 0; if (cerca) {   // punti in fila per fette di altezza: ogni nodo guarda solo le fette vicine (stesso risultato, molto meno conti)
+      y0 = Infinity; for (let i = 0; i < tot; i++) y0 = Math.min(y0, G[i * 3 + 1]); inizi.fill(0); const f = (i) => Math.min(FETTE - 1, Math.floor((G[i * 3 + 1] - y0) / FETTA));
+      for (let i = 0; i < tot; i++) inizi[f(i) + 1]++; for (let b = 0; b < FETTE; b++) inizi[b + 1] += inizi[b]; const dove = this.dove ??= new Int32Array(FETTE); for (let b = 0; b < FETTE; b++) dove[b] = inizi[b]; for (let i = 0; i < tot; i++) ordine[dove[f(i)]++] = i;
+    }
     for (let k = FERME * nc; k < P.length; k++) {
-      const p = P[k], f = n[k]; if (cerca) { const l = vicini[k] ??= []; l.length = 0; for (let i = 0; i < tot; i++) { const y = G[i * 3 + 1] - p.y; if (y > VICINO || y < -VICINO) continue; const x = G[i * 3] - p.x, z = G[i * 3 + 2] - p.z; if (x * x + y * y + z * z < VICINO * VICINO) l.push(i); } }
-      let e = 0; for (const i of vicini[k]) { const x = p.x - G[i * 3], y = p.y - G[i * 3 + 1], z = p.z - G[i * 3 + 2], h = x * f.x + y * f.y + z * f.z, l2 = x * x + y * y + z * z - h * h, d = (i < this.nCorpo ? AGIO : AGIO_TUNICA) + dentro[k] - CURVA * l2 - h; if (d > e) e = d; }
+      const p = P[k], f = n[k], l = vicini[k] ??= new Int32Array(tot); if (cerca) { let c = 0; const b0 = Math.max(0, Math.floor((p.y - VICINO - y0) / FETTA)), b1 = Math.min(FETTE - 1, Math.floor((p.y + VICINO - y0) / FETTA)); if (b1 >= b0) for (let m = inizi[b0]; m < inizi[b1 + 1]; m++) { const i = ordine[m], y = G[i * 3 + 1] - p.y; if (y > VICINO || y < -VICINO) continue; const x = G[i * 3] - p.x, z = G[i * 3 + 2] - p.z; if (x * x + y * y + z * z < VICINO * VICINO) l[c++] = i; } quanti[k] = c; }
+      let e = 0; const px = p.x, py = p.y, pz = p.z, fx = f.x, fy = f.y, fz = f.z, base = dentro[k], qk = quanti[k], nC = this.nCorpo; for (let m = 0; m < qk; m++) { const i = l[m], i3 = i * 3, x = px - G[i3], y = py - G[i3 + 1], z = pz - G[i3 + 2], h = x * fx + y * fy + z * fz, a = (i < nC ? AGIO : AGIO_TUNICA) + base; if (a - h <= e) continue; const l2 = x * x + y * y + z * z - h * h, d = a - CURVA * l2 - h; if (d > e) e = d; }
       alza[k] = Math.max(0, Math.min(e, 0.13) - sosta[k]);
     }
     return alza;

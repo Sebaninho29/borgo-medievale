@@ -49,9 +49,15 @@ export class Gonna {
   inviluppo(punti) {
     const { nc, nr, n, versi, guscio, quota, u } = this; n.fill(-9);
     const { vx, vz, iv } = this;
-    for (const q of punti) for (let j = 1; j < nr; j++) { const b = j * nc, o = j * VERSI; if (Math.abs(q.y - quota[b]) > FINESTRA * 2.6) continue;
-      for (let k = 0; k < VERSI; k++) { const s = q.x * vx[k] + q.z * vz[k]; if (s <= n[o + k]) continue; const d = Math.abs(q.y - quota[b + iv[k]]) - FINESTRA * 0.8, t = d > 0 ? s - d * 3 : s; if (d < 0.05 && t > n[o + k]) n[o + k] = t; } }   // ai margini della fascia conta sempre meno: la stoffa non scatta
-    for (let j = 1; j < nr; j++) for (let i = 0; i < nc; i++) { let t = 9; for (let k = 0; k < VERSI; k++) { const c = versi[k][0] * u[i][0] + versi[k][1] * u[i][1]; if (c > 0.12 && n[j * VERSI + k] > -8) t = Math.min(t, Math.max(0, n[j * VERSI + k] + AGIO) / c); } guscio[j * nc + i] = t > 8 ? 0 : t; }
+    // un punto piu' interno del contorno gia' trovato in tutte le direzioni non conta: si salta (stesso risultato, meno conti)
+    const m = punti.length, minimo = this.minimo ??= new Float64Array(nr), Q = this.Qv ??= new Float64Array(nr * VERSI); for (let j = 1; j < nr; j++) for (let k = 0; k < VERSI; k++) Q[j * VERSI + k] = quota[j * nc + iv[k]]; minimo.fill(-9);
+    const F0 = FINESTRA * 0.8, F1 = FINESTRA * 2.6, passo = m % 7 ? 7 : 11;   // in ordine sparso: il contorno cresce subito
+    for (let w = 0, c = 0; w < m; w++, c = (c + passo) % m) { const q = punti[c], x = q.x, y = q.y, z = q.z, R = Math.sqrt(x * x + z * z) + 1e-9;
+      for (let j = 1; j < nr; j++) { if (R <= minimo[j] || Math.abs(y - quota[j * nc]) > F1) continue; const o = j * VERSI;
+        for (let k = 0; k < VERSI; k++) { const s = x * vx[k] + z * vz[k]; if (s <= n[o + k]) continue; const d = Math.abs(y - Q[o + k]) - F0, t = d > 0 ? s - d * 3 : s; if (d < 0.05 && t > n[o + k]) n[o + k] = t; }   // ai margini della fascia conta sempre meno: la stoffa non scatta
+        if ((w & 7) === 7) { let a = 9; for (let k = 0; k < VERSI; k++) if (n[o + k] < a) a = n[o + k]; minimo[j] = a; } } }
+    if (!this.coseni) { this.coseni = []; for (let i = 0; i < nc; i++) this.coseni.push(versi.map((v, k) => [k, v[0] * u[i][0] + v[1] * u[i][1]]).filter((v) => v[1] > 0.12)); this.ck = this.coseni.map((l) => Int32Array.from(l, (v) => v[0])); this.cc = this.coseni.map((l) => Float64Array.from(l, (v) => v[1])); }
+    for (let j = 1; j < nr; j++) for (let i = 0; i < nc; i++) { let t = 9; const K = this.ck[i], C = this.cc[i], o = j * VERSI; for (let e = 0; e < K.length; e++) { const g = n[o + K[e]]; if (g > -8) { const r = (g + AGIO > 0 ? g + AGIO : 0) / C[e]; if (r < t) t = r; } } guscio[j * nc + i] = t > 8 ? 0 : t; }
   }
   posa(dt, salto) {
     const { nc, nr, u } = this; if (salto || dt > 0.3) this.nuova = true;
